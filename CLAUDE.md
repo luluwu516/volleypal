@@ -1,1 +1,494 @@
 @AGENTS.md
+
+# VolleyPal 專案說明
+
+台灣人排球盃賽的「比賽日作業系統」。可安裝的 PWA，涵蓋：Google 表單報名 → 主辦確認名單 → 分隊 → 排賽程與裁判 → 現場計分 → 戰績與淘汰賽 → 公告。
+
+**現況與方向**：v1 已用於 2026-11-14 南加盃賽。2026-12 決定把它通用化成 v2，讓多個盃賽共用：北加盃賽（每年 5 月）會加入，南加盃賽則在每年 11 月舉行。v2 的設計已定案但**尚未實作**，見下方〈v2 設計〉。本文件其餘章節描述的是 **v1 現況**；和 v2 衝突的地方都有標註。
+
+使用者有三種：
+
+- **球員 / 觀眾**：手機看公開頁面，不用登入
+- **主辦（admin）**：PIN 登入後台，比賽當天多半用手機操作
+- **代班計分的球員**：主辦把手機「鎖定」到某一場比賽後交給他們計分（裁判模式）
+
+UI 文字一律繁體中文。程式碼、註解、commit message 用英文。
+
+---
+
+## 指令
+
+```bash
+npm run dev          # http://localhost:3000
+npm run build        # 型別檢查 + 正式 build（CI 用 placeholder env 跑這個）
+npm run lint         # ESLint
+npm test             # vitest run，tests/**/*.test.ts
+npx tsc --noEmit     # 單純型別檢查
+```
+
+改動完成前至少跑：`npx tsc --noEmit && npm run lint && npm test`。動到頁面或 route 的話再跑 `npm run build`。
+
+CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）在 push / PR 到 `main` 時跑 lint → build → test。用 `npm install` 而不是 `npm ci`，因為 lockfile 在 macOS 產生，Linux 上的 optional binary 會讓 `npm ci` 失敗。
+
+部署在 Vercel，push 到 `main` 就自動部署。v2 之後**所有盃賽的部署都跟 `main`**，一次 push 會同時更新所有盃賽。
+
+---
+
+## 技術棧
+
+| 層 | 選擇 |
+|---|---|
+| 框架 | **Next.js 16**（App Router、Turbopack）、React 19。**API 和慣例與舊版不同**，寫程式前先看 `node_modules/next/dist/docs/` |
+| 語言 | TypeScript strict |
+| 樣式 | Tailwind 4、Radix（`radix-ui`）、shadcn 風格元件在 `components/ui/` |
+| 資料庫 | Supabase Postgres |
+| 驗證 | `iron-session` cookie + `bcryptjs` PIN hash |
+| 輸入驗證 | Zod（env、API body、webhook payload） |
+| 通知 | Resend（選用，錯誤告警信） |
+| 測試 | Vitest，只測純邏輯，不連資料庫 |
+
+Next 16 要注意：
+
+- Middleware 叫 **`proxy.ts`**（不是 `middleware.ts`，兩者同時存在會 build 失敗）
+- 動態路由的 `params` 是 Promise，要 `await`
+- `react-hooks/set-state-in-effect` lint 規則禁止在 effect 裡直接 `setState`。要同步「伺服器資料」和「本地編輯」時，用 render 時推導（`useMemo`）而不是靠 effect 修剪。範例見 [SkillStore.tsx](app/admin/teams/_components/SkillStore.tsx)
+
+---
+
+## 目錄結構
+
+```
+app/
+  page.tsx               首頁：賽事資訊、場地、餐廳、倒數
+  teams/                 公開隊伍名單（到 teams_public_at 才顯示）
+  live/                  即時比分、賽程
+  ranking/               小組戰績、對戰矩陣、淘汰賽樹
+  admin/
+    page.tsx             後台首頁（磚塊選單）
+    login/               PIN 登入
+    teams/               報名名單、候補、未配對 waiver、未分隊、分隊看板
+    scheduler/           產生 / 重排賽程
+    score/               選場次 → score/[matchId] 計分板
+    settings/            賽事設定、下載 / 匯入備份、CSV 匯出
+    announce/            發公告
+  api/
+    admin/**             後台寫入（全部要 session）
+    match/[matchId]/**   計分、發球、狀態、裁判（裁判模式也能用）
+    auth/**              pin 登入、lock / unlock、logout
+    form-webhook/        Google 表單進件
+    emergency-broadcast/ 球員端緊急廣播（公開、多層限流）
+    scores, live-status, announcements, health, report-error
+components/
+  ui/                    shadcn 基礎元件
+  admin/                 後台共用（ScheduleList、PinConfirmDialog、RefereePicker…）
+  ranking/               Bracket、GroupStandings、RoundRobinMatrix
+  scoreboard/            LiveScoreboard
+lib/
+  tournamentFormat.ts    從設定推導賽制形狀
+  scheduler.ts           小組循環 + 淘汰賽骨架 + 場地 / 時段 / 裁判分配
+  autoFillKnockout.ts    比賽結束後自動把隊伍填進下一輪
+  teamBalancer.ts        分隊策略
+  ranking.ts             積分排名與 tiebreak
+  ranking-helpers.ts     DB 資料 → ranking 輸入
+  zodiac.ts, mbti.ts     星座象 / MBTI 氣質分類
+  db/types.ts            手寫的資料表型別（不是 generated）
+  db/repository.ts       常用讀取（getCurrentTournament 等）
+  supabase/server.ts     service-role client（只能在 server 用）
+  supabase/client.ts     anon client（瀏覽器唯讀）
+  auth/                  session 設定、requireXxx 守門函式
+  rateLimit.ts           Postgres 限流，DB 掛掉時放行（fail open）
+  alert.ts               Resend 告警，SHA-1 去重
+  env.ts                 Zod 驗證環境變數
+supabase/migrations/     見〈資料庫〉
+google-apps-script/      表單 → webhook 的 Apps Script（有自己的 README）
+scripts/
+  hash-pin.mjs           產生新增 admin 的 INSERT
+  wipe-tournament-data.sql  清空某賽事的隊伍 / 比賽 / 報名，保留設定
+tests/                   純邏輯單元測試
+public/sw.js, manifest.webmanifest, offline.html   PWA
+```
+
+---
+
+## 環境變數
+
+範本在 [.env.example](.env.example)，由 [lib/env.ts](lib/env.ts) 用 Zod 檢查：
+
+| 變數 | 說明 |
+|---|---|
+| `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` | 公開讀取 |
+| `SUPABASE_SERVICE_ROLE_KEY` | 伺服器寫入，繞過 RLS。絕不能進 client bundle |
+| `SESSION_COOKIE_SECRET` | ≥ 32 字元，`openssl rand -hex 32` |
+| `FORM_WEBHOOK_SHARED_SECRET` | 要和 Apps Script 的 `SHARED_SECRET` 一致 |
+| `NEXT_PUBLIC_APP_TZ` | 預設 `America/Los_Angeles`，所有時間顯示都以此為準 |
+| `RESEND_API_KEY` / `ALERT_EMAIL_TO` / `ALERT_EMAIL_FROM` | 三個都設才啟用告警 |
+
+每個盃賽的部署各有一組。`.env.local` 是正式環境的金鑰，不要 commit，也不要把內容送到任何外部服務。v2 的對帳功能會新增 Google service account 的憑證。
+
+---
+
+## 權限與安全
+
+- **`proxy.ts`**：每個 request 產生 CSP nonce（`strict-dynamic`）；沒有 `volleypal_admin` cookie 的 `/admin/*` 直接導去登入。這裡只檢查 cookie 是否存在，真正的驗證在 Node runtime。
+- **後台 API 一律呼叫** [lib/auth/getSession.ts](lib/auth/getSession.ts) 的守門函式：
+  - `requireUnlockedAdmin()`：一般後台寫入，裁判模式（locked）時回 403
+  - `requireMatchScoringSession(matchId)`：計分，鎖定時只能操作被鎖定的那場
+  - `requireAdminSession()`：只要登入即可
+- **PIN 二次確認**（`PinConfirmDialog` + 後端再驗 PIN + rate limit）用在不可逆或影響大的操作：重新分隊（已有隊伍時）、重新產生賽程（已有賽程時）、刪除未配對 waiver、匯入備份。新增這類操作時沿用同樣模式。**可以復原的操作不需要 PIN。**
+- **登入只輸入 PIN，沒有帳號名稱**：[lib/auth/pin.ts](lib/auth/pin.ts) 拿 PIN 逐一和每位 admin 的 hash 比對，第一個相符的就是登入者。所以 PIN 本身就是身分，**PIN 不得重複**。
+- **RLS**：anon key 只能讀 tournaments / matches / match_sets / announcements；teams / team_members 要到 `teams_public_at` 才能讀；registrations（個資）、admins、score_edits 完全不開放。所有寫入都走 API route + service role。
+- Session 24 小時過期（一個比賽日）。v1 的 session 只看 cookie，admin 被刪除後的 24 小時內仍可操作，v2 會修正。
+- v1 新增 admin：`node scripts/hash-pin.mjs <pin> <name>`，把輸出的 INSERT 貼到 SQL editor。v2 改在後台操作，這支腳本只在被鎖住時當作備援。
+
+---
+
+## 資料庫
+
+Migration 在 [supabase/migrations/](supabase/migrations/)，手動貼到 Supabase SQL editor 執行。
+
+| 檔案 | 內容 |
+|---|---|
+| `0001_init.sql` | 所有 enum 和資料表 |
+| `0002_rls.sql` | RLS 讀取政策 |
+| `0003_rate_limits.sql` | `rate_limits` 表 + `try_rate_limit()` |
+| `0004_atomic_bump_score.sql` | `bump_match_score()`：原子加減分 + 發球權轉換 |
+| `0005_import_backups.sql` | 匯入前的快照表 |
+| `0006_import_tournament_rpc.sql` | `import_tournament_payload()`：整份備份原子匯入 |
+
+（README 裡的 migration 列表是舊的，以這裡為準。）
+
+**`v2` 分支**：上表是 `main`（v1，目前正式環境）的內容。`v2` 分支已把 0002–0006 整併進新的 `0001_init.sql`（v2 基準，含 D1–D22 的所有 schema 變更），並刪除了 0002–0006。`v2` 分支上的應用程式碼還是 v1，**和新 schema 不相容**，所以在程式碼改完之前不能 merge 回 `main`，也不能套用到任何正式資料庫。
+
+### 主要資料表（v1）
+
+- `tournaments`：一筆就是整個賽事的所有設定。目前賽事 = `created_at` 最新的一筆（`getCurrentTournament()`）。
+- `registrations`：報名者。`is_active = true` 是正式名單，`false` 是候補（新報名的預設值）。`waiver_signed_at` 有值才能被確認。
+- `pending_waivers`：找不到對應報名的 waiver，等主辦手動配對。**v2 會改成 `waivers` 表。**
+- `teams`、`team_members`（registration ↔ team）
+- `matches`：`phase`（group / semifinal / final / third_place / silver_*）、`group_label`（enum A/B）、`court`、`scheduled_at`、`team_a_id` / `team_b_id`（未定時為 null，改顯示 `team_a_source` / `team_b_source`，例如「A 組 #1」「準決賽 1 勝者」）、`referee_team_id`、`status`（pending / live / finished / canceled）
+- `match_sets`：每局比分，主鍵 `(match_id, set_no)`
+- `announcements`、`score_edits`（計分稽核）、`admins`、`rate_limits`、`import_backups`
+
+型別在 [lib/db/types.ts](lib/db/types.ts)，**是手寫的**，改 schema 時要同步更新。
+
+### 修改正式資料庫的規則
+
+**v1（直到新基準上線前）**：絕對不要重跑 `0001_init.sql`（不會刪資料，但會因為 "already exists" 全部失敗）。改 schema 的做法是：修改 `0001` 讓全新安裝正確，另外寫一段可重複執行的增量 SQL（`add column if not exists ... not null default ...`）給正式環境。RPC 直接改原檔，`create or replace` 本身就會覆蓋。
+
+**v2（新基準上線後）**：見〈v2 設計 · D3〉。只新增 migration 檔案，不改舊檔。
+
+**兩個版本都適用：**
+
+- **部署順序**：程式碼用明確欄位清單查詢（`.select("id, num_teams")`）時，欄位不存在會出錯，所以 **SQL 要比部署先跑**。`select("*")` 則能容忍缺欄位（值為 `undefined`）。
+- **AI 助手只能對正式資料庫做唯讀查詢**（用 `.env.local` 的 service role key 打 REST GET）。任何寫入都要產生 SQL 交給使用者執行，除非使用者明確要求。
+- 改 SQL 要先在 Docker Postgres 驗證：
+
+```bash
+docker run -d --name vp-pg -e POSTGRES_PASSWORD=pg -p 55432:5432 postgres:16
+# 先建立 Supabase 的角色，不然 0001/0002 會失敗：
+psql ... -c "create role anon; create role authenticated; create role service_role;"
+# 依序套用 migrations，載入一份備份 JSON 測試匯入
+```
+
+### 備份與還原（v1）
+
+- 「下載賽事資料」→ [export/route.ts](app/api/admin/export/route.ts)：JSON 包含 tournament、teams、team_members、matches、match_sets、registrations、announcements、pending_waivers。**刻意不含 `admins`**（PIN hash）。
+- 匯入 → [import/route.ts](app/api/admin/import/route.ts)：先把目前狀態存進 `import_backups`（失敗就中止），再呼叫 `import_tournament_payload()` 在一個交易內清空重建。**匯入會刪掉所有 tournament。**
+- **新增資料表或欄位時，export 的查詢、import 的 Zod schema、匯入前快照、匯入 RPC 都要一起改。**
+- 匯入 RPC 的重點（詳見 `0006` 註解）：
+  - Supabase 有 `pg_safeupdate`，不帶 WHERE 的 DELETE 會被擋，所以用 `where id in (select id from tournaments)`
+  - `jsonb_populate_record(base, json)` 對 JSON 裡沒有的欄位會用 `base` 的值，`base` 為 null 時就填 null，NOT NULL 欄位會讓匯入失敗。所以先插入一筆 stub 取得「預設值列」當 base。
+- 已知未修：子表仍用 `null::table` 當 base；匯入到全新的 Supabase 會因 `registrations_confirmed_by_fkey` 失敗。v2 不再要求舊備份能匯入（D4、D5），所以這兩點不修。
+
+---
+
+## 核心領域邏輯（v1）
+
+### 報名流程
+
+1. Google 表單 → Apps Script `onFormSubmit` → `POST /api/form-webhook`（Bearer secret，`timingSafeEqual` 比對）
+2. `form_type: "registration"`：用 `(tournament_id, email)` upsert；沒有 email 時用 `(name, birthday)` 去重。
+3. `form_type: "waiver"`：用小寫 email 找報名者並寫入 `waiver_signed_at`；找不到就進 `pending_waivers`。手動配對會**刪除** pending 列，所以配錯無法追查（v2 D10 修正）。
+4. 主辦確認付款 → `confirm`，檢查：waiver 已簽、未超過 `max_active_participants`、外籍名額 `max_non_taiwanese`。
+5. 表單欄位用 `pick()` 依別名做子字串比對，別名太短會誤配到其他題目（回歸測試 `preferredNamePick.test.ts`）。
+
+報名表和 waiver 表的 Apps Script trigger **各自獨立**，可能只有一個壞掉。2026 年報名表的 trigger 停擺約 6 週都沒人發現。有人說「有填表但系統裡沒有」時，先確認是哪個 trigger 停了，再比對 Google Sheet 和資料庫。設定方式見 [google-apps-script/README.md](google-apps-script/README.md)。
+
+### 賽制：[lib/tournamentFormat.ts](lib/tournamentFormat.ts)
+
+**賽制從數字推導，不用列舉。** 早期用 enum 列出「8 隊」「6 隊…」，每多一種隊數就要加選項，而且把「隊伍數」和「要不要打名次戰」混在一起，後來重寫了。v2 的多分組與分級（D11、D12）也必須延續這個原則。
+
+v1 設定：`num_teams`（4–16 偶數，分 A、B 兩組）、`group_rounds`（1 或 2）、名次戰開關 `skip_third_place` / `skip_silver_bracket`（不打排位賽）/ `skip_silver_third_place`。
+
+v1 推導：爭冠組 = 各組前 2 名交叉準決賽（A1–B2、B1–A2）→ 決賽 + 季軍戰；剩下的隊伍視每組隊數：2 隊 → 無；3 隊 → 一場 5-6 名（A3–B3）；4 隊以上 → 5-8 名交叉準決賽，第 5 名以後依小組戰績排名。
+
+`refereeCoverage()`：同時段跑 k 場需要 2k 隊上場 + k 隊當裁判 = 3k 隊；實際能同時進行的場數 = `min(場地數, 2 × floor(每組隊數 / 2))`。
+
+### 分隊：[lib/teamBalancer.ts](lib/teamBalancer.ts)
+
+- `zodiac_together` / `mbti_together`：同類（火土風水 / NF NT SJ SP）分在一起，每類拆兩隊，**只能 8 隊**（v2 D15 會移除這個限制）
+- `zodiac_mixed` / `mbti_mixed`：每隊混合各類，貪婪分配後做交換最佳化（技術分數、性別、位置）
+- 技術分數 `skill_level` 為 1–10。球員在報名表以 D–S 自評，主辦再逐一換算成分數。
+
+### 賽程：[lib/scheduler.ts](lib/scheduler.ts)
+
+- 小組循環配對 → 貪婪分配場地與時段：同一隊不同時出現在兩個場地，盡量不連打
+- 小組賽裁判：從該時段休息的隊伍挑，優先選上個時段沒當裁判的
+- 淘汰賽骨架先只填 `team_*_source` 文字
+- 分組用蛇行種子（8 隊：A B B A A B B A）
+- 重新產生賽程會清掉現有比賽，所以已有賽程時要 PIN
+
+### 淘汰賽自動填入：[lib/autoFillKnockout.ts](lib/autoFillKnockout.ts)
+
+比賽狀態改成 finished 時（[status/route.ts](app/api/match/[matchId]/status/route.ts)）：
+
+- 小組賽全部結束（finished 或 canceled）→ 依排名填入準決賽
+- 兩場準決賽結束 → 填入決賽與季軍戰
+- **只填空欄位**，主辦手動改過的不覆蓋
+- 用 `team_a_source` 字串辨認場次。改這些字串時，scheduler 和 autoFill 要一起改。正式資料庫的舊比賽列可能還是舊英文字串（`Gold Semi 1 W`），沒有程式依賴它們。
+- v1 淘汰賽裁判：一場結束後，敗隊擔任下一場還沒有裁判的淘汰賽的裁判（v2 D13 改成預排）
+
+### 排名：[lib/ranking.ts](lib/ranking.ts)
+
+Tiebreak：勝場 → 總得分 → 局數比 → 分數比。只計 finished；canceled 不計，也不卡淘汰賽。限時小組賽可能在局中結束，由領先方獲勝。
+
+### 計分
+
+- 加減分一律走 `bump_match_score()` RPC（`INSERT ... ON CONFLICT DO UPDATE`），避免兩支手機同時計分時遺失更新；發球權轉換在同一交易內。**不要改成先 SELECT 再 UPDATE。**
+- 每場每個 admin + IP 每分鐘最多 60 次寫入
+- 裁判模式：`/api/auth/lock` 把 session 鎖到某一場，解鎖要重新輸入 PIN
+
+### `/admin/teams` 的區塊
+
+- **報名名單 / 候補**：改技術分數、確認、退回候補、刪除。技術分數由 `SkillStore` 在 client 端即時套用，隊伍平均立刻更新。
+- **未配對 waiver**：手動配對；刪除要 PIN（曾有主辦在手機上誤刪）。
+- **未分隊**：正式名單中還沒有隊伍的人（例如臨時替補），沒有人時整個區塊不顯示。用 `PATCH /api/admin/team-members/[registrationId]` 指派隊伍。
+- **分隊看板**：拖拉調整、改隊名。
+
+---
+
+# v2 設計（2026-12 定案，尚未實作）
+
+目標：**一套程式、一種 schema，部署給任意盃賽使用**。不論個人報名或隊伍報名、6 隊或 12 隊都能用，加入新盃賽不需要改程式。
+
+已知時程：北加盃賽 2027 年 5 月，南加盃賽 2027 年 11 月。v2 要在北加開始報名前上線。
+
+## 部署與資料
+
+**D1. 每年清空。** 歷史只存在備份 JSON 裡。同一個部署永遠只用**同一筆 tournament**，每年在上面清空重來，所以 Apps Script 的 `TOURNAMENT_ID` 不必每年更換，`getCurrentTournament()` 也不會取錯。
+
+**D2. 每個盃賽獨立部署。** 同一個 repo，各自的 Vercel 專案、Supabase 專案、env、網址。所有部署都跟 `main`，所有資料庫的 schema 完全相同。部署和設定由開發者一人處理，不在 App 裡設跨盃賽的超級管理員。
+- 不採用「共用一個部署、資料庫裡放多個 tournament」，因為那需要大改：`getCurrentTournament()` 取最新一筆、`admins` 沒有 `tournament_id`、匯入會刪掉所有 tournament
+- 程式碼裡**不能寫死任何盃賽專屬的內容**（地名、賽事名稱、規則）。這些都放在 `tournaments` 的設定裡
+
+**D3. Migration 規則。**
+1. 先重寫一次 `0001` 作為新基準，把 0002–0006 和所有 v2 的 schema 變更整併進去。**所有 v2 的 schema 變更都要先定案，再一次寫入**，避免剛重寫完就要追加 migration。
+2. 新基準上線後，**只新增檔案**（`0002_xxx.sql`…），不再修改舊檔。新盃賽從頭依序執行，結果和其他資料庫完全相同。
+3. 每個 migration 都要**和上一版程式相容**（先擴充、再收斂）：新欄位一定要有預設值；刪除或改名欄位要分兩次發版，第一版讓程式不再使用，第二版才刪除。這樣即使漏跑某個資料庫，也只是新功能不能用，而不是整個網站壞掉。
+4. 新增 `schema_migrations` 表，加上一支腳本：讀取本機的「各盃賽資料庫連線清單」（不進 repo），對每個資料庫列出並依序執行還沒跑過的 migration。**不放在 CI 自動執行**，以免 CI 握有所有正式資料庫的密碼。
+
+**已實作**（`v2` 分支）：[scripts/migrate.mts](scripts/migrate.mts)，邏輯測試在 `tests/migratePlan.test.ts`。
+
+```bash
+npm run migrate                        # 列出每個資料庫的狀態（唯讀）
+npm run migrate -- up                  # 顯示計畫 → 輸入 yes → 套用
+npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
+```
+
+- 連線清單放在 repo 根目錄的 `.migrate-targets.json`（已 gitignore）：`[{"name":"socal","url":"postgresql://..."}]`。URL 用 Supabase 的 **Session pooler**（Dashboard → Connect，port 5432）
+- 每個檔案和它的 `schema_migrations` 紀錄在同一個 transaction 裡，失敗就 rollback。檔案開頭寫 `-- migrate:no-transaction` 則不包 transaction
+- 會擋下的情況：已套用的檔案被改過（比對 checksum）、資料庫有 repo 裡沒有的 migration、編號比已套用的還小的檔案、v1 資料庫（有資料表但沒有 `schema_migrations`）。只要有任何一個資料庫被擋下，這次就什麼都不套用
+- 遇到第一個失敗就停止，後面的檔案和還沒輪到的資料庫都不套用
+- 也可以照舊把檔案貼到 SQL editor 手動執行；`0001` 會自己寫入 `schema_migrations`，腳本下次執行時會補上 checksum
+
+**D4. 南加資料庫砸掉重建。** 用新基準重建，不寫「舊 → 新」的轉換 SQL，也不要求舊備份能匯入新資料庫。前提是：**重建前先下載一份最新備份，並確認檔案能打開、內容完整。**
+
+**D5. 歷屆備份檢視頁。**
+- 後台頁面：主辦選一個備份 JSON，瀏覽器直接讀取並唯讀顯示，**不寫入資料庫、不上傳**
+- 顯示：隊伍與成員（個人模式加上球員技術分數）、小組戰績與對戰矩陣、淘汰賽結果
+- **不顯示個資**：電話、email、生日
+- export 加上 `format_version`，沒有這個欄位的（2026 年的）視為 v1。每次格式變動就新增一支 `vN → vN+1` 的純函式轉換，依序串起來，再交給現有元件顯示
+- 每一年的真實備份**去識別化後**（換假名，刪電話、email、生日）存進 `tests/fixtures/`，當作回歸測試。2028 年必須能檢視 2026 和 2027 年的備份。
+
+## 報名
+
+**D6. `registration_mode`**：值為 `individual` 或 `team`，在賽事設定中選定，報名開始後不可切換。賽程、計分、戰績、淘汰賽只看 `teams`，兩種模式共用。
+
+**D7. 隊伍模式。**
+- 每隊人數上下限是每個盃賽的設定（`min_team_size` / `max_team_size`，例如 6–12）
+- 隊長付款，主辦**以隊伍為單位**確認。確認條件是人數在上下限之內，以及外籍名額（D8 的 `team` 範圍）
+- 隊伍報名表一次建立 `teams`，以及所有成員的 `registrations` 和 `team_members`
+- **每位隊員都要簽 waiver，但只提醒，不阻擋確認也不阻擋上場**（到現場再要求補填）。後台每隊顯示「waiver 8/10」，未簽齊的隊伍列在一個琥珀色區塊
+- **名單只能由主辦在後台修改**（新增或移除隊員），每次修改都檢查人數上下限。報名表只用來建立隊伍；同一隊重複送出時不覆蓋，列入待處理（D21，`duplicate_team`）
+- 同一個 email 出現在兩隊：後送出的那筆被拒絕，列入待處理（`email_in_other_team`），不會悄悄移動
+- 技術分數、分隊策略、分隊看板的 UI 全部隱藏；`/admin/teams` 換成「隊伍審核」
+
+**D8. 外籍名額**：`foreign_quota_scope` 值為 `none`、`tournament` 或 `team`，搭配一個上限數字。
+- `tournament`：同 v1，確認個人時檢查整個賽事的人數
+- `team`：確認隊伍時檢查該隊名單；在個人模式下，分隊演算法要把它當成**硬限制**
+- 場上同時人數的限制屬於比賽規則，App 不檢查，寫在 `rules_doc_url` 裡
+- 「台灣人 / 非台灣人」的分類維持不變，不通用化成任意國籍
+- 不做性別相關的規定
+
+**D9. 漏單對帳與手動補件。**
+- **對帳**：後台按「與 Google Sheet 對帳」，App 用 **Google service account** 讀取表單的回應試算表，列出「Sheet 有、資料庫沒有」的人，可一鍵補入，並一併顯示雙方的總筆數。每個盃賽要把回應 Sheet 分享給 service account。不採用「發佈成 CSV」，因為 Sheet 裡有個資。
+- **手動補件**：後台提供「貼上一列 Sheet 資料 → 新增報名」，用於 Sheet 權限沒設好、或報名來自表單以外管道的情況，取代手寫 SQL。
+- 不做「最後收到時間」心跳警告：trigger 完全停擺時它分辨不出原因，而對帳已經能直接回答「誰漏掉了」。
+
+**D10. `waivers` 獨立成表。**
+- 每次送出 waiver 就新增一筆，保留原始內容；`registration_id` 可為 null。null 表示未配對（取代 `pending_waivers`），有值表示已配對，並記錄是自動配對（email 相符）還是主辦手動配對
+- **配對可以解除**：把 `registration_id` 改回 null，該筆回到未配對清單。解除配對**不需要 PIN**，因為可以復原
+- **刪除改為封存**（標記為已忽略，可復原），所以拿掉 PIN 確認
+- 報名者是否簽過 waiver **由這張表推導**，移除 `registrations.waiver_signed_at`，避免兩處資料不一致
+- 後台每位報名者旁顯示 waiver 狀態，點開可看來源表單、送出時間、配對方式，並有「解除配對」按鈕
+- 起因：2026 年主辦把 waiver 配給錯的人，v1 配對時會刪除原始紀錄，最後只能由開發者直接改資料庫
+
+## 賽制
+
+**D11. 可設定分組數。**
+- `num_groups`：2 或 4。`group_label` 從 enum 改為文字（A–D）
+- 預期最多 12 隊；比賽日通常 9:00 開打，可用到 17:00–18:00，有 2–3 個場地
+- 適合的分組數取決於場地數。例如 12 隊、每場 30 分鐘：2 組 × 6 需要 3 個場地（約 16:00 結束），只有 2 個場地的話會打到 19:30；4 組 × 3 用 2 個場地約 15:00 結束。所以**分組數由主辦決定**
+- 設定頁顯示**預估結束時間**（從場數、場地數、每場時間換算），讓主辦能事先看出排不下
+- 盃賽以交流為主：預賽分組單循環，接著分級淘汰
+
+**D12. 金、銀、銅級。**
+- 規則：**各組相同名次區段組成同一級**，每級各自打淘汰賽
+  - 2 組 × 6：金級 = 各組第 1–2 名、銀級 = 第 3–4 名、銅級 = 第 5–6 名
+  - 4 組 × 3：金級 = 各組第 1 名、銀級 = 第 2 名、銅級 = 第 3 名
+  - 2 組 × 4：金級、銀級，沒有銅級（= v1 南加賽制）
+  - 2 組 × 3：金級 4 隊，各組第 3 名打一場定名次（= v1 的 6 隊賽制）
+- 每級 4 隊：交叉準決賽 → 決賽 + 季軍戰；2 隊：只打一場決賽
+- v1 的「排位賽從剩下的隊伍推導」是這個規則在 2 組、最多 2 級時的特例。把 `tournamentFormat.ts` 一般化成「G 組、依名次區段分級」，**延續從數字推導的原則，不要列舉賽制**
+- 4 組的交叉對戰沿用標準排法（例如 A1–D2、B1–C2）
+- **顯示名稱用「金級／銀級／銅級」，旁邊標名次**，例如「銀級（5-8 名）」。v1 把「銀盃」改掉是因為球員不熟悉這個說法；「級」加上名次是兩者的折衷
+
+**D13. 淘汰賽裁判預排。**
+- 淘汰賽裁判由比賽隊伍負責
+- 產生賽程時就依「名次來源」排好，例如「銀級決賽的裁判 = 金級準決賽 1 的敗隊」，並確保那支隊伍在該時段沒有比賽
+- 優先順序：同一級、上個時段沒當裁判、下個時段沒有比賽
+- 自動填入隊伍時把裁判一起填好；主辦手動改過的不覆蓋
+- 排不出來就保持空白，並在後台標示「需要手動指派」，不硬塞一支有衝突的隊伍
+- 起因：三級並行時，最後一輪所有隊伍都有比賽，v1「敗隊接著當下一場裁判」的規則會造成衝突
+
+## 分隊（個人模式）
+
+**D14. 新增 `balanced` 策略。** 只看技術分數、性別、位置，任意隊數都能用，新盃賽預設使用。報名表的生日和 MBTI 改為選填；設定頁選擇策略時，提示該策略需要哪個欄位，並顯示目前名單中缺少該資料的人數。
+
+**D15. `*_together` 支援任意隊數。**
+- 依各類人數**按比例**分配隊數（最大餘數法）。例如 100 人分 10 隊，各類 32 / 28 / 22 / 18 人 → 分到 3 / 3 / 2 / 2 隊
+- 每類內部沿用蛇行選秀平衡技術分數
+- **隊伍人數最多相差 2 人**，超過就從人數多的類別移人過去，並在分隊結果上標示（例如「水象隊含 2 位風象」）
+- 移除 `FIXED_EIGHT_STRATEGIES` 限制，以及改隊伍數時自動切換策略的邏輯
+
+**D16. 技術分數維持現狀**：球員以 D–S 自評，主辦換算成 1–10 分，不另加自評欄位。
+
+## 後台管理
+
+**D17. 「開始新一屆」，由主辦自己執行。**
+1. **強制先下載備份**：下載成功前，下一步的按鈕無法點選。伺服器同時存一份快照到 `import_backups`
+2. 選擇保留項目。預設**保留**：賽事名稱、場地、餐廳、規則與表單連結、場地數、比賽時間等設定，以及 admins。預設**清空**：報名、waivers、隊伍、比賽、比分、公告
+3. 年份自動加 1；報名開始 / 截止時間和比賽日清空，強制重新填寫
+4. 輸入 PIN，再輸入賽事名稱確認
+5. tournament 的 id 不變（D1）
+- 取代 `scripts/wipe-tournament-data.sql`
+
+**D18. Admin 管理。**
+- **不分角色**，所有 admin 權限相同
+- 後台可以**新增**（名稱 + PIN，操作者要輸入自己的 PIN 確認）和**停用** admin
+- **停用而不刪除**，保留 `confirmed_by`、`score_edits.admin_id`、`import_backups.created_by` 的紀錄
+- 停用後**立即失效**：每次寫入都要檢查 session 中的 admin 是否仍然有效，不再只看 cookie
+- PIN **至少 6 位數**（v1 是 4 位）且**不得和現有 admin 重複**；重複時拒絕，但不透露和誰重複
+- 不能停用自己，也不能停用最後一位有效的 admin
+- 主辦可以修改自己的 PIN（輸入舊 PIN + 新 PIN）
+
+## 資料模型
+
+**D19. 名次戰開關每級各自設定。**
+- `tournaments.tier_options jsonb`，例如 `[{"tier":"silver","play":true,"third_place":false}]`，由 Zod 驗證。每級兩個選項：「是否進行」（金級固定進行）和「是否打季軍戰」；沒有列出的級別使用預設值（進行、打季軍戰）
+- 不打的級別**依預賽成績排名並顯示**，例如「9–12 名依預賽成績」。各組同名次的隊伍互相比較時，因為每組隊數相同，直接沿用原本的 tiebreak
+- 設定頁每級顯示一列，切換開關時預估結束時間即時更新
+- 取代 v1 的 `skip_third_place` / `skip_silver_bracket` / `skip_silver_third_place`，這三個開關就是 D19 在兩級時的特例
+- 理由：實際的取捨通常是「金級完整打完，下面的級別精簡」，共用一組開關無法表達
+
+**D20. 比賽位置與隊伍來源結構化。**
+- `matches` 用 `stage`（group / knockout）+ `tier`（gold / silver / bronze）+ `round`（semifinal / final / third_place）+ `slot`（同一輪的第幾場）表示位置，取代 `phase` enum。`tier`、`round` 用 enum（集合小且概念固定），`slot` 用整數
+- 隊伍與裁判的來源用 jsonb：`team_a_from`、`team_b_from`、`referee_from`，例如 `{"type":"group_rank","group":"A","rank":1}`、`{"type":"winner",…}`、`{"type":"loser",…}`，由 Zod 驗證
+- **autoFill 改成一條通用規則**：來源是 `group_rank` 的空位，在小組賽結束後填入；來源是 `winner` / `loser` 的空位，在該場結束後填入。不再逐種場次寫分支
+- **顯示文字由結構產生**，不存進資料庫，也不拿來比對。移除 `team_a_source` / `team_b_source`
+- D13 的裁判預排用 `referee_from` 表示
+- 檢視頁（D5）的轉換函式把 v1 的 `phase` 和來源文字換成新結構
+- 理由：v1 的 autoFill 用 `team_a_source === "A 組 #1"` 判斷場次，改顯示文字就會破壞晉級；多級、多組之後字串組合會大量增加
+
+**D21. `form_submissions` 記錄所有表單送出。**
+- webhook 收到每一筆送出（個人報名、隊伍報名、waiver），**都先原樣存入再處理**，並記錄結果：
+  - `applied`：已寫入報名、隊伍或 waiver
+  - `needs_review`：需要主辦處理，附原因代碼，例如 `duplicate_team`、`email_in_other_team`、`parse_error`
+  - `ignored`：主辦決定忽略（可復原）
+- **待處理清單 = `needs_review` 的篩選結果**。主辦可以：「套用」（例如以新名單取代舊名單）、「忽略」、「手動處理後標記完成」。新增待處理狀況只需要加一個原因代碼
+- 解析失敗也要先存下來，不再只回錯誤給 Apps Script，讓資料只剩 Sheet 上那一份
+- 對帳（D9）可以分辨兩種故障：**Sheet 有、`form_submissions` 沒有** → trigger 停擺；**`form_submissions` 有、但不是 applied** → 處理出錯
+- `registrations`、`waivers` 用 `submission_id` 指回原始送出，移除 `registrations.raw_form_payload`
+- 含個資，RLS 只開放 service role；D17「開始新一屆」時一併清空
+
+**D22. 保留匯入 RPC**，用途限定為「同一個 `format_version` 的備份還原」，作為比賽當天資料出問題時的退路。不同版本的舊備份只能用檢視頁（D5）查看。
+
+## 新基準需要的 schema 變更
+
+新 `0001` 要包含的內容：
+
+- `tournaments`：
+  - 新增 `registration_mode`、`num_groups`、`min_team_size`、`max_team_size`、`foreign_quota_scope`、`tier_options`、對帳用的回應 Sheet ID（報名表、waiver 各一）
+  - 外籍上限沿用 `max_non_taiwanese`，或改名為較中性的名稱（實作時決定）
+  - 移除 `skip_third_place`、`skip_silver_bracket`、`skip_silver_third_place`（D19）
+- `grouping_strategy` enum 加入 `balanced`
+- `matches`：
+  - `group_label` 改為文字（A–D）
+  - 以 `stage` / `tier` / `round` / `slot` 取代 `phase`
+  - 以 `team_a_from` / `team_b_from` / `referee_from` 取代 `team_a_source` / `team_b_source`（D20）
+- 新增 `form_submissions`（D21）
+- 新增 `waivers`（含 `submission_id`、配對方式、封存狀態）；移除 `pending_waivers` 和 `registrations.waiver_signed_at`（D10）
+- `registrations`：新增 `submission_id`，移除 `raw_form_payload`。生日、MBTI 在 v1 已可為 null，不需要改；「選填」只牽涉報名表和分隊策略的檢查
+- `admins` 新增 `disabled_at`（D18）
+- 新增 `schema_migrations`（D3）
+- 整併 0002–0006：RLS（新表的政策要一併補上）、rate limit、`bump_match_score`、`import_backups`、匯入 RPC（D22，配合新 schema 改寫）
+
+## 建議實作順序
+
+1. **寫新基準**：依上面的清單寫出新 `0001`、`schema_migrations` 和 migration 腳本，在 Docker 驗證
+2. **小而獨立的項目**：`form_submissions` 與 webhook 改為先存後處理（D21）、`waivers` 表（D10）、admin 管理（D18）、開始新一屆（D17）
+3. **賽制**（工程量最大）：`tournamentFormat` 一般化（D11、D12、D19）→ 比賽位置與來源結構化（D20）→ scheduler → autoFill → Bracket UI → 淘汰賽裁判預排（D13）→ 預估結束時間。先寫測試，把「宣稱的場數」和「scheduler 實際產生的結果」逐一比對（沿用 `tournamentFormat.test.ts` 的做法）
+4. **分隊**：`balanced`（D14）、`*_together` 比例分配（D15）、外籍名額 `team` 範圍的硬限制（D8）
+5. **隊伍模式**（D6、D7）：隊伍報名表的 Apps Script、webhook、隊伍審核 UI
+6. **對帳與手動補件**（D9）
+7. **歷屆備份檢視頁**（D5）+ `format_version` + 去識別化的 fixtures
+8. **上線**：下載南加最新備份並確認完整 → 重建南加資料庫（D4）→ 建立北加的部署
+
+---
+
+## 用語慣例
+
+- 下層名次戰在 v1 的程式和資料庫叫 `silver_*`，但給球員看的文字**不用「銀盃」**。v1 的寫法是「爭冠組（1-4 名）」「5-8 名排位賽」「5-6 名」「7-8 名」；v2 改用「金級（1-4 名）」「銀級（5-8 名）」「銅級（9-12 名）」。
+- `ScheduleList` 的 `PHASE_LABEL` 給公開頁面使用（中文）。後台計分畫面刻意顯示原始英文 phase，這是主辦的決定，不要改。
+- 小組叫「A 組 / B 組」，小組賽叫「預賽」。
+
+---
+
+## 寫程式的慣例
+
+- 後台 API route：先守門（`requireUnlockedAdmin()` 等）→ Zod 驗證 body → `supabaseAdmin()` 寫入 → 回傳 JSON。整個 handler 包 try/catch，錯誤一律回 JSON（Supabase 的 `PostgrestError` 不是 `Error` instance，要自己取 `message`）。
+- Client 元件寫入後用 `router.refresh()` 重新抓 server component 的資料；需要立即反映的狀態，用 client 端覆蓋層處理。
+- Server component 用 `key` 讓 client 子元件在資料結構變動時重新掛載（例如 `TeamsBoard` 的 key 包含隊伍 id 和成員數）。
+- 時間一律用 `date-fns-tz` 以 `NEXT_PUBLIC_APP_TZ` 顯示。
+- 註解寫「為什麼」，尤其是踩過的坑。修改前先讀既有註解，裡面記錄了很多決策背景。
+- **不要寫死盃賽專屬的內容或隊伍數**。賽制、分組、分級都從設定推導。
+- 測試只涵蓋純邏輯（scheduler、balancer、ranking、tournamentFormat、webhook 解析等）。改賽制邏輯一定要跑 `tournamentFormat.test.ts`。RPC 不在 CI 測，改 SQL 要用 Docker 驗證。
+
+---
+
+## Git 與工作方式
+
+- 只有使用者明確同意時才 commit / push。「先看本地」「我測試一下」表示還不要。
+- 一次 commit 一個主題，commit message 寫清楚動機與取捨。
+- 跟正式資料有關的疑問（某人為什麼不見、某筆資料怎麼來的），先用唯讀查詢和備份檔比對找出原因，再提出修正 SQL 交給使用者執行。
+- v2 的設計決策若在實作中需要調整，先和使用者確認，再更新本文件對應的 D 編號段落。
