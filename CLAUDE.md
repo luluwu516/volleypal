@@ -431,6 +431,15 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 - `registrations`、`waivers` 用 `submission_id` 指回原始送出，移除 `registrations.raw_form_payload`
 - 含個資，RLS 只開放 service role；D17「開始新一屆」時一併清空
 
+**D21 已實作**（`v2` 分支）：
+- 解析是純函式，在 [lib/forms/parse.ts](lib/forms/parse.ts)；處理在 [lib/forms/process.ts](lib/forms/process.ts)；原因代碼與可套用的原因在 [lib/forms/review.ts](lib/forms/review.ts)
+- webhook 在 [app/api/form-webhook/route.ts](app/api/form-webhook/route.ts)；後台操作在 `POST /api/admin/submissions/[id]`（apply / ignore / resolve / reopen）；`/admin/teams` 的「待處理表單」區塊
+- **webhook 不信任 payload 的 `tournament_id`**，一律使用這個部署唯一的 tournament（D1），所以資料庫重建後 Apps Script 的舊 UUID 不會讓所有送出失敗
+- 只有「存入失敗」會回 5xx 讓 Apps Script 重試；存入成功後一律回 200
+- 狀態停在 `received` 超過 5 分鐘的紀錄視為「處理中斷」，出現在待處理清單
+- email 一律轉小寫、用等號比對（v1 用 ILIKE，email 裡的 `_` 會被當成萬用字元）
+- 沒有 email 的 waiver 也會建立紀錄（未配對），不再被拒絕
+
 **D22. 保留匯入 RPC**，用途限定為「同一個 `format_version` 的備份還原」，作為比賽當天資料出問題時的退路。不同版本的舊備份只能用檢視頁（D5）查看。
 
 ## 新基準需要的 schema 變更

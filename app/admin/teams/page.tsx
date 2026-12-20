@@ -17,7 +17,9 @@ import { LockedBanner } from "@/components/LockedBanner";
 import { EmptyState } from "@/components/EmptyState";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { getAdminSession } from "@/lib/auth/getSession";
-import type { PendingWaiver } from "@/lib/db/types";
+import { SubmissionReviewList } from "./_components/SubmissionReviewList";
+import { stuckCutoff } from "@/lib/forms/review";
+import type { FormSubmission, PendingWaiver } from "@/lib/db/types";
 
 export const dynamic = "force-dynamic";
 
@@ -42,7 +44,7 @@ export default async function TeamsPage() {
   const locked = Boolean(sess.locked);
 
   const db = supabaseAdmin();
-  const [teams, registrations, pendingWaiversRes] = await Promise.all([
+  const [teams, registrations, pendingWaiversRes, reviewRes] = await Promise.all([
     listTeams(tournament.id),
     listRegistrations(tournament.id),
     db
@@ -50,8 +52,24 @@ export default async function TeamsPage() {
       .select("*")
       .eq("tournament_id", tournament.id)
       .order("submitted_at", { ascending: true }),
+    // Review items (D21): needs_review and ignored, plus 'received' rows old
+    // enough that their processing must have died.
+    db
+      .from("form_submissions")
+      .select("*")
+      .eq("tournament_id", tournament.id)
+      .or(
+        // The timestamp is quoted: PostgREST treats `.` and `:` in an
+        // unquoted filter value as syntax.
+        `status.in.(needs_review,ignored),and(status.eq.received,received_at.lt."${stuckCutoff()}")`,
+      )
+      .order("received_at", { ascending: true }),
   ]);
+  if (reviewRes.error) throw reviewRes.error;
   const pendingWaivers = (pendingWaiversRes.data ?? []) as PendingWaiver[];
+  const reviewItems = (reviewRes.data ?? []) as FormSubmission[];
+  const reviewOpen = reviewItems.filter((s) => s.status !== "ignored");
+  const reviewIgnored = reviewItems.filter((s) => s.status === "ignored");
 
   const { data: members } = await db
     .from("team_members")
@@ -142,6 +160,12 @@ export default async function TeamsPage() {
           players={unassigned}
           teams={teams}
           members={members ?? []}
+          disabled={locked}
+        />
+
+        <SubmissionReviewList
+          open={reviewOpen}
+          ignored={reviewIgnored}
           disabled={locked}
         />
 

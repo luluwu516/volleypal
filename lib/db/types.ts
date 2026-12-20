@@ -37,11 +37,52 @@ export type MatchStatus = "pending" | "live" | "finished" | "canceled";
 export type GroupLabel = "A" | "B";
 export type AnnouncementLevel = "info" | "warn" | "urgent";
 
+// ---- v2 ----
+export type RegistrationMode = "individual" | "team";
+export type FormType = "registration" | "team_registration" | "waiver";
+export type SubmissionStatus = "received" | "applied" | "needs_review" | "ignored";
+export type WaiverMatchMethod = "auto_email" | "manual";
+
+/** Every form POST, stored before processing (D21). */
+export interface FormSubmission {
+  id: string;
+  tournament_id: string;
+  form_type: FormType;
+  form_response_id: string | null;
+  submitted_at: string | null;
+  received_at: string;
+  responses: unknown;
+  status: SubmissionStatus;
+  review_reason: string | null;
+  review_detail: string | null;
+  resolved_by: string | null;
+  resolved_at: string | null;
+  resolution: string | null;
+}
+
+/** One waiver signature, matched or not (D10). */
+export interface Waiver {
+  id: string;
+  tournament_id: string;
+  submission_id: string | null;
+  email: string | null;
+  name: string | null;
+  signed_at: string;
+  registration_id: string | null;
+  match_method: WaiverMatchMethod | null;
+  matched_by: string | null;
+  matched_at: string | null;
+  archived_at: string | null;
+  archived_by: string | null;
+  created_at: string;
+}
+
 export interface Tournament {
   id: string;
   name: string;
   year: number;
   mode: TournamentMode;
+  registration_mode: RegistrationMode;
   registration_opens_at: string | null;
   registration_closes_at: string | null;
   match_day_date: string | null;
@@ -85,11 +126,13 @@ export interface Registration {
   phone: string | null;
   email: string | null;
   is_taiwanese: boolean;
+  /** v1 column, gone from the v2 schema (D10: derived from `waivers`).
+   *  Still read by the admin waiver UI until that's rewritten. */
   waiver_signed_at: string | null;
   is_active: boolean;
   confirmed_by: string | null;
   confirmed_at: string | null;
-  raw_form_payload: unknown;
+  submission_id: string | null;
   created_at: string;
 }
 

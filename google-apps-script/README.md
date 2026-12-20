@@ -58,8 +58,8 @@ URL and secret are the same for the registration form and the waiver form.
    - Run `installTrigger`. Approve the permission prompt on first run.
    - Confirm the form asks for **email** — the webhook matches waivers to
      registrations by email. If the form only asks for a name, ask the venue
-     to add an email question (or waivers will all land in `pending_waivers`
-     for admin to match by hand).
+     to add an email question (or every waiver lands unmatched in 「未配對
+     waiver」 for admin to match by hand).
 
 4. **Waiver form — you're creating one**:
    - Copy `createWaiverForm.gs` into a new standalone Apps Script project.
@@ -88,12 +88,17 @@ optional question with any of those titles.
 
 ## How form matching works
 
-- Registration webhook → inserts / updates a `registrations` row keyed by
-  `(tournament_id, email)`.
-- Waiver webhook → looks up `registrations` by lower-cased email. Match
-  found = stamps `waiver_signed_at`. No match = row lands in
-  `pending_waivers` for admin to manually resolve via
-  `/admin/teams` → 「未配對 waiver」section.
+- Every POST is first stored as-is in `form_submissions`, then processed.
+  Anything the webhook can't apply on its own (missing name, a possible
+  duplicate, an unparseable body) stays there as a review item in
+  `/admin/teams` → 「待處理表單」 — nothing is dropped. Retries of the same
+  Google response (`form_response_id`) are recognised and ignored.
+- Registration → inserts / updates a `registrations` row keyed by
+  `(tournament_id, email)`, email lower-cased.
+- Waiver → always creates a `waivers` row. If a registration has the same
+  email it's matched to it; otherwise it shows in 「未配對 waiver」 for admin
+  to match by hand. A waiver that arrives before its registration is
+  matched automatically when the registration comes in.
 - Admin confirms payment (`/admin/teams` → 候補 tab → 確認 button) →
   registrant moves onto the active roster, subject to the total cap and
   the non-Taiwanese sub-cap.
@@ -105,7 +110,8 @@ event. Select it in the Apps Script editor and click Run. Check:
 
 - Executions log for `2XX` response.
 - Supabase `registrations` table (for registration tests) or
-  `pending_waivers` / matched row's `waiver_signed_at` (for waiver tests).
+  `waivers` (for waiver tests — `registration_id` set means it matched),
+  and `form_submissions` for the stored submission and its status.
 
 ## Trigger scope
 

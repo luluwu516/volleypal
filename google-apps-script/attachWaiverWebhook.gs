@@ -25,8 +25,8 @@
  *   5. Select function: installTrigger → Run
  *      (approve permission prompt the first time)
  *   6. To smoke-test without a real submission, run testOnFormSubmit —
- *      it POSTs a mock event. Check Supabase `pending_waivers` (or the
- *      matched `registrations` row's waiver_signed_at column).
+ *      it POSTs a mock event. Check Supabase `waivers` — registration_id
+ *      is set when it matched a registration by email.
  *
  * If the form's email question is titled something unusual (e.g. "Contact
  * email"), the webhook's tolerant field-picker will still find it as long
@@ -95,7 +95,8 @@ function onFormSubmit(e) {
   var responses = extractResponses_(e);
   var payload = {
     tournament_id: tournamentId,
-    submitted_at: new Date().toISOString(),
+    submitted_at: responseTimestamp_(e),
+    form_response_id: responseId_(e),
     form_type: 'waiver',
     responses: responses
   };
@@ -127,8 +128,8 @@ function onFormSubmit(e) {
 function testOnFormSubmit() {
   // Fixed email that matches the registration script's testOnFormSubmit so
   // running both in sequence produces a fully-waitlisted test player. If
-  // you run the waiver test first, this ends up in pending_waivers and gets
-  // consumed when the registration test runs afterwards.
+  // you run the waiver test first, the waiver is stored unmatched and gets
+  // matched when the registration test runs afterwards.
   var fakeEvent = {
     namedValues: {
       '姓名':  ['測試球員'],
@@ -139,10 +140,10 @@ function testOnFormSubmit() {
   onFormSubmit(fakeEvent);
   // Response comes back as a 200 from the webhook — Apps Script never
   // learns whether the email matched. To confirm, check Supabase:
-  //   select waiver_signed_at from registrations where email='test-player@example.com';
-  // If it's populated, match succeeded. If pending_waivers has the row,
-  // no matching registration exists yet — run the registration test first.
-  Logger.log('testOnFormSubmit done — inspect Supabase to see whether it matched or went to pending_waivers.');
+  //   select registration_id from waivers where email='test-player@example.com';
+  // Set = matched. Null = no matching registration yet; it shows in
+  // 未配對 waiver until the registration test (or an admin) matches it.
+  Logger.log('testOnFormSubmit done — check Supabase waivers.registration_id to see whether it matched.');
 }
 
 function extractResponses_(e) {
@@ -159,4 +160,25 @@ function extractResponses_(e) {
     return out;
   }
   return {};
+}
+
+// Google's ID for this response. The webhook stores every submission and
+// uses this to recognise a retry of one it already has, so the 3-attempt
+// retry loop above can never create duplicates. Null for the mocked
+// testOnFormSubmit event and for spreadsheet-bound triggers.
+function responseId_(e) {
+  if (e && e.response && typeof e.response.getId === 'function') {
+    return e.response.getId();
+  }
+  return null;
+}
+
+// When the respondent actually submitted, per Google. Falls back to now for
+// the mocked test event. Waivers record this as the signing time, so it
+// shouldn't drift with retries.
+function responseTimestamp_(e) {
+  if (e && e.response && typeof e.response.getTimestamp === 'function') {
+    return e.response.getTimestamp().toISOString();
+  }
+  return new Date().toISOString();
 }
