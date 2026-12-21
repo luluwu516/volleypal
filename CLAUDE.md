@@ -180,13 +180,127 @@ Migration 在 [supabase/migrations/](supabase/migrations/)，手動貼到 Supaba
 
 - **部署順序**：程式碼用明確欄位清單查詢（`.select("id, num_teams")`）時，欄位不存在會出錯，所以 **SQL 要比部署先跑**。`select("*")` 則能容忍缺欄位（值為 `undefined`）。
 - **AI 助手只能對正式資料庫做唯讀查詢**（用 `.env.local` 的 service role key 打 REST GET）。任何寫入都要產生 SQL 交給使用者執行，除非使用者明確要求。
-- 改 SQL 要先在 Docker Postgres 驗證：
+- 改 SQL 要先在 Docker Postgres 驗證，見下面的〈本機整合測試環境〉。
+
+### 本機整合測試環境
+
+只驗證 SQL 時架到第 2 步即可；要測 API route 和頁面時全部架起來。暫存檔一律放在 session 的 scratchpad（下面寫成 `$S`），**不要進 repo**；用完照第 8 步拆掉。
+
+**1. Postgres 和角色**
 
 ```bash
-docker run -d --name vp-pg -e POSTGRES_PASSWORD=pg -p 55432:5432 postgres:16
-# 先建立 Supabase 的角色，不然 0001/0002 會失敗：
-psql ... -c "create role anon; create role authenticated; create role service_role;"
-# 依序套用 migrations，載入一份備份 JSON 測試匯入
+docker network create vpnet
+docker run -d --name vp-pg --network vpnet -e POSTGRES_PASSWORD=pg -p 55432:5432 postgres:16
+docker exec -i vp-pg psql -U postgres -v ON_ERROR_STOP=1 <<'SQL'
+create role anon nologin;
+create role authenticated nologin;
+create role service_role nologin bypassrls;
+create role authenticator login password 'auth' noinherit;
+grant anon, authenticated, service_role to authenticator;
+SQL
+```
+
+角色要先建好，`0001` 的 grant 和 RLS 政策才不會失敗。`service_role` 要有 `bypassrls`，才和 Supabase 一樣能繞過 RLS。
+
+**2. 套用 schema**
+
+```bash
+docker exec -i vp-pg psql -U postgres -v ON_ERROR_STOP=1 < supabase/migrations/0001_init.sql
+```
+
+**3. PostgREST**
+
+```bash
+docker run -d --name vp-rest --network vpnet -p 54330:3000 \
+  -e PGRST_DB_URI=postgres://authenticator:auth@vp-pg:5432/postgres \
+  -e PGRST_DB_SCHEMAS=public -e PGRST_DB_ANON_ROLE=anon \
+  -e PGRST_JWT_SECRET=volleypal-test-secret-0123456789abcdef \
+  postgrest/postgrest
+```
+
+改了 schema 或 RPC 之後，執行 `notify pgrst, 'reload schema'` 讓 PostgREST 重新讀取。
+
+**4. 去掉 `/rest/v1` 的 proxy（port 54331）**
+
+supabase-js 會打 `<url>/rest/v1/<table>`，PostgREST 只認 `/<table>`。存成 `$S/proxy.mjs`，用**絕對路徑** `node $S/proxy.mjs` 在背景執行（第 8 步的 `pkill` 靠完整路徑找到它；用相對路徑啟動的話會漏掉，下次架環境時 port 會被佔住）：
+
+```js
+import http from "node:http";
+http.createServer((req, res) => {
+  const path = req.url.replace(/^\/rest\/v1/, "") || "/";
+  const up = http.request({ host: "localhost", port: 54330, path, method: req.method,
+    headers: { ...req.headers, host: "localhost:54330" } }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
+  up.on("error", (e) => { res.writeHead(502); res.end(String(e)); });
+  req.pipe(up);
+}).listen(54331);
+```
+
+**5. 兩把測試 key**
+
+用同一個 secret 以 HS256 簽 `role=anon` 和 `role=service_role` 兩個 JWT。存成 `$S/jwt.mjs`，執行 `node $S/jwt.mjs > $S/keys.env`：
+
+```js
+import crypto from "node:crypto";
+const b = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+const sign = (role) => {
+  const h = b({ alg: "HS256", typ: "JWT" }), p = b({ role, exp: 2000000000 });
+  const sig = crypto.createHmac("sha256", "volleypal-test-secret-0123456789abcdef")
+    .update(`${h}.${p}`).digest("base64url");
+  return `${h}.${p}.${sig}`;
+};
+console.log(`ANON=${sign("anon")}\nSERVICE=${sign("service_role")}`);
+```
+
+**6. dev server（port 3123）**
+
+**所有 env 都在指令上覆蓋。** Next 會自動讀 `.env.local`，那是正式環境的金鑰；只要漏掉一個變數，dev server 就可能連到正式資料庫。
+
+```bash
+source $S/keys.env
+NEXT_PUBLIC_SUPABASE_URL=http://localhost:54331 \
+NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON \
+SUPABASE_SERVICE_ROLE_KEY=$SERVICE \
+SESSION_COOKIE_SECRET=0123456789abcdef0123456789abcdef0123456789abcdef \
+FORM_WEBHOOK_SHARED_SECRET=test-webhook-secret-0123456789 \
+RESEND_API_KEY= \
+ALERT_EMAIL_TO=alerts@example.com ALERT_EMAIL_FROM=noreply@example.com \
+npx next dev -p 3123
+```
+
+- `RESEND_API_KEY` 設成空字串，告警就不會啟用。`ALERT_EMAIL_TO` / `ALERT_EMAIL_FROM` 要填格式正確的假 email，空字串會讓 [lib/env.ts](lib/env.ts) 的驗證失敗
+- 確認真的連到本機：用只存在測試資料庫的 admin PIN 登入，再查本機的 `rate_limits` 有沒有新增紀錄
+- 跑 `npm run build` 前先停掉 dev server；build 也要用同樣的 env 覆蓋。build 會把 `NEXT_PUBLIC_*` 寫進 `.next`，之後要在本機 `npm run start` 的話，先用正常的 env 重新 build
+
+**7. 用 vitest 跑整合測試**
+
+整合測試和它的 config 都放在 `$S`，不進 repo。config 要寫成**不 import 任何套件的純物件**（`.mjs`）：它在 repo 外面，Node 從它所在的資料夾找不到 `vitest/config`。`root` 指回 repo，測試檔裡的 `import ... from "vitest"` 才解析得到；`@` 也指回 repo 根目錄：
+
+```js
+// $S/vitest.config.mjs
+const repo = "/path/to/volleypal";
+export default {
+  root: repo,
+  resolve: { alias: { "@": repo } },
+  test: { include: ["/絕對路徑/到/$S/*.test.ts"], testTimeout: 120000 },
+};
+```
+
+在 repo 根目錄執行：`npx vitest run --config $S/vitest.config.mjs`。測試裡需要的 key 用 env 傳進去（例如 `SERVICE=$SERVICE npx vitest run ...`）。測試可以直接用 `fetch` 打 dev server 的 API（先打 `/api/auth/pin` 拿 cookie），用 service key 打 `http://localhost:54331/rest/v1/...` 準備和檢查資料。
+
+**注意事項**
+
+- 測試資料的 UUID 要符合 v4 格式（第 3 段以 `4` 開頭，第 4 段以 `8`–`b` 開頭），例如 `11111111-1111-4111-8111-111111111111`。zod 4 的 uuid 驗證很嚴，其他格式會被當成不合法
+- admin 管理、PIN 登入、新一屆等 API 每分鐘限 5 次。測試之間先執行 `delete from rate_limits`
+- 測試資料的 `grouping_strategy` 設成 `zodiac_mixed`。新 schema 的預設值 `balanced` 在 D14 修好之前會讓 `/admin/teams` 出錯
+- 想讓每個情境都從同一份資料開始：先 `pg_dump -Fc` 存一份種子，每個情境前用 `pg_restore --clean --if-exists` 還原，再 `notify pgrst, 'reload schema'`
+
+**8. 拆掉**
+
+```bash
+pkill -f "next dev -p 3123"; pkill -f "$S/proxy.mjs"
+docker rm -f vp-rest vp-pg && docker network rm vpnet
+# 確認沒有東西還佔著 port；有的話用 lsof 列出的 PID 結束它
+lsof -nP -iTCP:3123 -iTCP:54330 -iTCP:54331 -iTCP:55432 -sTCP:LISTEN
 ```
 
 ### 備份與還原（v1）
