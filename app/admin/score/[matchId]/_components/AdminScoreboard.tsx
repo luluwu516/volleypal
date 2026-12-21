@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Flag } from "lucide-react";
 import type { Match, MatchSet, Team } from "@/lib/db/types";
+import type { Source } from "@/lib/tournamentFormat";
+import { rawMatchLabel, teamOrSource } from "@/lib/matchLabels";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
@@ -27,9 +29,8 @@ interface Props {
 
 const MAX_SETS = 3;
 
-function teamName(id: string | null, source: string | null, teams: Team[]) {
-  if (id) return teams.find((t) => t.id === id)?.name ?? id.slice(0, 6);
-  return source ?? "TBD";
+function teamName(id: string | null, source: Source | null, teams: Team[]) {
+  return teamOrSource(id, source, teams);
 }
 
 function findSet(sets: MatchSet[], no: number) {
@@ -66,8 +67,8 @@ export function AdminScoreboard({
   // server delta-applies +2 instead of +1.
   const inFlight = useRef(false);
 
-  const a = teamName(match.team_a_id, match.team_a_source, teams);
-  const b = teamName(match.team_b_id, match.team_b_source, teams);
+  const a = teamName(match.team_a_id, match.team_a_from, teams);
+  const b = teamName(match.team_b_id, match.team_b_from, teams);
 
   async function call(body: object) {
     const res = await fetch(`/api/match/${match.id}/score`, {
@@ -200,7 +201,7 @@ export function AdminScoreboard({
       <div className="flex flex-col gap-1 text-xs text-muted-foreground">
         <div className="flex items-center justify-between">
           <span>
-            {match.phase} · Court {match.court ?? "?"} · 狀態: {status}
+            {rawMatchLabel(match)} · Court {match.court ?? "?"} · 狀態: {status}
           </span>
           <MatchTimer
             startedAt={startedAt}

@@ -36,11 +36,35 @@ export function matchesToResults(
 export function standingsForGroup(
   matches: Match[],
   sets: MatchSet[],
-  group: "A" | "B",
+  group: string,
   teamIds: string[],
 ): StandingRow[] {
   const groupMatches = matches.filter(
-    (m) => m.phase === "group" && m.group_label === group,
+    (m) => m.stage === "group" && m.group_label === group,
   );
   return buildStandings(teamIds, matchesToResults(groupMatches, sets));
+}
+
+/** Each group's teams, as seen in its group matches. Keyed "A" … "D". */
+export function groupTeamIds(matches: Match[]): Record<string, string[]> {
+  const out: Record<string, Set<string>> = {};
+  for (const m of matches) {
+    if (m.stage !== "group" || !m.group_label) continue;
+    const set = (out[m.group_label] ??= new Set());
+    if (m.team_a_id) set.add(m.team_a_id);
+    if (m.team_b_id) set.add(m.team_b_id);
+  }
+  return Object.fromEntries(
+    Object.keys(out).sort().map((g) => [g, [...out[g]]]),
+  );
+}
+
+/** Every group's standings as team ids, best first — what autoFill reads
+ *  group_rank sources from. */
+export function groupStandings(matches: Match[], sets: MatchSet[]): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const [g, ids] of Object.entries(groupTeamIds(matches))) {
+    out[g] = standingsForGroup(matches, sets, g, ids).map((s) => s.teamId);
+  }
+  return out;
 }

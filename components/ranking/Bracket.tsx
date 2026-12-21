@@ -1,17 +1,18 @@
 import type { Match, Team } from "@/lib/db/types";
+import { TIERS, type Tier } from "@/lib/tournamentFormat";
+import { teamOrSource as teamLabel } from "@/lib/matchLabels";
 
 interface Props {
   matches: Match[];
   teams: Team[];
 }
 
-const teamLabel = (
-  id: string | null,
-  source: string | null,
-  teams: Team[],
-) => {
-  if (id) return teams.find((t) => t.id === id)?.name ?? id.slice(0, 6);
-  return source ?? "TBD";
+// Interim headings, one section per tier the schedule has. The D12 wording
+// with places (「銀級（5-8 名）」) comes with the bracket UI step.
+const TIER_HEADING: Record<Tier, string> = {
+  gold: "🥇 金級",
+  silver: "🥈 銀級",
+  bronze: "🥉 銅級",
 };
 
 function MatchCard({
@@ -23,13 +24,12 @@ function MatchCard({
   m: Match;
   teams: Team[];
   title: string;
-  accent: "gold" | "silver";
+  accent: Tier;
 }) {
   const isLive = m.status === "live";
   const isFinished = m.status === "finished";
   const isCanceled = m.status === "canceled";
-  const accentBorder =
-    accent === "gold" ? "border-amber-400/40" : "border-purple-400/30";
+  const accentBorder = ACCENT_BORDER[accent];
   return (
     <div
       className={`rounded-lg border p-3 ${
@@ -44,7 +44,7 @@ function MatchCard({
     >
       <div
         className={`text-xs uppercase mb-2 ${
-          accent === "gold" ? "text-amber-300/80" : "text-purple-300/80"
+          ACCENT_TEXT[accent]
         }`}
       >
         {title}
@@ -54,11 +54,11 @@ function MatchCard({
       </div>
       <div className="flex flex-col gap-1">
         <Row
-          name={teamLabel(m.team_a_id, m.team_a_source, teams)}
+          name={teamLabel(m.team_a_id, m.team_a_from, teams)}
           struck={isCanceled}
         />
         <Row
-          name={teamLabel(m.team_b_id, m.team_b_source, teams)}
+          name={teamLabel(m.team_b_id, m.team_b_from, teams)}
           struck={isCanceled}
         />
       </div>
@@ -70,6 +70,17 @@ function MatchCard({
     </div>
   );
 }
+
+const ACCENT_BORDER: Record<Tier, string> = {
+  gold: "border-amber-400/40",
+  silver: "border-slate-300/30",
+  bronze: "border-orange-700/40",
+};
+const ACCENT_TEXT: Record<Tier, string> = {
+  gold: "text-amber-300/80",
+  silver: "text-slate-300/80",
+  bronze: "text-orange-400/80",
+};
 
 function Row({ name, struck }: { name: string; struck?: boolean }) {
   return (
@@ -93,30 +104,22 @@ function loserOf(m: Match): string | null {
 function BracketSection({
   matches,
   teams,
-  accent,
-  semiPhase,
-  finalPhase,
-  thirdPhase,
-  finalTitle,
-  thirdTitle,
-  tiedRankLabel,
+  tier,
 }: {
+  /** This tier's knockout matches only. */
   matches: Match[];
   teams: Team[];
-  accent: "gold" | "silver";
-  semiPhase: Match["phase"];
-  finalPhase: Match["phase"];
-  thirdPhase: Match["phase"];
-  finalTitle: string;
-  thirdTitle: string;
-  /** Shown when the placement match is absent — e.g. "並列 3 名". */
-  tiedRankLabel: string;
+  tier: Tier;
 }) {
+  const accent = tier;
+  const finalTitle = "決賽";
+  const thirdTitle = "季軍戰";
+  const tiedRankLabel = "並列第 3";
   const semis = matches
-    .filter((m) => m.phase === semiPhase)
-    .sort((a, b) => (a.scheduled_at ?? "").localeCompare(b.scheduled_at ?? ""));
-  const final = matches.find((m) => m.phase === finalPhase);
-  const thirdRow = matches.find((m) => m.phase === thirdPhase);
+    .filter((m) => m.round === "semifinal")
+    .sort((a, b) => a.slot - b.slot);
+  const final = matches.find((m) => m.round === "final");
+  const thirdRow = matches.find((m) => m.round === "third_place");
   // "Present" = a live placement match that will actually be played. A
   // canceled row is kept in the DB (so users still see the match was cut)
   // but for bracket-fill purposes it's treated the same as "row doesn't
@@ -139,9 +142,9 @@ function BracketSection({
     : [];
 
   return (
-    // A lower bracket with no semis (6-team formats decide 5-6 in one match
-    // straight off the group standings) would leave the semis column as an
-    // empty half, so that case goes single-column instead.
+    // A 2-team tier (no semis: one match straight off the group standings)
+    // would leave the semis column as an empty half, so it goes
+    // single-column instead.
     <div
       className={
         semis.length === 0
@@ -156,7 +159,7 @@ function BracketSection({
               key={m.id}
               m={m}
               teams={teams}
-              title={`Semi ${i + 1}`}
+              title={`準決賽 ${i + 1}`}
               accent={accent}
             />
           ))}
@@ -171,11 +174,7 @@ function BracketSection({
         )}
         {wasCanceled && !showTied && (
           <div
-            className={`rounded-lg border border-dashed p-3 opacity-70 ${
-              accent === "gold"
-                ? "border-amber-400/40"
-                : "border-purple-400/30"
-            }`}
+            className={`rounded-lg border border-dashed p-3 opacity-70 ${ACCENT_BORDER[accent]}`}
           >
             <div className="text-xs uppercase mb-1 text-red-300">
               {thirdTitle}已取消
@@ -187,18 +186,10 @@ function BracketSection({
         )}
         {showTied && (
           <div
-            className={`rounded-lg border border-dashed p-3 ${
-              accent === "gold"
-                ? "border-amber-400/40"
-                : "border-purple-400/30"
-            }`}
+            className={`rounded-lg border border-dashed p-3 ${ACCENT_BORDER[accent]}`}
           >
             <div
-              className={`text-xs uppercase mb-2 ${
-                accent === "gold"
-                  ? "text-amber-300/80"
-                  : "text-purple-300/80"
-              }`}
+              className={`text-xs uppercase mb-2 ${ACCENT_TEXT[accent]}`}
             >
               {tiedRankLabel}
               {wasCanceled && (
@@ -231,17 +222,10 @@ function BracketSection({
 }
 
 export function Bracket({ matches, teams }: Props) {
-  const hasGold = matches.some((m) =>
-    ["semifinal", "final", "third_place"].includes(m.phase),
-  );
-  const hasSilver = matches.some((m) =>
-    ["silver_semifinal", "silver_final", "silver_third_place"].includes(
-      m.phase,
-    ),
-  );
-  const hasSilverSemis = matches.some((m) => m.phase === "silver_semifinal");
+  const knockout = matches.filter((m) => m.stage === "knockout");
+  const tiers = TIERS.filter((t) => knockout.some((m) => m.tier === t));
 
-  if (!hasGold && !hasSilver) {
+  if (tiers.length === 0) {
     return (
       <p className="text-sm text-muted-foreground text-center py-6">
         淘汰賽尚未建立。預賽結束後將自動填入。
@@ -251,47 +235,18 @@ export function Bracket({ matches, teams }: Props) {
 
   return (
     <div className="flex flex-col gap-6">
-      {hasGold && (
-        <section>
-          <h3 className="text-sm font-semibold mb-2 text-amber-300">
-            🥇 爭冠組（1-4 名）
+      {tiers.map((tier) => (
+        <section key={tier}>
+          <h3 className={`text-sm font-semibold mb-2 ${ACCENT_TEXT[tier]}`}>
+            {TIER_HEADING[tier]}
           </h3>
           <BracketSection
-            matches={matches}
+            matches={knockout.filter((m) => m.tier === tier)}
             teams={teams}
-            accent="gold"
-            semiPhase="semifinal"
-            finalPhase="final"
-            thirdPhase="third_place"
-            finalTitle="決賽"
-            thirdTitle="季軍戰"
-            tiedRankLabel="並列 3 名"
+            tier={tier}
           />
         </section>
-      )}
-      {hasSilver && (
-        <section>
-          {/* Heading follows the bracket that's actually there: groups of 4+
-              run a full 5-8 playoff, groups of 3 a single 5-6 game. Naming it
-              「5-8 名」over one match would have players looking for teams
-              that don't exist. Named by places rather than by "Silver", which
-              is recreational-tournament jargon these players don't use. */}
-          <h3 className="text-sm font-semibold mb-2 text-purple-300">
-            {hasSilverSemis ? "🏅 5-8 名排位賽" : "🏅 5-6 名"}
-          </h3>
-          <BracketSection
-            matches={matches}
-            teams={teams}
-            accent="silver"
-            semiPhase="silver_semifinal"
-            finalPhase="silver_final"
-            thirdPhase="silver_third_place"
-            finalTitle="5-6 名"
-            thirdTitle="7-8 名"
-            tiedRankLabel="並列 7 名"
-          />
-        </section>
-      )}
+      ))}
     </div>
   );
 }

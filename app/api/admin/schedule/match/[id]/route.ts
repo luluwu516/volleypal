@@ -50,7 +50,7 @@ export async function DELETE(
   const db = supabaseAdmin();
   const { data: match, error: qErr } = await db
     .from("matches")
-    .select("id, status, phase")
+    .select("id, status, stage")
     .eq("id", id)
     .maybeSingle();
   if (qErr) {
@@ -73,7 +73,7 @@ export async function DELETE(
   if (updErr) {
     return NextResponse.json({ error: updErr.message }, { status: 400 });
   }
-  return NextResponse.json({ ok: true, phase: match.phase });
+  return NextResponse.json({ ok: true, stage: match.stage });
 }
 
 /**
@@ -98,7 +98,7 @@ export async function PATCH(
 
   const { data: match, error: qErr } = await db
     .from("matches")
-    .select("id, status, phase")
+    .select("id, status, stage")
     .eq("id", id)
     .maybeSingle();
   if (qErr) {
@@ -121,5 +121,5 @@ export async function PATCH(
   if (updErr) {
     return NextResponse.json({ error: updErr.message }, { status: 400 });
   }
-  return NextResponse.json({ ok: true, phase: match.phase });
+  return NextResponse.json({ ok: true, stage: match.stage });
 }

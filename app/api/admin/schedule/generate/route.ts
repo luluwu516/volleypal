@@ -2,8 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getAdminSession } from "@/lib/auth/getSession";
 import { supabaseAdmin } from "@/lib/supabase/server";
-import { buildFullSchedule, type SchedulerTeam } from "@/lib/scheduler";
-import { tournamentShape } from "@/lib/tournamentFormat";
+import { buildFullSchedule, seedIntoGroups } from "@/lib/scheduler";
+import { deriveFormat, TierOptionsSchema } from "@/lib/tournamentFormat";
 import { findAdminByPin } from "@/lib/auth/pin";
 import { tryRateLimit, clientIp } from "@/lib/rateLimit";
 
@@ -52,22 +52,38 @@ export async function POST(req: Request) {
     }
   }
 
-  // Size and placement toggles live on the tournament row so the choices
-  // persist across regens; the bracket shape is derived from them.
-  const { data: tournamentRow } = await db
+  // Size, groups and per-tier options live on the tournament row so the
+  // choices persist across regens; the bracket is derived from them.
+  const { data: tournamentRow, error: trErr } = await db
     .from("tournaments")
-    .select(
-      "num_teams, group_rounds, skip_third_place, skip_silver_bracket, skip_silver_third_place",
-    )
+    .select("num_teams, num_groups, group_rounds, tier_options")
     .eq("id", body.tournamentId)
     .maybeSingle();
-  const shape = tournamentShape({
-    numTeams: tournamentRow?.num_teams ?? 8,
-    groupRounds: tournamentRow?.group_rounds ?? 1,
-    skipThirdPlace: Boolean(tournamentRow?.skip_third_place),
-    skipSilverBracket: Boolean(tournamentRow?.skip_silver_bracket),
-    skipSilverThirdPlace: Boolean(tournamentRow?.skip_silver_third_place),
-  });
+  if (trErr) throw trErr;
+  if (!tournamentRow) {
+    return NextResponse.json({ error: "找不到賽事" }, { status: 404 });
+  }
+  const tierOptions = TierOptionsSchema.safeParse(tournamentRow.tier_options ?? []);
+  if (!tierOptions.success) {
+    return NextResponse.json(
+      { error: "賽事設定的分級選項格式不正確，請到賽事設定檢查" },
+      { status: 400 },
+    );
+  }
+  let format;
+  try {
+    format = deriveFormat({
+      numTeams: tournamentRow.num_teams,
+      numGroups: tournamentRow.num_groups,
+      groupRounds: tournamentRow.group_rounds,
+      tierOptions: tierOptions.data,
+    });
+  } catch {
+    return NextResponse.json(
+      { error: `${tournamentRow.num_teams} 隊無法平均分成 ${tournamentRow.num_groups} 組，請到賽事設定修改` },
+      { status: 400 },
+    );
+  }
 
   const { data: teams, error: tErr } = await db
     .from("teams")
@@ -75,32 +91,21 @@ export async function POST(req: Request) {
     .eq("tournament_id", body.tournamentId)
     .order("seed", { ascending: true, nullsFirst: false });
   if (tErr) throw tErr;
-  if (!teams || teams.length !== shape.numTeams) {
+  if (!teams || teams.length !== format.numTeams) {
     return NextResponse.json(
       {
-        error: `賽事設定為 ${shape.numTeams} 隊 (目前有 ${teams?.length ?? 0} 隊)。請先重新分隊,或到賽事設定改隊伍數。`,
+        error: `賽事設定為 ${format.numTeams} 隊 (目前有 ${teams?.length ?? 0} 隊)。請先重新分隊,或到賽事設定改隊伍數。`,
       },
       { status: 400 },
     );
   }
 
-  // Snake-draft seeds into groups so that:
-  //   - same-element sub-teams (e.g. 土象 A / 土象 B) end up in different groups,
-  //   - the two groups don't play symmetric mirror matchups
-  //     (avoids the "土象A vs 水象A" + "土象B vs 水象B" pattern in parallel courts).
-  // Seeds 1-8 -> A B B A A B B A; seeds 1-6 -> A B B A A B. Generalised from
-  // the pair index so any even team count snakes the same way.
-  const groupA: SchedulerTeam[] = [];
-  const groupB: SchedulerTeam[] = [];
-  teams.forEach((t, i) => {
-    const pair = Math.floor(i / 2);
-    const label = (pair + (i % 2)) % 2 === 0 ? "A" : "B";
-    (label === "A" ? groupA : groupB).push({ id: t.id, groupLabel: label });
-  });
-
+  // Snake-draft seeds into groups (A B B A … / A B C D D C B A …): keeps
+  // same-element sub-teams apart, and puts seeds 1–4 in A–D so the 4-group
+  // crossover (A–D, B–C) is 1 v 4 and 2 v 3. See seedIntoGroups().
   const schedule = buildFullSchedule({
-    teams: [...groupA, ...groupB],
-    shape,
+    teams: seedIntoGroups(teams.map((t) => t.id), format.numGroups),
+    format,
     numCourts: body.numCourts,
     matchDurationMin: body.matchDurationMin,
     startsAt: new Date(body.startsAt),
@@ -113,36 +118,26 @@ export async function POST(req: Request) {
     .eq("tournament_id", body.tournamentId)
     .neq("status", "finished");
 
-  const rows = [
-    ...schedule.groupMatches.map((m) => ({
-      tournament_id: body.tournamentId,
-      phase: m.phase,
-      group_label: m.groupLabel,
-      court: m.court,
-      scheduled_at: m.scheduledAt.toISOString(),
-      team_a_id: m.teamAId,
-      team_b_id: m.teamBId,
-      team_a_source: m.teamASource ?? null,
-      team_b_source: m.teamBSource ?? null,
-      referee_team_id: m.refereeTeamId ?? null,
-      status: "pending",
-    })),
-    ...schedule.knockoutMatches.map((m) => ({
-      tournament_id: body.tournamentId,
-      phase: m.phase,
-      group_label: null,
-      court: m.court,
-      scheduled_at: m.scheduledAt.toISOString(),
-      team_a_id: m.teamAId,
-      team_b_id: m.teamBId,
-      team_a_source: m.teamASource ?? null,
-      team_b_source: m.teamBSource ?? null,
-      // Knockout refs assigned dynamically: previous match's loser refs the
-      // next pending knockout match. See /api/match/[id]/status.
-      referee_team_id: null,
-      status: "pending",
-    })),
-  ];
+  // Knockout referees stay null here and are assigned as the knockout is
+  // played: when a knockout match finishes, its loser referees the next
+  // pending knockout match without one (/api/match/[id]/status). D13's
+  // pre-planned referee_from replaces this in the next step.
+  const rows = [...schedule.groupMatches, ...schedule.knockoutMatches].map((m) => ({
+    tournament_id: body.tournamentId,
+    stage: m.stage,
+    group_label: m.groupLabel,
+    tier: m.tier,
+    round: m.round,
+    slot: m.slot,
+    court: m.court,
+    scheduled_at: m.scheduledAt.toISOString(),
+    team_a_id: m.teamAId,
+    team_b_id: m.teamBId,
+    team_a_from: m.teamAFrom,
+    team_b_from: m.teamBFrom,
+    referee_team_id: m.refereeTeamId,
+    status: "pending",
+  }));
   const { error: insErr } = await db.from("matches").insert(rows);
   if (insErr) throw insErr;
 

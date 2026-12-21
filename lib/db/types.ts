@@ -4,6 +4,8 @@
  * to `supabase gen types typescript`.
  */
 
+import type { KnockoutRound, Source, Tier, TierOption } from "../tournamentFormat";
+
 export type TournamentMode = "classic" | "zodiac";
 export type GroupingStrategy =
   | "zodiac_together"
@@ -25,16 +27,10 @@ export type PositionType =
   | "opposite"
   | "libero"
   | "any";
-export type MatchPhase =
-  | "group"
-  | "semifinal"
-  | "final"
-  | "third_place"
-  | "silver_semifinal"
-  | "silver_final"
-  | "silver_third_place";
+export type MatchStage = "group" | "knockout";
 export type MatchStatus = "pending" | "live" | "finished" | "canceled";
-export type GroupLabel = "A" | "B";
+/** matches.group_label: "A" … "D" (D11). Text in the DB, checked by regex. */
+export type GroupLabel = string;
 export type AnnouncementLevel = "info" | "warn" | "urgent";
 
 // ---- v2 ----
@@ -107,9 +103,10 @@ export interface Tournament {
   max_active_participants: number;
   max_non_taiwanese: number;
   allow_player_broadcast: boolean;
-  skip_third_place: boolean;
-  skip_silver_bracket: boolean;
-  skip_silver_third_place: boolean;
+  /** 2 or 4 (D11). */
+  num_groups: number;
+  /** D19, validated by TierOptionsSchema. Not listed = played, with 3rd place. */
+  tier_options: TierOption[];
   rules_doc_url: string | null;
   registration_form_url: string | null;
   waiver_url: string | null;
@@ -158,14 +155,22 @@ export interface Team {
 export interface Match {
   id: string;
   tournament_id: string;
-  phase: MatchPhase;
+  // D20: position. Group matches: stage + group_label. Knockout: stage +
+  // tier + round. slot is 1-based within the group or (tier, round).
+  stage: MatchStage;
   group_label: GroupLabel | null;
+  tier: Tier | null;
+  round: KnockoutRound | null;
+  slot: number;
   court: number | null;
   scheduled_at: string | null;
   team_a_id: string | null;
   team_b_id: string | null;
-  team_a_source: string | null;
-  team_b_source: string | null;
+  /** Knockout: where each team comes from (D20). Validate with SourceSchema
+   *  before trusting the shape; display via lib/matchLabels. */
+  team_a_from: Source | null;
+  team_b_from: Source | null;
+  referee_from: Source | null;
   status: MatchStatus;
   serving_team_id: string | null;
   winner_team_id: string | null;

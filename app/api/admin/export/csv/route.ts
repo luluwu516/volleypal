@@ -8,6 +8,7 @@ import { elementFromBirthday, signFromBirthday } from "@/lib/zodiac";
 import { MBTI_TO_TEMPERAMENT } from "@/lib/mbti";
 import type { MbtiTypeCode, Waiver } from "@/lib/db/types";
 import { signedAtOf, waiversByRegistration } from "@/lib/waivers";
+import { matchLabel, sourceLabel } from "@/lib/matchLabels";
 
 // Per-table CSV export for admin backup / paper printouts. `?kind=` picks
 // which table to dump. Rationale for splitting from the JSON export: CSV is
@@ -236,7 +237,7 @@ async function buildScheduleCsv(db: DB, tid: string): Promise<string> {
   const { data: matches } = await db
     .from("matches")
     .select(
-      "scheduled_at, court, phase, group_label, team_a_id, team_b_id, team_a_source, team_b_source, referee_team_id",
+      "scheduled_at, court, stage, group_label, tier, round, slot, team_a_id, team_b_id, team_a_from, team_b_from, referee_team_id",
     )
     .eq("tournament_id", tid)
     .order("scheduled_at", { ascending: true, nullsFirst: false });
@@ -249,10 +250,10 @@ async function buildScheduleCsv(db: DB, tid: string): Promise<string> {
   const rows = (matches ?? []).map((m) => [
     fmtTs(m.scheduled_at),
     m.court ?? "",
-    m.phase,
+    matchLabel(m),
     m.group_label ?? "",
-    m.team_a_id ? teamName.get(m.team_a_id) ?? "?" : m.team_a_source ?? "TBD",
-    m.team_b_id ? teamName.get(m.team_b_id) ?? "?" : m.team_b_source ?? "TBD",
+    m.team_a_id ? teamName.get(m.team_a_id) ?? "?" : sourceLabel(m.team_a_from),
+    m.team_b_id ? teamName.get(m.team_b_id) ?? "?" : sourceLabel(m.team_b_from),
     m.referee_team_id ? teamName.get(m.referee_team_id) ?? "?" : "",
   ]);
   return csvDoc(
@@ -265,7 +266,7 @@ async function buildResultsCsv(db: DB, tid: string): Promise<string> {
   const { data: matches } = await db
     .from("matches")
     .select(
-      "id, scheduled_at, court, phase, team_a_id, team_b_id, winner_team_id, status",
+      "id, scheduled_at, court, stage, group_label, tier, round, slot, team_a_id, team_b_id, winner_team_id, status",
     )
     .eq("tournament_id", tid)
     .order("scheduled_at", { ascending: true, nullsFirst: false });
@@ -303,7 +304,7 @@ async function buildResultsCsv(db: DB, tid: string): Promise<string> {
     return [
       fmtTs(m.scheduled_at),
       m.court ?? "",
-      m.phase,
+      matchLabel(m),
       m.team_a_id ? teamName.get(m.team_a_id) ?? "?" : "TBD",
       m.team_b_id ? teamName.get(m.team_b_id) ?? "?" : "TBD",
       s1?.score_a ?? "",

@@ -1,29 +1,16 @@
 /**
- * Derives the shape of a tournament from its settings.
+ * Derives the shape of a tournament from its settings (D11, D12, D19).
  *
  * This started life as an enum of named formats ("8 teams, groups of 4, gold
  * and silver"), which was wrong twice over. Team count is a NUMBER, so
  * enumerating it means a new enum value and a migration every time a roster
  * is a different size. And "only play the gold bracket" isn't a format at all
- * — it's switching an optional placement match off, which is the same axis as
- * 不打季軍賽 and belongs with it.
+ * — it's switching an optional placement match off.
  *
- * So the settings are:
- *   numTeams     — how many teams, split into two equal groups
- *   groupRounds  — how many times each group plays itself through
- *   the placement toggles — which optional matches to actually play
- *
- * and everything else, the lower bracket included, is derived. The lower
- * bracket is not a choice: the gold bracket always takes the top 2 of each
- * group, so what's left over is whatever the group size leaves over.
- *
- *   group of 2 → nothing left, no lower bracket
- *   group of 3 → one team each, a single 5-6 game
- *   group of 4 → two each, crossover semis for places 5-8
- *   group of 5+ → two each into those semis; #5 and below take their
- *                 placement from group record, as they would anyway
- *
- * That makes 4, 6, 8, 10, 12… all fall out of one rule with no new options.
+ * So the settings are numbers and switches — team count, group count, how
+ * many times each group plays itself, per-tier options — and the whole
+ * bracket is derived from them by deriveFormat() below. Keep it that way:
+ * a new kind of tournament should be a new number, not a new branch.
  */
 
 import { z } from "zod";
@@ -64,43 +51,6 @@ export function teamCountSupported(
     : teamCount >= 2;
 }
 
-export interface FormatSettings {
-  numTeams: number;
-  groupRounds: number;
-  skipThirdPlace?: boolean;
-  /**
-   * Drop the lower bracket entirely; 5th and below rank on group record.
-   * Shown to admins as 不打排位賽 — the DB column and these fields keep the
-   * "silver" name, but no player-facing string uses it.
-   */
-  skipSilverBracket?: boolean;
-  /**
-   * Drop the LAST lower-bracket placement match — the 7-8 game when the
-   * bracket has semis, the 5-6 game when it's a single match. The teams it
-   * would have separated are displayed as tied.
-   */
-  skipSilverThirdPlace?: boolean;
-}
-
-export interface TournamentShape {
-  numTeams: number;
-  /** Teams per group. Both groups are equal, always numTeams / 2. */
-  groupSize: number;
-  groupRounds: number;
-  lowerBracket: "semis" | "single" | "none";
-  /**
-   * Teams per group that play no knockout match at all, because the gold and
-   * lower brackets between them don't reach that far down the group. Their
-   * final placement comes from the standings table.
-   */
-  unbracketedPerGroup: number;
-  skipThirdPlace: boolean;
-  skipSilverThirdPlace: boolean;
-  groupMatches: number;
-  knockoutMatches: number;
-  totalMatches: number;
-}
-
 /** Smallest team count for G groups: groups of at least 2, and MIN_TEAMS. */
 function minTeamsFor(numGroups: number): number {
   return Math.max(MIN_TEAMS, 2 * numGroups);
@@ -136,83 +86,6 @@ export function clampTeamCount(n: number | null | undefined, numGroups = 2): num
 export function clampGroupRounds(n: number | null | undefined): number {
   if (typeof n !== "number" || !Number.isFinite(n)) return 1;
   return Math.min(Math.max(Math.round(n), 1), 2);
-}
-
-/**
- * v1: two groups, at most two tiers, three skip_* toggles. Kept only because
- * lib/scheduler.ts still consumes TournamentShape; deriveFormat() below is
- * its v2 replacement, and this goes once the scheduler has moved over.
- */
-export function tournamentShape(s: FormatSettings): TournamentShape {
-  const numTeams = clampTeamCount(s.numTeams);
-  const groupRounds = clampGroupRounds(s.groupRounds);
-  const groupSize = numTeams / 2;
-
-  const lowerBracket: TournamentShape["lowerBracket"] = s.skipSilverBracket
-    ? "none"
-    : groupSize >= 4
-      ? "semis"
-      : groupSize === 3
-        ? "single"
-        : "none";
-
-  // How far down each group the brackets reach: gold takes 2, then whatever
-  // the lower bracket takes on top of that.
-  const bracketed =
-    2 + (lowerBracket === "semis" ? 2 : lowerBracket === "single" ? 1 : 0);
-  const unbracketedPerGroup = Math.max(0, groupSize - bracketed);
-
-  const skipThirdPlace = Boolean(s.skipThirdPlace);
-  const skipSilverThirdPlace = Boolean(s.skipSilverThirdPlace);
-
-  const perGroup = (groupSize * (groupSize - 1)) / 2;
-  const groupMatches = perGroup * 2 * groupRounds;
-
-  // Gold is the same in every shape: two semis, a final, and a 3rd-place
-  // match unless it's switched off.
-  let knockoutMatches = 3 + (skipThirdPlace ? 0 : 1);
-  if (lowerBracket === "semis") {
-    knockoutMatches += 3 + (skipSilverThirdPlace ? 0 : 1);
-  } else if (lowerBracket === "single") {
-    knockoutMatches += skipSilverThirdPlace ? 0 : 1;
-  }
-
-  return {
-    numTeams,
-    groupSize,
-    groupRounds,
-    lowerBracket,
-    unbracketedPerGroup,
-    skipThirdPlace,
-    skipSilverThirdPlace,
-    groupMatches,
-    knockoutMatches,
-    totalMatches: groupMatches + knockoutMatches,
-  };
-}
-
-/** Human summary of what this configuration will actually play. */
-export function describeShape(shape: TournamentShape): string {
-  const parts = [
-    `兩組各 ${shape.groupSize} 隊,${shape.groupRounds === 2 ? "各打兩輪" : "單循環"} ${shape.groupMatches} 場`,
-  ];
-  parts.push("爭冠組打 1-4 名");
-  if (shape.lowerBracket === "semis") {
-    parts.push(
-      shape.skipSilverThirdPlace
-        ? "排位賽打 5-8 名(不打 7-8)"
-        : "排位賽打 5-8 名",
-    );
-  } else if (shape.lowerBracket === "single") {
-    parts.push(shape.skipSilverThirdPlace ? "無 5-6 名戰" : "一場定 5-6 名");
-  }
-  if (shape.unbracketedPerGroup > 0) {
-    const from = 2 + (shape.lowerBracket === "semis" ? 2 : shape.lowerBracket === "single" ? 1 : 0);
-    parts.push(`各組第 ${from + 1} 名以後依小組戰績排名`);
-  } else if (shape.lowerBracket === "none" && shape.groupSize > 2) {
-    parts.push("5 名以後依小組戰績排名");
-  }
-  return parts.join(",") + "。";
 }
 
 /**
@@ -285,26 +158,26 @@ export function refereeCoverage(
  * Wall-clock slots the schedule needs, assuming every court stays busy. A
  * floor rather than a promise — the group scheduler also enforces a rest
  * constraint, which can leave a court idle in a slot.
+ *
+ * Group slots are bounded by concurrency, not just courts: a group of g can
+ * only have floor(g / 2) matches going at once. The knockout runs in two
+ * waves, as the scheduler lays it out: every match fed only by the group
+ * standings (all semis, and a 2-team tier's single final), then every match
+ * that waits on a semi.
  */
-export function minSlotCount(
-  shape: TournamentShape,
-  numCourts: number,
-): number {
+export function minSlotCount(format: Format, numCourts: number): number {
   const courts = Math.max(1, numCourts);
-  const groupSlots = Math.ceil(shape.groupMatches / courts);
-  // The knockout runs in two waves: everything that depends only on the group
-  // standings, then everything that waits on a semi result.
-  const firstWave =
-    2 +
-    (shape.lowerBracket === "semis"
-      ? 2
-      : shape.lowerBracket === "single" && !shape.skipSilverThirdPlace
-        ? 1
-        : 0);
-  const secondWave = Math.max(0, shape.knockoutMatches - firstWave);
-  return (
-    groupSlots + Math.ceil(firstWave / courts) + Math.ceil(secondWave / courts)
-  );
+  const perSlot = maxConcurrentMatches(format.numTeams, courts, format.numGroups);
+  const groupSlots = Math.ceil(format.groupMatches / perSlot);
+  const knockout = format.tiers.flatMap((t) => t.matches);
+  const firstWave = knockout.filter(isFedByGroups).length;
+  const secondWave = knockout.length - firstWave;
+  return groupSlots + Math.ceil(firstWave / courts) + Math.ceil(secondWave / courts);
+}
+
+/** Both teams come from the group standings: playable as soon as groups end. */
+export function isFedByGroups(m: Pick<KnockoutMatchSpec, "teamA" | "teamB">): boolean {
+  return m.teamA.type === "group_rank" && m.teamB.type === "group_rank";
 }
 
 // ============================================================================
@@ -327,8 +200,8 @@ export function minSlotCount(
 // bronze — only 14 or 16 teams — is placed on group record, as v1 placed
 // 5th and below when it had no lower bracket.
 //
-// v1's format is exactly the 2-group, ≤ 2-tier case of this; the tests hold
-// the two to the same match counts where both exist.
+// v1's format (two groups, gold plus a lower bracket, three skip_* switches)
+// is exactly the 2-group, ≤ 2-tier case of this.
 
 export const TIERS = ["gold", "silver", "bronze"] as const;
 export type Tier = (typeof TIERS)[number];
@@ -359,6 +232,24 @@ export const TierOptionsSchema = z
 export type Source =
   | { type: "group_rank"; group: string; rank: number }
   | { type: "winner" | "loser"; tier: Tier; round: KnockoutRound; slot: number };
+
+export const KNOCKOUT_ROUNDS = ["semifinal", "final", "third_place"] as const;
+
+/** Validates a team_a_from / team_b_from / referee_from value read back from
+ *  the DB, whose own check only looks at "type". */
+export const SourceSchema: z.ZodType<Source> = z.union([
+  z.object({
+    type: z.literal("group_rank"),
+    group: z.enum(["A", "B", "C", "D"]),
+    rank: z.number().int().min(1),
+  }),
+  z.object({
+    type: z.enum(["winner", "loser"]),
+    tier: z.enum(TIERS),
+    round: z.enum(KNOCKOUT_ROUNDS),
+    slot: z.number().int().min(1),
+  }),
+]);
 
 export interface KnockoutMatchSpec {
   tier: Tier;
@@ -549,4 +440,30 @@ export function describeFormat(f: Format): string {
     parts.push(`${f.unbracketed.places[0]}-${f.unbracketed.places[1]} 名依預賽成績`);
   }
   return parts.join("；") + "。";
+}
+
+/**
+ * The format a tournaments row describes, or null if its settings don't make
+ * one (a team count the groups can't split, malformed tier_options). For
+ * pages, which should say so rather than crash; the generate route checks
+ * each part itself to give a specific error.
+ */
+export function formatOfTournament(row: {
+  num_teams: number | null;
+  num_groups: number | null;
+  group_rounds: number | null;
+  tier_options: unknown;
+}): Format | null {
+  const options = TierOptionsSchema.safeParse(row.tier_options ?? []);
+  if (!options.success) return null;
+  try {
+    return deriveFormat({
+      numTeams: row.num_teams ?? 8,
+      numGroups: row.num_groups ?? 2,
+      groupRounds: row.group_rounds ?? 1,
+      tierOptions: options.data,
+    });
+  } catch {
+    return null;
+  }
 }

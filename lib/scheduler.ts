@@ -1,66 +1,85 @@
 /**
  * Tournament scheduler for VolleyPal.
  *
- * Every format is two groups (A, B) playing a round-robin, then a crossover
- * knockout: top 2 of each group into the Gold semis (A1 vs B2, B1 vs A2),
- * then final + 3rd place. What varies is the group size, how many times each
- * group plays itself, and the lower bracket — all of which `TournamentShape`
- * carries, derived in `lib/tournamentFormat.ts` from two numbers and the
- * placement toggles rather than enumerated.
+ * Lays a `Format` (lib/tournamentFormat.ts — G groups, tiers by rank band)
+ * out in time: a round-robin in every group, then each tier's knockout. What
+ * the knockout contains, and where each slot's team comes from, is decided
+ * by deriveFormat(); this file only decides when and on which court.
+ *
+ * Output uses the D20 match structure directly: stage / group_label / tier /
+ * round / slot for the position, and team_a_from / team_b_from sources for
+ * knockout slots that aren't known yet. No display text is produced here.
  *
  * Court & time assignment is greedy: at each timeslot we fill as many courts
  * as possible with matches whose teams are not already playing this slot and
  * who did not play the previous slot (rest constraint, best-effort).
  */
 
-import type { TournamentShape } from "./tournamentFormat";
+import {
+  isFedByGroups,
+  type Format,
+  type KnockoutRound,
+  type Source,
+  type Tier,
+} from "./tournamentFormat";
 
 export interface SchedulerTeam {
   id: string;
-  groupLabel: "A" | "B";
+  /** "A" … "D" — must be one of format.groups. */
+  groupLabel: string;
 }
 
 export interface SchedulerInput {
-  /** Must hold exactly `shape.numTeams`, split evenly between A and B. */
+  /** Exactly format.numTeams, format.groupSize in each group. */
   teams: SchedulerTeam[];
-  shape: TournamentShape;
+  format: Format;
   numCourts: number;
   matchDurationMin: number;
-  /** ISO timestamp for the first match. */
+  /** When the first match starts. */
   startsAt: Date;
 }
 
-export type Phase =
-  | "group"
-  | "semifinal"
-  | "final"
-  | "third_place"
-  | "silver_semifinal"
-  | "silver_final"
-  | "silver_third_place";
-
 export interface ScheduledMatch {
-  phase: Phase;
-  groupLabel: "A" | "B" | null;
-  /** index within phase (0-based) — useful for debugging */
-  index: number;
+  stage: "group" | "knockout";
+  /** Group matches only. */
+  groupLabel: string | null;
+  /** Knockout matches only. */
+  tier: Tier | null;
+  round: KnockoutRound | null;
+  /** 1-based within the group, or within (tier, round). */
+  slot: number;
   teamAId: string | null;
   teamBId: string | null;
-  /** Display source label when teamId is null (e.g. "Group A #1"). */
-  teamASource?: string;
-  teamBSource?: string;
+  /** Knockout matches: where each team will come from (D20). */
+  teamAFrom: Source | null;
+  teamBFrom: Source | null;
   court: number;
   scheduledAt: Date;
-  /** Team responsible for refereeing this match. Null when there aren't
-   *  enough resting teams (e.g. court count is too high) or for knockout
-   *  matches where the referee is assigned dynamically when the previous
-   *  match finishes (loser refs the next). */
-  refereeTeamId?: string | null;
+  /** Group matches: a resting team, or null when the slot has too few.
+   *  Knockout matches: always null here — see the generate route. */
+  refereeTeamId: string | null;
 }
 
 export interface ScheduledTournament {
   groupMatches: ScheduledMatch[];
   knockoutMatches: ScheduledMatch[];
+}
+
+/**
+ * Snake-draft seeded teams into G groups: A B … G G … B A A B …
+ *
+ * With 2 groups that's v1's A B B A A B B A. With 4 it's A B C D D C B A, so
+ * group A holds seed 1 and group D seed 4 — the premise of deriveFormat's
+ * A–D / B–C crossover being seed 1 v 4 and 2 v 3. It also keeps same-element
+ * sub-teams (土象 A / 土象 B, adjacent seeds) apart.
+ */
+export function seedIntoGroups(teamIdsBySeed: string[], numGroups: number): SchedulerTeam[] {
+  const labels = ["A", "B", "C", "D"].slice(0, numGroups);
+  return teamIdsBySeed.map((id, i) => {
+    const row = Math.floor(i / numGroups);
+    const pos = i % numGroups;
+    return { id, groupLabel: labels[row % 2 === 0 ? pos : numGroups - 1 - pos] };
+  });
 }
 
 /**
@@ -77,10 +96,9 @@ export function roundRobinPairs<T>(teams: T[]): Array<[T, T]> {
   return pairs;
 }
 
-interface PendingMatch {
-  phase: Phase;
-  groupLabel: "A" | "B" | null;
-  index: number;
+interface PendingGroupMatch {
+  groupLabel: string;
+  slot: number;
   teamAId: string;
   teamBId: string;
 }
@@ -90,7 +108,7 @@ interface PendingMatch {
  * and tries to avoid back-to-back matches when possible.
  */
 function assignCourtsAndTimes(
-  matches: PendingMatch[],
+  matches: PendingGroupMatch[],
   numCourts: number,
   matchDurationMin: number,
   startsAt: Date,
@@ -103,7 +121,7 @@ function assignCourtsAndTimes(
 
   while (remaining.length > 0) {
     const slotTeams = new Set<string>();
-    const slotPicks: PendingMatch[] = [];
+    const slotPicks: PendingGroupMatch[] = [];
 
     // Prefer matches with no team that played last slot
     const preferred = remaining.filter(
@@ -129,15 +147,18 @@ function assignCourtsAndTimes(
 
     slotPicks.forEach((m, courtIdx) => {
       out.push({
-        phase: m.phase,
+        stage: "group",
         groupLabel: m.groupLabel,
-        index: m.index,
+        tier: null,
+        round: null,
+        slot: m.slot,
         teamAId: m.teamAId,
         teamBId: m.teamBId,
+        teamAFrom: null,
+        teamBFrom: null,
         court: courtIdx + 1,
-        scheduledAt: new Date(
-          startsAt.getTime() + slot * matchDurationMin * 60_000,
-        ),
+        scheduledAt: new Date(startsAt.getTime() + slot * matchDurationMin * 60_000),
+        refereeTeamId: null,
       });
       remaining.splice(remaining.indexOf(m), 1);
     });
@@ -160,8 +181,7 @@ function assignCourtsAndTimes(
  *   3. Didn't play last slot — resting teams get a real rest.
  *
  * Mutates the input array (sets refereeTeamId). If there aren't enough
- * resting teams in a slot (i.e. numCourts > floor(totalTeams/2)), some
- * matches are left with refereeTeamId = null.
+ * resting teams in a slot, some matches are left with refereeTeamId = null.
  */
 export function assignGroupRefs(
   matches: ScheduledMatch[],
@@ -213,39 +233,31 @@ export function assignGroupRefs(
   return matches;
 }
 
-export function scheduleGroupStage(
-  input: SchedulerInput,
-): ScheduledMatch[] {
-  const { groupSize, groupRounds } = input.shape;
-  const groupA = input.teams.filter((t) => t.groupLabel === "A");
-  const groupB = input.teams.filter((t) => t.groupLabel === "B");
-  if (groupA.length !== groupSize || groupB.length !== groupSize) {
-    throw new Error(
-      `scheduler: ${input.shape.numTeams} teams means ${groupSize} per group, got A=${groupA.length} B=${groupB.length}`,
-    );
-  }
-  const pending: PendingMatch[] = [];
-  for (const [label, group] of [
-    ["A", groupA],
-    ["B", groupB],
-  ] as const) {
-    let idx = 0;
+export function scheduleGroupStage(input: SchedulerInput): ScheduledMatch[] {
+  const { groups, groupSize, groupRounds, numTeams } = input.format;
+  const pending: PendingGroupMatch[] = [];
+  // Group by group, as v1 did with A then B. The greedy assignment's rest
+  // preference already rotates groups across courts, and keeping the order
+  // keeps 2-group schedules identical to v1's.
+  for (const label of groups) {
+    const members = input.teams.filter((t) => t.groupLabel === label);
+    if (members.length !== groupSize) {
+      throw new Error(
+        `scheduler: ${numTeams} teams in ${groups.length} groups means ${groupSize} per group, group ${label} has ${members.length}`,
+      );
+    }
+    let slot = 1;
     for (let round = 0; round < groupRounds; round++) {
-      for (const [a, b] of roundRobinPairs(group)) {
+      for (const [a, b] of roundRobinPairs(members)) {
         // Second time through, swap who is listed first. Nothing downstream
         // depends on the order, but it keeps the 對戰表 from showing the same
         // fixture twice in the same orientation, which reads like a bug.
         const [home, away] = round % 2 === 0 ? [a, b] : [b, a];
-        pending.push({
-          phase: "group",
-          groupLabel: label,
-          index: idx++,
-          teamAId: home.id,
-          teamBId: away.id,
-        });
+        pending.push({ groupLabel: label, slot: slot++, teamAId: home.id, teamBId: away.id });
       }
     }
   }
+  if (pending.length === 0) return [];
   const scheduled = assignCourtsAndTimes(
     pending,
     input.numCourts,
@@ -259,179 +271,43 @@ export function scheduleGroupStage(
 }
 
 /**
- * Source label for the single 5-6 match a "single" lower bracket produces.
- * Load-bearing: it's how autoFillKnockout tells that 5-6 match (filled from
- * the group standings the moment the groups end) apart from the 8-team
- * silver_final (filled from its own semis' winners).
- */
-export const SILVER_DIRECT_SOURCE_A = "A 組 #3";
-export const SILVER_DIRECT_SOURCE_B = "B 組 #3";
-
-/**
- * Generate knockout shells (no team IDs yet) for both brackets.
+ * Knockout shells: every match deriveFormat() lists, with no teams yet —
+ * only their sources. lib/autoFillKnockout.ts fills them as results come in.
  *
- * The DB phases are named semifinal / silver_semifinal etc. and stay that
- * way; the player-facing labels live in ScheduleList and Bracket and are
- * named by the places at stake instead, since "Silver bracket" is jargon
- * these players don't use.
- *
- * Upper bracket, identical in every shape (top 2 of each group, places 1-4):
- *   - Semi 1:   A 組 #1 vs B 組 #2
- *   - Semi 2:   B 組 #1 vs A 組 #2
- *   - 決賽:      Semi 1 W vs Semi 2 W   (1st vs 2nd)
- *   - 季軍賽:    Semi 1 L vs Semi 2 L   (3rd vs 4th)
- *
- * Lower bracket, per `shape.lowerBracket` — which is derived from the group
- * size rather than chosen, since the gold bracket always takes the top 2 and
- * what's left over is whatever the group size leaves over:
- *   "semis"  (groups of 4+ — #3 and #4 of each group play for places 5-8)
- *   - Semi S1:  A 組 #3 vs B 組 #4
- *   - Semi S2:  B 組 #3 vs A 組 #4
- *   - 5-6 名:    Semi S1 W vs Semi S2 W
- *   - 7-8 名:    Semi S1 L vs Semi S2 L
- *
- *   "single" (groups of 3 — one match between the group thirds)
- *   - 5-6 名:    A 組 #3 vs B 組 #3
- *     Runs in the FIRST knockout wave, not the second: it depends only on the
- *     group standings, so making it wait for the gold semis would idle a
- *     court and push the finals a slot later for no reason.
- *
- *   "none"   nothing — 5th and below stand on group record. Also what you
- *            get from 不打排位賽, which is a placement toggle, not a shape.
- *
- * Scheduled in two waves (everything that depends only on groups, then
- * everything that depends on a semi). Within a wave, matches fill courts in
- * order; if a wave has more matches than courts it spills into more slots.
+ * Two waves: first everything fed only by the group standings (every tier's
+ * semis, and a 2-team tier's single final), then everything that waits on a
+ * semi. The 2-team final belongs in the first wave: making it wait for the
+ * gold semis would idle a court and push the finals back a slot. Within a
+ * wave matches go in tier order (gold first), so gold gets court 1; a wave
+ * with more matches than courts spills into further slots.
  */
 export function buildKnockoutShells(
-  shape: TournamentShape,
+  format: Format,
   startsAt: Date,
   matchDurationMin: number,
   numCourts: number,
 ): ScheduledMatch[] {
-  type Shell = Omit<ScheduledMatch, "court" | "scheduledAt">;
-
-  const semis: Shell[] = [
-    {
-      phase: "semifinal",
-      groupLabel: null,
-      index: 0,
-      teamAId: null,
-      teamBId: null,
-      teamASource: "A 組 #1",
-      teamBSource: "B 組 #2",
-    },
-    {
-      phase: "semifinal",
-      groupLabel: null,
-      index: 1,
-      teamAId: null,
-      teamBId: null,
-      teamASource: "B 組 #1",
-      teamBSource: "A 組 #2",
-    },
-  ];
-
-  if (shape.lowerBracket === "semis") {
-    semis.push(
-      {
-        phase: "silver_semifinal",
-        groupLabel: null,
-        index: 0,
-        teamAId: null,
-        teamBId: null,
-        teamASource: SILVER_DIRECT_SOURCE_A,
-        teamBSource: "B 組 #4",
-      },
-      {
-        phase: "silver_semifinal",
-        groupLabel: null,
-        index: 1,
-        teamAId: null,
-        teamBId: null,
-        teamASource: SILVER_DIRECT_SOURCE_B,
-        teamBSource: "A 組 #4",
-      },
-    );
-  } else if (
-    shape.lowerBracket === "single" &&
-    !shape.skipSilverThirdPlace
-  ) {
-    semis.push({
-      phase: "silver_final",
-      groupLabel: null,
-      index: 0,
-      teamAId: null,
-      teamBId: null,
-      teamASource: SILVER_DIRECT_SOURCE_A,
-      teamBSource: SILVER_DIRECT_SOURCE_B,
-    });
-  }
-
-  const finals: Shell[] = [
-    {
-      phase: "final",
-      groupLabel: null,
-      index: 0,
-      teamAId: null,
-      teamBId: null,
-      teamASource: "準決賽 1 勝者",
-      teamBSource: "準決賽 2 勝者",
-    },
-    ...(shape.skipThirdPlace
-      ? []
-      : [
-          {
-            phase: "third_place" as const,
-            groupLabel: null,
-            index: 0,
-            teamAId: null,
-            teamBId: null,
-            teamASource: "準決賽 1 敗者",
-            teamBSource: "準決賽 2 敗者",
-          },
-        ]),
-    ...(shape.lowerBracket === "semis"
-      ? [
-          {
-            phase: "silver_final" as const,
-            groupLabel: null,
-            index: 0,
-            teamAId: null,
-            teamBId: null,
-            teamASource: "5-8 準決賽 1 勝者",
-            teamBSource: "5-8 準決賽 2 勝者",
-          },
-          ...(shape.skipSilverThirdPlace
-            ? []
-            : [
-                {
-                  phase: "silver_third_place" as const,
-                  groupLabel: null,
-                  index: 0,
-                  teamAId: null,
-                  teamBId: null,
-                  teamASource: "5-8 準決賽 1 敗者",
-                  teamBSource: "5-8 準決賽 2 敗者",
-                },
-              ]),
-        ]
-      : []),
-  ];
+  const specs = format.tiers.flatMap((t) => t.matches);
+  const waves = [specs.filter(isFedByGroups), specs.filter((m) => !isFedByGroups(m))];
 
   const out: ScheduledMatch[] = [];
   let slot = 0;
-  for (const round of [semis, finals]) {
-    const pending = [...round];
-    while (pending.length > 0) {
-      const chunk = pending.splice(0, numCourts);
-      chunk.forEach((m, i) => {
+  for (const wave of waves) {
+    for (let i = 0; i < wave.length; i += numCourts) {
+      wave.slice(i, i + numCourts).forEach((spec, court) => {
         out.push({
-          ...m,
-          court: i + 1,
-          scheduledAt: new Date(
-            startsAt.getTime() + slot * matchDurationMin * 60_000,
-          ),
+          stage: "knockout",
+          groupLabel: null,
+          tier: spec.tier,
+          round: spec.round,
+          slot: spec.slot,
+          teamAId: null,
+          teamBId: null,
+          teamAFrom: spec.teamA,
+          teamBFrom: spec.teamB,
+          court: court + 1,
+          scheduledAt: new Date(startsAt.getTime() + slot * matchDurationMin * 60_000),
+          refereeTeamId: null,
         });
       });
       slot++;
@@ -446,56 +322,12 @@ export function buildFullSchedule(input: SchedulerInput): ScheduledTournament {
     (max, m) => (m.scheduledAt > max ? m.scheduledAt : max),
     groupMatches[0]?.scheduledAt ?? input.startsAt,
   );
-  const knockoutStart = new Date(
-    lastGroupTime.getTime() + input.matchDurationMin * 60_000,
-  );
+  const knockoutStart = new Date(lastGroupTime.getTime() + input.matchDurationMin * 60_000);
   const knockoutMatches = buildKnockoutShells(
-    input.shape,
+    input.format,
     knockoutStart,
     input.matchDurationMin,
     input.numCourts,
   );
   return { groupMatches, knockoutMatches };
-}
-
-/**
- * After group stage results are known, fill the semifinal matches (both
- * both brackets) with real team IDs. Final / silver_final /
- * third_place / silver_third_place stay TBD until their respective semis end.
- *
- * groupAStandings[0] = A1, [1] = A2, [2] = A3, [3] = A4 (same for B).
- *
- * A "single" lower bracket's 5-6 match is filled here too: it reads straight
- * off the standings rather than waiting on a semi, which is the whole reason
- * it's scheduled in the first knockout wave.
- */
-export function fillKnockoutTeams(
-  knockout: ScheduledMatch[],
-  groupAStandings: string[],
-  groupBStandings: string[],
-): ScheduledMatch[] {
-  const A = groupAStandings;
-  const B = groupBStandings;
-  return knockout.map((m) => {
-    if (m.phase === "semifinal" && m.teamASource === "A 組 #1") {
-      return { ...m, teamAId: A[0] ?? null, teamBId: B[1] ?? null };
-    }
-    if (m.phase === "semifinal" && m.teamASource === "B 組 #1") {
-      return { ...m, teamAId: B[0] ?? null, teamBId: A[1] ?? null };
-    }
-    if (m.phase === "silver_semifinal" && m.teamASource === "A 組 #3") {
-      return { ...m, teamAId: A[2] ?? null, teamBId: B[3] ?? null };
-    }
-    if (m.phase === "silver_semifinal" && m.teamASource === "B 組 #3") {
-      return { ...m, teamAId: B[2] ?? null, teamBId: A[3] ?? null };
-    }
-    if (
-      m.phase === "silver_final" &&
-      m.teamASource === SILVER_DIRECT_SOURCE_A &&
-      m.teamBSource === SILVER_DIRECT_SOURCE_B
-    ) {
-      return { ...m, teamAId: A[2] ?? null, teamBId: B[2] ?? null };
-    }
-    return m;
-  });
 }

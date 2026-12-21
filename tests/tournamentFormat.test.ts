@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
 import {
-  tournamentShape,
   teamCountOptions,
   clampTeamCount,
   clampGroupRounds,
@@ -8,7 +7,6 @@ import {
   minSlotCount,
   refereeCoverage,
   maxConcurrentMatches,
-  describeShape,
   MIN_TEAMS,
   MAX_TEAMS,
   teamCountSupported,
@@ -18,78 +16,29 @@ import {
   describeFormat,
   tierLabel,
   TierOptionsSchema,
-  type FormatSettings,
+  SourceSchema,
+  formatOfTournament,
   type Format,
   type TierOption,
   type Source,
 } from "../lib/tournamentFormat";
-import { buildFullSchedule, type SchedulerTeam } from "../lib/scheduler";
+import { buildFullSchedule, seedIntoGroups } from "../lib/scheduler";
 import type { GroupingStrategy } from "../lib/db/types";
 
-function teamsFor(groupSize: number): SchedulerTeam[] {
-  const out: SchedulerTeam[] = [];
-  for (let i = 0; i < groupSize; i++) {
-    out.push({ id: `a${i + 1}`, groupLabel: "A" });
-  }
-  for (let i = 0; i < groupSize; i++) {
-    out.push({ id: `b${i + 1}`, groupLabel: "B" });
-  }
-  return out;
+function scheduleFor(format: Format, numCourts: number) {
+  return buildFullSchedule({
+    teams: seedIntoGroups(
+      Array.from({ length: format.numTeams }, (_, i) => `t${i + 1}`),
+      format.numGroups,
+    ),
+    format,
+    numCourts,
+    matchDurationMin: 30,
+    startsAt: new Date("2026-06-01T09:00:00-07:00"),
+  });
 }
 
-const TOGGLE_COMBOS: Partial<FormatSettings>[] = [
-  {},
-  { skipThirdPlace: true },
-  { skipSilverThirdPlace: true },
-  { skipSilverBracket: true },
-  { skipThirdPlace: true, skipSilverThirdPlace: true },
-  { skipThirdPlace: true, skipSilverBracket: true },
-];
-
-describe("lower bracket is derived from group size, not chosen", () => {
-  // The gold bracket always takes the top 2 of each group, so what's left for
-  // a lower bracket is whatever the group size leaves over. This is the rule
-  // that replaced an enum of named formats — if it holds, adding 10 or 12
-  // teams needs no new settings at all.
-  it("groups of 2 have nobody left over", () => {
-    const s = tournamentShape({ numTeams: 4, groupRounds: 1 });
-    expect(s.groupSize).toBe(2);
-    expect(s.lowerBracket).toBe("none");
-    expect(s.unbracketedPerGroup).toBe(0);
-  });
-
-  it("groups of 3 leave one team each — a single 5-6 game", () => {
-    const s = tournamentShape({ numTeams: 6, groupRounds: 1 });
-    expect(s.lowerBracket).toBe("single");
-    expect(s.unbracketedPerGroup).toBe(0);
-  });
-
-  it("groups of 4 leave two each — crossover semis for 5-8", () => {
-    const s = tournamentShape({ numTeams: 8, groupRounds: 1 });
-    expect(s.lowerBracket).toBe("semis");
-    expect(s.unbracketedPerGroup).toBe(0);
-  });
-
-  it("groups of 5+ fill the semis and rank the rest on group record", () => {
-    const ten = tournamentShape({ numTeams: 10, groupRounds: 1 });
-    expect(ten.lowerBracket).toBe("semis");
-    expect(ten.unbracketedPerGroup).toBe(1);
-    const twelve = tournamentShape({ numTeams: 12, groupRounds: 1 });
-    expect(twelve.unbracketedPerGroup).toBe(2);
-  });
-
-  it("不打銀盃 overrides the derivation at any size", () => {
-    for (const numTeams of teamCountOptions()) {
-      const s = tournamentShape({
-        numTeams,
-        groupRounds: 1,
-        skipSilverBracket: true,
-      });
-      expect(s.lowerBracket).toBe("none");
-      expect(s.knockoutMatches).toBeLessThanOrEqual(4);
-    }
-  });
-});
+const GROUP_COUNTS = [2, 4] as const;
 
 describe("team count validation", () => {
   it("accepts even counts in range and nothing else", () => {
@@ -98,15 +47,6 @@ describe("team count validation", () => {
     expect(isValidTeamCount(MIN_TEAMS - 2)).toBe(false);
     expect(isValidTeamCount(MAX_TEAMS + 2)).toBe(false);
     expect(isValidTeamCount(8.5)).toBe(false);
-  });
-
-  it("every offered option is valid and splits into two equal groups", () => {
-    for (const n of teamCountOptions()) {
-      expect(isValidTeamCount(n)).toBe(true);
-      expect(tournamentShape({ numTeams: n, groupRounds: 1 }).groupSize * 2).toBe(
-        n,
-      );
-    }
   });
 
   it("clamps junk to something schedulable", () => {
@@ -124,111 +64,53 @@ describe("team count validation", () => {
   });
 });
 
-describe("advertised match counts match what the scheduler builds", () => {
-  // The settings screen shows these numbers to an admin deciding whether a
-  // configuration fits the venue booking. If this arithmetic and the
-  // scheduler ever disagree, that screen becomes a confident lie at the exact
-  // moment someone is budgeting court time — so cross-check them directly
-  // rather than asserting the arithmetic against itself.
-  for (const numTeams of teamCountOptions()) {
-    for (const groupRounds of [1, 2]) {
-      for (const toggles of TOGGLE_COMBOS) {
-        it(`${numTeams} teams × ${groupRounds} ${JSON.stringify(toggles)}`, () => {
-          const shape = tournamentShape({ numTeams, groupRounds, ...toggles });
-          const { groupMatches, knockoutMatches } = buildFullSchedule({
-            teams: teamsFor(shape.groupSize),
-            shape,
-            numCourts: 2,
-            matchDurationMin: 30,
-            startsAt: new Date("2026-06-01T09:00:00-07:00"),
-          });
-          expect(groupMatches).toHaveLength(shape.groupMatches);
-          expect(knockoutMatches).toHaveLength(shape.knockoutMatches);
-          expect(groupMatches.length + knockoutMatches.length).toBe(
-            shape.totalMatches,
-          );
-        });
-      }
-    }
-  }
-});
-
 describe("minSlotCount", () => {
   it("never promises fewer slots than the schedule actually uses", () => {
     // Documented as a floor — the group stage's rest constraint can add a
     // slot — so the one thing it must never do is overstate how early the
     // event finishes.
-    for (const numTeams of teamCountOptions()) {
-      for (const numCourts of [1, 2, 3]) {
-        const shape = tournamentShape({ numTeams, groupRounds: 1 });
-        const { groupMatches, knockoutMatches } = buildFullSchedule({
-          teams: teamsFor(shape.groupSize),
-          shape,
-          numCourts,
-          matchDurationMin: 30,
-          startsAt: new Date("2026-06-01T09:00:00-07:00"),
-        });
-        const slots = new Set(
-          [...groupMatches, ...knockoutMatches].map((m) =>
-            m.scheduledAt.getTime(),
-          ),
-        );
-        expect(
-          minSlotCount(shape, numCourts),
-          `${numTeams} teams on ${numCourts} courts`,
-        ).toBeLessThanOrEqual(slots.size);
+    for (const numGroups of GROUP_COUNTS) {
+      for (const numTeams of teamCountOptions(numGroups)) {
+        for (const numCourts of [1, 2, 3]) {
+          const format = deriveFormat({ numTeams, numGroups, groupRounds: 1 });
+          const { groupMatches, knockoutMatches } = scheduleFor(format, numCourts);
+          const slots = new Set(
+            [...groupMatches, ...knockoutMatches].map((m) => m.scheduledAt.getTime()),
+          );
+          expect(
+            minSlotCount(format, numCourts),
+            `${numTeams} teams / ${numGroups} groups on ${numCourts} courts`,
+          ).toBeLessThanOrEqual(slots.size);
+        }
       }
     }
   });
 
   it("needs fewer slots as courts are added", () => {
-    const shape = tournamentShape({ numTeams: 8, groupRounds: 1 });
-    expect(minSlotCount(shape, 1)).toBeGreaterThan(minSlotCount(shape, 2));
-  });
-});
-
-describe("describeShape", () => {
-  it("names the lower bracket it actually produces", () => {
-    expect(describeShape(tournamentShape({ numTeams: 8, groupRounds: 1 }))).toContain(
-      "排位賽打 5-8 名",
-    );
-    expect(describeShape(tournamentShape({ numTeams: 6, groupRounds: 1 }))).toContain(
-      "一場定 5-6 名",
-    );
-    expect(
-      describeShape(
-        tournamentShape({ numTeams: 8, groupRounds: 1, skipSilverBracket: true }),
-      ),
-    ).toContain("小組戰績");
-    expect(describeShape(tournamentShape({ numTeams: 6, groupRounds: 2 }))).toContain(
-      "各打兩輪",
-    );
+    const format = deriveFormat({ numTeams: 8, numGroups: 2, groupRounds: 1 });
+    expect(minSlotCount(format, 1)).toBeGreaterThan(minSlotCount(format, 2));
   });
 });
 
 describe("refereeCoverage", () => {
   it("matches what the scheduler can actually staff", () => {
-    // The rule is numTeams >= 3 * numCourts: a slot puts 2 per court on the
-    // floor and needs one more team per court to referee. Checked against the
-    // scheduler's own output rather than restated, because the warning this
-    // drives is the only thing standing between an admin and discovering at
-    // the venue that a third court left matches unrefereed.
-    for (const numTeams of teamCountOptions()) {
-      for (const numCourts of [1, 2, 3, 4]) {
-        const shape = tournamentShape({ numTeams, groupRounds: 1 });
-        const { groupMatches } = buildFullSchedule({
-          teams: teamsFor(shape.groupSize),
-          shape,
-          numCourts,
-          matchDurationMin: 30,
-          startsAt: new Date("2026-06-01T09:00:00-07:00"),
-        });
-        const unrefereed = groupMatches.filter((m) => !m.refereeTeamId).length;
-        const { ok } = refereeCoverage(numTeams, numCourts);
-        expect(
-          unrefereed === 0,
-          `${numTeams} teams on ${numCourts} courts: ${unrefereed} unrefereed, predicted ok=${ok}`,
-        ).toBe(ok);
+    // A slot puts 2 teams per match on the floor and needs one more per match
+    // to referee. Checked against the scheduler's own output rather than
+    // restated, because the warning this drives is the only thing standing
+    // between an admin and discovering at the venue that a third court left
+    // matches unrefereed.
+    for (const numGroups of GROUP_COUNTS) {
+      for (const numTeams of teamCountOptions(numGroups)) {
+        for (const numCourts of [1, 2, 3, 4]) {
+          const format = deriveFormat({ numTeams, numGroups, groupRounds: 1 });
+          const { groupMatches } = scheduleFor(format, numCourts);
+          const unrefereed = groupMatches.filter((m) => !m.refereeTeamId).length;
+          const { ok } = refereeCoverage(numTeams, numCourts, numGroups);
+          expect(
+            unrefereed === 0,
+            `${numTeams} teams / ${numGroups} groups on ${numCourts} courts: ${unrefereed} unrefereed, predicted ok=${ok}`,
+          ).toBe(ok);
+        }
       }
     }
   });
@@ -487,31 +369,6 @@ describe("v2 match counts", () => {
     expect(deriveFormat({ numTeams: 8, numGroups: 4, groupRounds: 2 }).groupMatches).toBe(8);
   });
 
-  // The v1 format is the 2-group, at-most-2-tier special case of this one
-  // (D19). Where both exist (4, 6, 8 teams) they must agree, and the v1
-  // counts are already cross-checked against the scheduler above — so this
-  // ties the new arithmetic to what the scheduler builds today.
-  const toV2 = (n: number, t: Partial<FormatSettings>): TierOption[] => [
-    { tier: "gold", third_place: !t.skipThirdPlace },
-    n === 6
-      ? { tier: "silver", play: !t.skipSilverBracket && !t.skipSilverThirdPlace }
-      : { tier: "silver", play: !t.skipSilverBracket, third_place: !t.skipSilverThirdPlace },
-  ];
-  for (const numTeams of [4, 6, 8]) {
-    for (const groupRounds of [1, 2]) {
-      for (const toggles of TOGGLE_COMBOS) {
-        it(`agrees with v1 at ${numTeams} teams × ${groupRounds} ${JSON.stringify(toggles)}`, () => {
-          const v1 = tournamentShape({ numTeams, groupRounds, ...toggles });
-          const v2 = deriveFormat({
-            numTeams, numGroups: 2, groupRounds, tierOptions: toV2(numTeams, toggles),
-          });
-          expect(v2.groupMatches).toBe(v1.groupMatches);
-          expect(v2.knockoutMatches).toBe(v1.knockoutMatches);
-          expect(v2.totalMatches).toBe(v1.totalMatches);
-        });
-      }
-    }
-  }
 });
 
 describe("v2 invariants over every valid configuration", () => {
@@ -648,5 +505,31 @@ describe("v2 labels", () => {
       .toContain("金級（1-4 名，不打季軍戰）");
     expect(describeFormat(deriveFormat({ numTeams: 16, numGroups: 2, groupRounds: 2 })))
       .toContain("13-16 名依預賽成績");
+  });
+});
+
+describe("SourceSchema (D20 jsonb)", () => {
+  it("accepts the three source shapes and rejects junk", () => {
+    const ok: Source[] = [
+      { type: "group_rank", group: "D", rank: 3 },
+      { type: "winner", tier: "gold", round: "semifinal", slot: 2 },
+      { type: "loser", tier: "bronze", round: "semifinal", slot: 1 },
+    ];
+    for (const s of ok) expect(SourceSchema.safeParse(s).success).toBe(true);
+    expect(SourceSchema.safeParse({ type: "group_rank", group: "E", rank: 1 }).success).toBe(false);
+    expect(SourceSchema.safeParse({ type: "winner", tier: "iron", round: "final", slot: 1 }).success).toBe(false);
+    expect(SourceSchema.safeParse("A 組 #1").success).toBe(false);
+  });
+});
+
+describe("formatOfTournament", () => {
+  it("derives from a row, defaulting what a fresh row may lack", () => {
+    const f = formatOfTournament({ num_teams: 12, num_groups: 4, group_rounds: 1, tier_options: [] });
+    expect(f?.tiers.map((t) => t.tier)).toEqual(["gold", "silver", "bronze"]);
+    expect(formatOfTournament({ num_teams: null, num_groups: null, group_rounds: null, tier_options: null })?.numTeams).toBe(8);
+  });
+  it("returns null instead of throwing for settings that make no format", () => {
+    expect(formatOfTournament({ num_teams: 10, num_groups: 4, group_rounds: 1, tier_options: [] })).toBeNull();
+    expect(formatOfTournament({ num_teams: 8, num_groups: 2, group_rounds: 1, tier_options: [{ tier: "iron" }] })).toBeNull();
   });
 });

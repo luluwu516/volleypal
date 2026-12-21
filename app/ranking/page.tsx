@@ -4,7 +4,7 @@ import {
   listMatchSets,
   listTeams,
 } from "@/lib/db/repository";
-import { standingsForGroup } from "@/lib/ranking-helpers";
+import { groupTeamIds, standingsForGroup } from "@/lib/ranking-helpers";
 import { GroupStandings } from "@/components/ranking/GroupStandings";
 import { Bracket } from "@/components/ranking/Bracket";
 import { RoundRobinMatrix } from "@/components/ranking/RoundRobinMatrix";
@@ -28,30 +28,13 @@ export default async function RankingPage() {
   ]);
   const sets = await listMatchSets(matches.map((m) => m.id));
 
-  // Group teams by group_label inferred from group-stage matches
-  const groupTeamIds: Record<"A" | "B", Set<string>> = {
-    A: new Set(),
-    B: new Set(),
-  };
-  matches
-    .filter((m) => m.phase === "group" && m.group_label)
-    .forEach((m) => {
-      if (m.team_a_id) groupTeamIds[m.group_label!].add(m.team_a_id);
-      if (m.team_b_id) groupTeamIds[m.group_label!].add(m.team_b_id);
-    });
-
-  const standingsA = standingsForGroup(
-    matches,
-    sets,
-    "A",
-    [...groupTeamIds.A],
-  );
-  const standingsB = standingsForGroup(
-    matches,
-    sets,
-    "B",
-    [...groupTeamIds.B],
-  );
+  // One tab per group the schedule actually has (2 or 4, D11), with the
+  // group's teams inferred from its matches.
+  const groups = Object.entries(groupTeamIds(matches)).map(([label, ids]) => ({
+    label,
+    standings: standingsForGroup(matches, sets, label, ids),
+    matches: matches.filter((m) => m.stage === "group" && m.group_label === label),
+  }));
 
   return (
     <div className="flex flex-col gap-4">
@@ -60,12 +43,11 @@ export default async function RankingPage() {
           <TabsTrigger value="schedule" className="flex-1">
             賽程
           </TabsTrigger>
-          <TabsTrigger value="a" className="flex-1">
-            A 組
-          </TabsTrigger>
-          <TabsTrigger value="b" className="flex-1">
-            B 組
-          </TabsTrigger>
+          {groups.map((g) => (
+            <TabsTrigger key={g.label} value={`group-${g.label}`} className="flex-1">
+              {g.label} 組
+            </TabsTrigger>
+          ))}
           <TabsTrigger value="ko" className="flex-1">
             淘汰賽
           </TabsTrigger>
@@ -73,38 +55,22 @@ export default async function RankingPage() {
         <TabsContent value="schedule" className="mt-4">
           <ScheduleList matches={matches} teams={teams} />
         </TabsContent>
-        <TabsContent value="a" className="mt-4 flex flex-col gap-4">
-          <GroupStandings standings={standingsA} teams={teams} />
-          <section>
-            <h2 className="text-xs uppercase tracking-wider text-muted-foreground mb-2">
-              對戰矩陣
-            </h2>
-            <RoundRobinMatrix
-              matches={matches.filter(
-                (m) => m.phase === "group" && m.group_label === "A",
-              )}
-              matchSets={sets}
-              teams={teams}
-              groupTeamIds={standingsA.map((s) => s.teamId)}
-            />
-          </section>
-        </TabsContent>
-        <TabsContent value="b" className="mt-4 flex flex-col gap-4">
-          <GroupStandings standings={standingsB} teams={teams} />
-          <section>
-            <h2 className="text-xs uppercase tracking-wider text-muted-foreground mb-2">
-              對戰矩陣
-            </h2>
-            <RoundRobinMatrix
-              matches={matches.filter(
-                (m) => m.phase === "group" && m.group_label === "B",
-              )}
-              matchSets={sets}
-              teams={teams}
-              groupTeamIds={standingsB.map((s) => s.teamId)}
-            />
-          </section>
-        </TabsContent>
+        {groups.map((g) => (
+          <TabsContent key={g.label} value={`group-${g.label}`} className="mt-4 flex flex-col gap-4">
+            <GroupStandings standings={g.standings} teams={teams} />
+            <section>
+              <h2 className="text-xs uppercase tracking-wider text-muted-foreground mb-2">
+                對戰矩陣
+              </h2>
+              <RoundRobinMatrix
+                matches={g.matches}
+                matchSets={sets}
+                teams={teams}
+                groupTeamIds={g.standings.map((s) => s.teamId)}
+              />
+            </section>
+          </TabsContent>
+        ))}
         <TabsContent value="ko" className="mt-4">
           <Bracket matches={matches} teams={teams} />
         </TabsContent>

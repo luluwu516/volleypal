@@ -2,21 +2,12 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getAdminSession } from "@/lib/auth/getSession";
 import { supabaseAdmin } from "@/lib/supabase/server";
-import { advanceBracketAfterFinish } from "@/lib/autoFillKnockout";
+import { advanceBracket } from "@/lib/autoFillKnockout";
 
 const Body = z.object({
   status: z.enum(["pending", "live", "finished"]),
   winnerSide: z.enum(["a", "b"]).optional(),
 });
-
-const KNOCKOUT_PHASES = [
-  "semifinal",
-  "silver_semifinal",
-  "final",
-  "third_place",
-  "silver_final",
-  "silver_third_place",
-];
 
 export async function POST(
   req: Request,
@@ -40,7 +31,7 @@ export async function POST(
 
   const { data: match, error: mErr } = await db
     .from("matches")
-    .select("team_a_id, team_b_id, started_at, phase, tournament_id, scheduled_at, court")
+    .select("team_a_id, team_b_id, started_at, stage, tournament_id, scheduled_at, court")
     .eq("id", matchId)
     .single();
   if (mErr) throw mErr;
@@ -63,10 +54,10 @@ export async function POST(
   const { error } = await db.from("matches").update(patch).eq("id", matchId);
   if (error) throw error;
 
-  // Advance the bracket: fill semifinals from group standings, then
-  // finals/3rd-place from semis once they finish. Best-effort, logs on error.
+  // Advance the bracket: fill every empty knockout slot the results now
+  // determine (D20's single rule). Best-effort, logs on error.
   if (body.status === "finished") {
-    await advanceBracketAfterFinish(db, match.tournament_id, match.phase);
+    await advanceBracket(db, match.tournament_id);
   }
 
   // Knockout referee chain: when a knockout match finishes, the loser
@@ -76,13 +67,13 @@ export async function POST(
   if (
     body.status === "finished" &&
     loserTeamId &&
-    KNOCKOUT_PHASES.includes(match.phase)
+    match.stage === "knockout"
   ) {
     const { data: nextCandidates } = await db
       .from("matches")
       .select("id, scheduled_at, court, referee_team_id, status")
       .eq("tournament_id", match.tournament_id)
-      .in("phase", KNOCKOUT_PHASES)
+      .eq("stage", "knockout")
       .eq("status", "pending") // exclude finished + canceled from the ref chain
       .order("scheduled_at", { ascending: true })
       .order("court", { ascending: true });

@@ -5,34 +5,11 @@ import { fmtTime } from "@/lib/formatTime";
 import { RefereePicker } from "@/components/admin/RefereePicker";
 import { CancelMatchButton } from "@/components/admin/CancelMatchButton";
 import { RestoreMatchButton } from "@/components/admin/RestoreMatchButton";
+import { matchLabel, teamOrSource } from "@/lib/matchLabels";
 
-function teamName(
-  id: string | null,
-  source: string | null,
-  teams: Team[],
-): string {
-  if (id) return teams.find((t) => t.id === id)?.name ?? id.slice(0, 6);
-  return source ?? "TBD";
-}
-
-
-// Named by the places at stake, not by bracket colour. The DB phases are
-// still called silver_* — renaming an enum buys nothing — but "Gold" and
-// "Silver" brackets are North American recreational-tournament jargon, and
-// 「銀盃」is a calque of it that players here don't use. 「排位賽」is the term
-// they'd actually recognise, and a bare rank range needs no term at all.
-//
-// Player-facing surfaces only. The scoring screens deliberately show the raw
-// phase: that's an admin-only display and the English is unambiguous there.
-const PHASE_LABEL: Record<string, string> = {
-  group: "預賽",
-  semifinal: "準決賽",
-  final: "決賽",
-  third_place: "季軍賽",
-  silver_semifinal: "5-8 名準決賽",
-  silver_final: "5-6 名",
-  silver_third_place: "7-8 名",
-};
+// Player-facing labels come from lib/matchLabels, generated from the match's
+// D20 position. The scoring screens deliberately show the raw English
+// position instead (rawMatchLabel): an admin-only display.
 
 export function ScheduleList({
   matches,
@@ -104,8 +81,7 @@ export function ScheduleList({
                         C{m.court ?? "?"}
                       </span>
                       <Badge variant="outline" className="text-[10px] shrink-0">
-                        {PHASE_LABEL[m.phase] ?? m.phase}
-                        {m.group_label ? ` ${m.group_label}` : ""}
+                        {matchLabel(m)}
                       </Badge>
                     </div>
                     {isCanceled ? (
@@ -130,18 +106,14 @@ export function ScheduleList({
                     {editable && m.status === "pending" && (
                       <CancelMatchButton
                         matchId={m.id}
-                        label={`${PHASE_LABEL[m.phase] ?? m.phase}${
-                          m.group_label ? ` ${m.group_label}` : ""
-                        }`}
+                        label={matchLabel(m)}
                         disabled={disabled}
                       />
                     )}
                     {editable && isCanceled && (
                       <RestoreMatchButton
                         matchId={m.id}
-                        label={`${PHASE_LABEL[m.phase] ?? m.phase}${
-                          m.group_label ? ` ${m.group_label}` : ""
-                        }`}
+                        label={matchLabel(m)}
                         disabled={disabled}
                       />
                     )}
@@ -157,9 +129,9 @@ export function ScheduleList({
                       isCanceled ? "line-through text-muted-foreground" : ""
                     }`}
                   >
-                    {teamName(m.team_a_id, m.team_a_source, teams)}{" "}
+                    {teamOrSource(m.team_a_id, m.team_a_from, teams)}{" "}
                     <span className="text-muted-foreground">vs</span>{" "}
-                    {teamName(m.team_b_id, m.team_b_source, teams)}
+                    {teamOrSource(m.team_b_id, m.team_b_from, teams)}
                   </p>
                   <div className="text-[11px] text-muted-foreground pl-14 flex items-center gap-2">
                     <span>裁判：</span>
@@ -174,7 +146,7 @@ export function ScheduleList({
                       <span>
                         🦓{" "}
                         {m.referee_team_id
-                          ? teamName(m.referee_team_id, null, teams)
+                          ? teamOrSource(m.referee_team_id, null, teams)
                           : "現場協調"}
                       </span>
                     )}

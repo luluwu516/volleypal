@@ -14,7 +14,6 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
-import type { TournamentShape } from "@/lib/tournamentFormat";
 
 interface Props {
   tournamentId: string;
@@ -23,7 +22,8 @@ interface Props {
   existingCount: number;
   teamCount: number;
   /** Derived from the tournament settings — says how many teams are required. */
-  shape: TournamentShape;
+  /** From the derived format; null when the settings make no format. */
+  numTeams: number | null;
   disabled?: boolean;
 }
 
@@ -44,7 +44,7 @@ export function GenerateScheduleForm({
   defaultDuration,
   existingCount,
   teamCount,
-  shape,
+  numTeams,
   disabled = false,
 }: Props) {
   const router = useRouter();
@@ -100,9 +100,13 @@ export function GenerateScheduleForm({
     // Required count comes from the format, not a constant: a 6-team format
     // needs 6, and hardcoding 8 here blocked the emergency downsize at the
     // last step even though everything behind it supported it.
-    if (teamCount !== shape.numTeams) {
+    if (numTeams === null) {
+      toast.error("賽事設定無法組成賽制，請先到賽事設定修正。");
+      return;
+    }
+    if (teamCount !== numTeams) {
       toast.error(
-        `賽事設定為 ${shape.numTeams} 隊,目前是 ${teamCount} 隊。請先重新分隊,或到賽事設定改隊伍數。`,
+        `賽事設定為 ${numTeams} 隊,目前是 ${teamCount} 隊。請先重新分隊,或到賽事設定改隊伍數。`,
       );
       return;
     }

@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { WifiOff } from "lucide-react";
 import type { Match, MatchSet, Team, Tournament } from "@/lib/db/types";
+import type { Source } from "@/lib/tournamentFormat";
+import { teamOrSource } from "@/lib/matchLabels";
 import { MatchTimer } from "@/components/MatchTimer";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
@@ -203,7 +205,7 @@ export function LiveScoreboard() {
                     (a, b) => a.set_no - b.set_no,
                   )}
                   timeLimitMin={
-                    slot.match.phase === "group"
+                    slot.match.stage === "group"
                       ? data.tournament?.group_stage_time_limit_min ?? null
                       : null
                   }
@@ -228,8 +230,8 @@ export function LiveScoreboard() {
               >
                 <div className="flex items-center justify-between">
                   <span>
-                    {teamName(m.team_a_id, m.team_a_source, data.teams)} vs{" "}
-                    {teamName(m.team_b_id, m.team_b_source, data.teams)}
+                    {teamName(m.team_a_id, m.team_a_from, data.teams)} vs{" "}
+                    {teamName(m.team_b_id, m.team_b_from, data.teams)}
                   </span>
                   <span className="text-muted-foreground text-xs">
                     Court {m.court ?? "?"}
@@ -253,11 +255,10 @@ export function LiveScoreboard() {
 
 function teamName(
   id: string | null,
-  source: string | null,
+  source: Source | null,
   teams: Team[],
 ): string {
-  if (id) return teams.find((t) => t.id === id)?.name ?? id.slice(0, 6);
-  return source ?? "TBD";
+  return teamOrSource(id, source, teams);
 }
 
 function IdleCourtCard({ court }: { court: number }) {
@@ -287,8 +288,8 @@ function ScoreCard({
   const currentSet =
     sortedSets[sortedSets.length - 1] ??
     ({ score_a: 0, score_b: 0, set_no: 1 } as MatchSet);
-  const a = teamName(match.team_a_id, match.team_a_source, teams);
-  const b = teamName(match.team_b_id, match.team_b_source, teams);
+  const a = teamName(match.team_a_id, match.team_a_from, teams);
+  const b = teamName(match.team_b_id, match.team_b_from, teams);
   const serving = match.serving_team_id;
 
   // Ensure we always render 3 columns (Set 1/2/3) for consistent layout
