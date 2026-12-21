@@ -126,23 +126,11 @@ export interface Registration {
   phone: string | null;
   email: string | null;
   is_taiwanese: boolean;
-  /** v1 column, gone from the v2 schema (D10: derived from `waivers`).
-   *  Still read by the admin waiver UI until that's rewritten. */
-  waiver_signed_at: string | null;
   is_active: boolean;
   confirmed_by: string | null;
   confirmed_at: string | null;
   submission_id: string | null;
   created_at: string;
-}
-
-export interface PendingWaiver {
-  id: string;
-  tournament_id: string;
-  email: string | null;
-  name: string | null;
-  submitted_at: string;
-  raw_payload: unknown;
 }
 
 export interface Team {

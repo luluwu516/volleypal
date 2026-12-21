@@ -343,6 +343,13 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 - 後台每位報名者旁顯示 waiver 狀態，點開可看來源表單、送出時間、配對方式，並有「解除配對」按鈕
 - 起因：2026 年主辦把 waiver 配給錯的人，v1 配對時會刪除原始紀錄，最後只能由開發者直接改資料庫
 
+**D10 已實作**（`v2` 分支）：
+- 後台操作集中在 `POST /api/admin/waiver/[id]`：`match` / `unmatch` / `archive` / `restore`，都不需要 PIN。每次更新都附帶「預期的目前狀態」當條件，兩支手機同時操作同一筆時，後到的會收到 409
+- 只有**未配對**的 waiver 能封存（UI 叫「忽略」）。已配對的要先解除配對，避免一個動作就讓球員悄悄變成未簽
+- 簽署狀態的推導在 [lib/waivers.ts](lib/waivers.ts)。`/admin/teams` 透過 `WaiverStore` context 提供給候補分頁、名字彈出視窗（來源、時間、配對方式、解除配對）和未配對清單
+- 刪除報名時，trigger `waivers_clear_match` 會把該報名者的 waiver 改回未配對（不然 FK 的 set null 會違反 `waivers_match_consistency`，刪除報名會失敗）
+- 備份內容統一由 [lib/backup.ts](lib/backup.ts) 產生，匯出和匯入前快照共用，帶 `format_version: 2`，包含 `form_submissions` 和 `waivers`。匯入時版本不同，會在選完檔案時就擋下
+
 ## 賽制
 
 **D11. 可設定分組數。**
@@ -374,6 +381,7 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 ## 分隊（個人模式）
 
 **D14. 新增 `balanced` 策略。** 只看技術分數、性別、位置，任意隊數都能用，新盃賽預設使用。報名表的生日和 MBTI 改為選填；設定頁選擇策略時，提示該策略需要哪個欄位，並顯示目前名單中缺少該資料的人數。
+- 待修：新 schema 的預設策略是 `balanced`，但 `GenerateTeamsButton` 的文案表裡沒有它，所以在 `v2` 分支上 `/admin/teams` 打開就會出錯。實作 D14 時一併處理
 
 **D15. `*_together` 支援任意隊數。**
 - 依各類人數**按比例**分配隊數（最大餘數法）。例如 100 人分 10 隊，各類 32 / 28 / 22 / 18 人 → 分到 3 / 3 / 2 / 2 隊

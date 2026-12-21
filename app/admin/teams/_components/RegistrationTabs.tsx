@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/tabs";
 import { RosterList } from "./RosterList";
 import { WaitlistTable } from "./WaitlistTable";
+import { useWaiverStore } from "./WaiverStore";
 
 /**
  * Splits registrations into two admin views:
@@ -17,10 +18,11 @@ import { WaitlistTable } from "./WaitlistTable";
  *   - waitlist → both forms in but admin hasn't confirmed payment yet
  *     (WaitlistTable with checkbox + confirm per row)
  *
- * Registrations that lack a waiver (waiver_signed_at IS NULL) are hidden
- * entirely — they need to complete the paperwork before admin can act. The
- * pending waivers section (rendered separately outside the tabs) handles the
- * inverse case (waiver-in-hand but no registration).
+ * Registrations that lack a waiver are hidden entirely — they need to
+ * complete the paperwork before admin can act. The 未配對 waiver section
+ * (rendered separately outside the tabs) handles the inverse case
+ * (waiver-in-hand but no registration). Waiver status comes from the
+ * `waivers` table via WaiverStore (D10).
  */
 export function RegistrationTabs({
   registrations,
@@ -29,30 +31,24 @@ export function RegistrationTabs({
   registrations: Registration[];
   disabled?: boolean;
 }) {
+  const { signedAt } = useWaiverStore();
   const { active, waitlist } = useMemo(() => {
     const active: Registration[] = [];
     const waitlist: Registration[] = [];
     for (const r of registrations) {
       if (r.is_active) active.push(r);
-      else if (r.waiver_signed_at) waitlist.push(r);
+      else if (signedAt(r.id)) waitlist.push(r);
       // else: incomplete (missing waiver) — hidden from tabs by design.
     }
     // Waitlist ordered FIFO by whichever timestamp is EARLIER (registration
     // created_at vs waiver signed_at). Rewards whoever finished the whole
     // signup ceremony first.
-    waitlist.sort((a, b) => {
-      const aKey = Math.min(
-        new Date(a.created_at).getTime(),
-        a.waiver_signed_at ? new Date(a.waiver_signed_at).getTime() : Infinity,
-      );
-      const bKey = Math.min(
-        new Date(b.created_at).getTime(),
-        b.waiver_signed_at ? new Date(b.waiver_signed_at).getTime() : Infinity,
-      );
-      return aKey - bKey;
-    });
+    // Every waitlisted row has signed (filtered above), so signedAt is set.
+    const key = (r: Registration) =>
+      Math.min(new Date(r.created_at).getTime(), new Date(signedAt(r.id)!).getTime());
+    waitlist.sort((a, b) => key(a) - key(b));
     return { active, waitlist };
-  }, [registrations]);
+  }, [registrations, signedAt]);
 
   const [tab, setTab] = useState<"active" | "waitlist">(
     // Bias initial tab toward the one that needs attention: if any waitlist

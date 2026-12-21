@@ -19,7 +19,9 @@ import { supabaseAdmin } from "@/lib/supabase/server";
 import { getAdminSession } from "@/lib/auth/getSession";
 import { SubmissionReviewList } from "./_components/SubmissionReviewList";
 import { stuckCutoff } from "@/lib/forms/review";
-import type { FormSubmission, PendingWaiver } from "@/lib/db/types";
+import { WaiverStoreProvider } from "./_components/WaiverStore";
+import { splitUnmatched } from "@/lib/waivers";
+import type { FormSubmission, Waiver } from "@/lib/db/types";
 
 export const dynamic = "force-dynamic";
 
@@ -44,14 +46,15 @@ export default async function TeamsPage() {
   const locked = Boolean(sess.locked);
 
   const db = supabaseAdmin();
-  const [teams, registrations, pendingWaiversRes, reviewRes] = await Promise.all([
+  const [teams, registrations, waiversRes, adminsRes, reviewRes] = await Promise.all([
     listTeams(tournament.id),
     listRegistrations(tournament.id),
-    db
-      .from("pending_waivers")
-      .select("*")
-      .eq("tournament_id", tournament.id)
-      .order("submitted_at", { ascending: true }),
+    // All of them: matched ones give each player their waiver status (D10),
+    // unmatched ones fill the 未配對 list.
+    db.from("waivers").select("*").eq("tournament_id", tournament.id),
+    // Names for "matched by …" in the waiver details. Disabled admins too:
+    // they still did the matching.
+    db.from("admins").select("id, name"),
     // Review items (D21): needs_review and ignored, plus 'received' rows old
     // enough that their processing must have died.
     db
@@ -66,7 +69,13 @@ export default async function TeamsPage() {
       .order("received_at", { ascending: true }),
   ]);
   if (reviewRes.error) throw reviewRes.error;
-  const pendingWaivers = (pendingWaiversRes.data ?? []) as PendingWaiver[];
+  if (waiversRes.error) throw waiversRes.error;
+  if (adminsRes.error) throw adminsRes.error;
+  const waivers = (waiversRes.data ?? []) as Waiver[];
+  const unmatchedWaivers = splitUnmatched(waivers);
+  const adminNames = Object.fromEntries(
+    (adminsRes.data ?? []).map((a) => [a.id as string, a.name as string]),
+  );
   const reviewItems = (reviewRes.data ?? []) as FormSubmission[];
   const reviewOpen = reviewItems.filter((s) => s.status !== "ignored");
   const reviewIgnored = reviewItems.filter((s) => s.status === "ignored");
@@ -124,59 +133,62 @@ export default async function TeamsPage() {
       {/* Ratings are edited in the roster but read back as team averages in
           the board, so the two need somewhere shared to put an edit. Renders
           no DOM of its own — the sections below stay direct flex children. */}
-      <SkillStoreProvider registrations={registrations}>
-        {/* Teams board sits above the roster: once teams exist it's the thing
-            admin came here to look at, while the roster (64+ rows) becomes
-            reference data. Before generation the board isn't rendered at all,
-            so the roster naturally stays at the top during the confirm phase. */}
-        {teams.length > 0 && (
-          <section>
-            <h2 className="text-xs font-semibold mb-2 text-muted-foreground uppercase tracking-wider">
-              目前分隊
-            </h2>
-            <TeamsBoard
-              // Remount when the underlying team set changes so the internal
-              // assignment state re-initialises after 一鍵分隊 / import.
-              // Otherwise it holds stale team_id → registration_id mappings
-              // and every card shows empty until a hard refresh.
-              //
-              // The member count is in the key for the same reason: seating an
-              // unassigned player or freeing a seat with 退回候補 changes who
-              // belongs to a team without changing which teams exist, and the
-              // board would otherwise keep rendering the membership it booted
-              // with. A move between teams leaves the count alone, so manual
-              // drag state survives the refresh that follows it.
-              key={`${teams.map((t) => t.id).join(",")}:${(members ?? []).length}`}
-              teams={teams}
-              registrations={registrations}
-              initialMembers={members ?? []}
-              strategy={tournament.grouping_strategy}
-              disabled={locked}
-            />
-          </section>
-        )}
+      <WaiverStoreProvider waivers={waivers} adminNames={adminNames}>
+        <SkillStoreProvider registrations={registrations}>
+          {/* Teams board sits above the roster: once teams exist it's the thing
+              admin came here to look at, while the roster (64+ rows) becomes
+              reference data. Before generation the board isn't rendered at all,
+              so the roster naturally stays at the top during the confirm phase. */}
+          {teams.length > 0 && (
+            <section>
+              <h2 className="text-xs font-semibold mb-2 text-muted-foreground uppercase tracking-wider">
+                目前分隊
+              </h2>
+              <TeamsBoard
+                // Remount when the underlying team set changes so the internal
+                // assignment state re-initialises after 一鍵分隊 / import.
+                // Otherwise it holds stale team_id → registration_id mappings
+                // and every card shows empty until a hard refresh.
+                //
+                // The member count is in the key for the same reason: seating an
+                // unassigned player or freeing a seat with 退回候補 changes who
+                // belongs to a team without changing which teams exist, and the
+                // board would otherwise keep rendering the membership it booted
+                // with. A move between teams leaves the count alone, so manual
+                // drag state survives the refresh that follows it.
+                key={`${teams.map((t) => t.id).join(",")}:${(members ?? []).length}`}
+                teams={teams}
+                registrations={registrations}
+                initialMembers={members ?? []}
+                strategy={tournament.grouping_strategy}
+                disabled={locked}
+              />
+            </section>
+          )}
 
-        <UnassignedPlayers
-          players={unassigned}
-          teams={teams}
-          members={members ?? []}
-          disabled={locked}
-        />
+          <UnassignedPlayers
+            players={unassigned}
+            teams={teams}
+            members={members ?? []}
+            disabled={locked}
+          />
 
-        <SubmissionReviewList
-          open={reviewOpen}
-          ignored={reviewIgnored}
-          disabled={locked}
-        />
+          <SubmissionReviewList
+            open={reviewOpen}
+            ignored={reviewIgnored}
+            disabled={locked}
+          />
 
-        <PendingWaiverList
-          pending={pendingWaivers}
-          registrations={registrations}
-          disabled={locked}
-        />
+          <PendingWaiverList
+            open={unmatchedWaivers.open}
+            archived={unmatchedWaivers.archived}
+            registrations={registrations}
+            disabled={locked}
+          />
 
-        <RegistrationTabs registrations={registrations} disabled={locked} />
-      </SkillStoreProvider>
+          <RegistrationTabs registrations={registrations} disabled={locked} />
+        </SkillStoreProvider>
+      </WaiverStoreProvider>
 
       {/* Sticks above BottomNav (≈4rem tall) plus the notched-phone safe
           area, so the button never gets hidden behind the nav on iPhones

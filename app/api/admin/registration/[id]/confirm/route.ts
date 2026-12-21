@@ -28,7 +28,7 @@ export async function POST(
 
   const { data: reg, error: regErr } = await db
     .from("registrations")
-    .select("id, tournament_id, is_active, is_taiwanese, waiver_signed_at")
+    .select("id, tournament_id, is_active, is_taiwanese")
     .eq("id", id)
     .maybeSingle();
   if (regErr) {
@@ -41,7 +41,16 @@ export async function POST(
     // Already active — treat as no-op so the UI is safe to double-click.
     return NextResponse.json({ ok: true, noop: true });
   }
-  if (!reg.waiver_signed_at) {
+  // Signed = some non-archived waiver is matched to this registration (D10).
+  const { count: waiverCount, error: wErr } = await db
+    .from("waivers")
+    .select("id", { count: "exact", head: true })
+    .eq("registration_id", id)
+    .is("archived_at", null);
+  if (wErr) {
+    return NextResponse.json({ error: wErr.message }, { status: 400 });
+  }
+  if (!waiverCount) {
     return NextResponse.json(
       { reason: "waiver_missing", message: "尚未簽署 waiver,無法確認" },
       { status: 400 },

@@ -425,6 +425,27 @@ create table waivers (
 create index on waivers (tournament_id, registration_id);
 create index on waivers (registration_id) where archived_at is null;
 
+-- Deleting a registration nulls registration_id through the FK, which on its
+-- own would leave match_method set and trip waivers_match_consistency — so
+-- the registration delete would fail. Clearing the match fields here instead
+-- sends the waiver back to the 未配對 list: the signature survives the
+-- registration, and an admin can match it to whoever re-registers.
+create function waivers_clear_match() returns trigger
+language plpgsql as $$
+begin
+  if new.registration_id is null then
+    new.match_method := null;
+    new.matched_by := null;
+    new.matched_at := null;
+  end if;
+  return new;
+end;
+$$;
+
+create trigger waivers_clear_match
+  before update of registration_id on waivers
+  for each row execute function waivers_clear_match();
+
 -- ============================================================================
 -- matches
 -- ============================================================================

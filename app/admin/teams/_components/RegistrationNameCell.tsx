@@ -1,9 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import { formatInTimeZone } from "date-fns-tz";
 import { UserMinus, Trash2 } from "lucide-react";
-import type { Registration } from "@/lib/db/types";
+import type { Registration, Waiver } from "@/lib/db/types";
 import { displayName, hasDistinctPreferred } from "@/lib/format/name";
 import {
   Popover,
@@ -11,6 +13,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
+import { postWaiverAction, useWaiverStore } from "./WaiverStore";
 
 const TZ = process.env.NEXT_PUBLIC_APP_TZ || "America/Los_Angeles";
 
@@ -41,7 +44,9 @@ export function RegistrationNameCell({
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const { waiversOf } = useWaiverStore();
   const r = registration;
+  const waivers = waiversOf(r.id);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -78,8 +83,8 @@ export function RegistrationNameCell({
           </span>
           <span>Waiver</span>
           <span className="text-foreground">
-            {r.waiver_signed_at
-              ? formatInTimeZone(new Date(r.waiver_signed_at), TZ, "MM/dd HH:mm")
+            {waivers.length > 0
+              ? formatInTimeZone(new Date(waivers[0].signed_at), TZ, "MM/dd HH:mm")
               : "未簽署"}
           </span>
           <span>{showDeactivate ? "確認時間" : "報名時間"}</span>
@@ -91,6 +96,9 @@ export function RegistrationNameCell({
               : formatInTimeZone(new Date(r.created_at), TZ, "MM/dd HH:mm")}
           </span>
         </div>
+        {waivers.map((w) => (
+          <WaiverDetail key={w.id} waiver={w} registration={r} disabled={disabled} />
+        ))}
         <div className="flex flex-col gap-1.5">
           {showDeactivate && onDeactivate && (
             <Button
@@ -122,5 +130,67 @@ export function RegistrationNameCell({
         </div>
       </PopoverContent>
     </Popover>
+  );
+}
+
+/**
+ * Where a matched waiver came from and how it got here, with the way back
+ * (D10). The form's own name / email are shown when they differ from the
+ * registration's, since that mismatch is exactly what an admin checks when
+ * a match looks wrong.
+ */
+function WaiverDetail({
+  waiver: w,
+  registration: r,
+  disabled,
+}: {
+  waiver: Waiver;
+  registration: Registration;
+  disabled: boolean;
+}) {
+  const router = useRouter();
+  const { adminName } = useWaiverStore();
+  const [busy, setBusy] = useState(false);
+  const [, startTransition] = useTransition();
+  const method =
+    w.match_method === "manual"
+      ? `${adminName(w.matched_by) ?? "主辦"} 手動配對`
+      : "email 相符，自動配對";
+  const nameDiffers = w.name && w.name.trim() !== r.name.trim();
+  const emailDiffers = w.email && w.email !== (r.email ?? "").toLowerCase();
+
+  async function unmatch() {
+    setBusy(true);
+    try {
+      await postWaiverAction(w.id, { action: "unmatch" });
+      toast.success("已解除配對，這份 waiver 回到未配對清單");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+      startTransition(() => router.refresh());
+    }
+  }
+
+  return (
+    <div className="rounded-md border border-border/40 px-2.5 py-2 text-xs flex flex-col gap-1">
+      <p className="text-muted-foreground">
+        Waiver · {formatInTimeZone(new Date(w.signed_at), TZ, "MM/dd HH:mm")} 送出 · {method}
+      </p>
+      {(nameDiffers || emailDiffers) && (
+        <p className="text-amber-300 break-words">
+          表單填寫：{[nameDiffers && w.name, emailDiffers && w.email].filter(Boolean).join(" · ")}
+        </p>
+      )}
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={unmatch}
+        disabled={disabled || busy}
+        className="self-start h-7 px-2 text-muted-foreground"
+      >
+        解除配對
+      </Button>
+    </div>
   );
 }

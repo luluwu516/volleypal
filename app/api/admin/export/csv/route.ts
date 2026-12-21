@@ -6,7 +6,8 @@ import { supabaseAdmin } from "@/lib/supabase/server";
 import { tryRateLimit, clientIp } from "@/lib/rateLimit";
 import { elementFromBirthday, signFromBirthday } from "@/lib/zodiac";
 import { MBTI_TO_TEMPERAMENT } from "@/lib/mbti";
-import type { MbtiTypeCode } from "@/lib/db/types";
+import type { MbtiTypeCode, Waiver } from "@/lib/db/types";
+import { signedAtOf, waiversByRegistration } from "@/lib/waivers";
 
 // Per-table CSV export for admin backup / paper printouts. `?kind=` picks
 // which table to dump. Rationale for splitting from the JSON export: CSV is
@@ -123,15 +124,20 @@ export async function GET(req: Request) {
 type DB = ReturnType<typeof supabaseAdmin>;
 
 async function buildRegistrationsCsv(db: DB, tid: string): Promise<string> {
-  const { data } = await db
-    .from("registrations")
-    .select(
-      "name, preferred_name, email, phone, gender, birthday, position, mbti, skill_level, is_taiwanese, waiver_signed_at, is_active, created_at",
-    )
-    .eq("tournament_id", tid)
-    .order("created_at", { ascending: true });
+  const [{ data }, { data: waivers }] = await Promise.all([
+    db
+      .from("registrations")
+      .select(
+        "id, name, preferred_name, email, phone, gender, birthday, position, mbti, skill_level, is_taiwanese, is_active, created_at",
+      )
+      .eq("tournament_id", tid)
+      .order("created_at", { ascending: true }),
+    db.from("waivers").select("*").eq("tournament_id", tid),
+  ]);
+  const signed = waiversByRegistration((waivers ?? []) as Waiver[]);
   const rows = (data ?? []).map((r) => {
     const { sign, element } = attrLabel(r.birthday);
+    const waiverSignedAt = signedAtOf(signed, r.id);
     return [
       r.name,
       r.preferred_name ?? "",
@@ -146,7 +152,7 @@ async function buildRegistrationsCsv(db: DB, tid: string): Promise<string> {
       element,
       r.skill_level ?? "",
       r.is_taiwanese ? "台灣" : "非台灣",
-      r.waiver_signed_at ? fmtTs(r.waiver_signed_at) : "",
+      waiverSignedAt ? fmtTs(waiverSignedAt) : "",
       r.is_active ? "是" : "否",
       fmtTs(r.created_at),
     ];
