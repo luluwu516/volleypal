@@ -366,7 +366,8 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
   - 2 組 × 3：金級 4 隊，各組第 3 名打一場定名次（= v1 的 6 隊賽制）
 - 每級 4 隊：交叉準決賽 → 決賽 + 季軍戰；2 隊：只打一場決賽
 - v1 的「排位賽從剩下的隊伍推導」是這個規則在 2 組、最多 2 級時的特例。把 `tournamentFormat.ts` 一般化成「G 組、依名次區段分級」，**延續從數字推導的原則，不要列舉賽制**
-- 4 組的交叉對戰沿用標準排法（例如 A1–D2、B1–C2）
+- 交叉對戰：2 組時同 v1（金級 A1–B2、B1–A2）；4 組時每級是各組同名次的 4 隊，配對 A–D、B–C（例如金級 A1–D1、B1–C1）。蛇行種子下 A 組是 1 號、D 組是 4 號，等於 1 對 4、2 對 3
+- 銅級以下（只有 14、16 隊會出現：2×7、2×8、4×4）不打淘汰賽，依預賽成績排名，例如「13-16 名依預賽成績」，同 v1 處理第 5 名以後的方式（2026-12 決定）
 - **顯示名稱用「金級／銀級／銅級」，旁邊標名次**，例如「銀級（5-8 名）」。v1 把「銀盃」改掉是因為球員不熟悉這個說法；「級」加上名次是兩者的折衷
 
 **D13. 淘汰賽裁判預排。**
@@ -436,6 +437,13 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 - 設定頁每級顯示一列，切換開關時預估結束時間即時更新
 - 取代 v1 的 `skip_third_place` / `skip_silver_bracket` / `skip_silver_third_place`，這三個開關就是 D19 在兩級時的特例
 - 理由：實際的取捨通常是「金級完整打完，下面的級別精簡」，共用一組開關無法表達
+
+**D11、D12、D19 的賽制推導已實作**（`v2` 分支，只有 `lib/tournamentFormat.ts`）：
+- `deriveFormat({ numTeams, numGroups, groupRounds, tierOptions })` 回傳各級的名次區段、名次範圍、參賽來源、場次（含 D20 形狀的 `group_rank` / `winner` / `loser` 來源）、銅級以下的「依預賽成績」區段，以及總場數。`describeFormat()`、`tierLabel()` 產生顯示文字，`TierOptionsSchema` 驗證 `tier_options`
+- 規則只有一條：每級從每組取 4/G 個名次；2 組且組內隊數為奇數時，最後剩下的一個名次組成 2 隊的級別
+- **v1 的 `tournamentShape()` 暫時保留**，因為 scheduler 還在用。改寫 scheduler 時改用 `deriveFormat()`，再刪掉 v1 版本和 `FormatSettings` / `TournamentShape`
+- 測試把 4、6、8 隊（v1 也有的情況）的場數和 v1 逐一比對，而 v1 又和 scheduler 的實際產出比對過；10 隊以上 v2 會多出銅級，和 v1 本來就不同
+- `teamCountOptions` / `isValidTeamCount` / `clampTeamCount` / `maxConcurrentMatches` / `refereeCoverage` 多了 `numGroups` 參數（預設 2，舊的呼叫不用改）。預估結束時間（`minSlotCount` 的 G 組版本）留到實作順序裡的那一步
 
 **D20. 比賽位置與隊伍來源結構化。**
 - `matches` 用 `stage`（group / knockout）+ `tier`（gold / silver / bronze）+ `round`（semifinal / final / third_place）+ `slot`（同一輪的第幾場）表示位置，取代 `phase` enum。`tier`、`round` 用 enum（集合小且概念固定），`slot` 用整數
