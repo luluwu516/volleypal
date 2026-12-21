@@ -410,6 +410,15 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 - 不能停用自己，也不能停用最後一位有效的 admin
 - 主辦可以修改自己的 PIN（輸入舊 PIN + 新 PIN）
 
+**D18 已實作**（`v2` 分支）：
+- 頁面在 `/admin/admins`，從賽事設定頁的「管理員與 PIN」進入。API：`POST /api/admin/admins`（新增）、`POST /api/admin/admins/[id]/disable`、`POST /api/auth/change-pin`，三者共用 `admin-mgmt:<ip>` 限流（每分鐘 5 次）
+- **停用立即失效的做法**：[getAdminSession()](lib/auth/getSession.ts) 每次都查一次該 admin 是否仍有效，無效就把 session 當成未登入。所有 route 和頁面本來就經過它，所以不必逐一修改。查詢失敗時放行（同限流的理由：資料庫掛掉時本來就寫不進去）
+- `proxy.ts` 只檢查 cookie 是否存在，所以**後台頁面一律呼叫 `requireAdminPage()`**，未登入或已停用就導回登入頁。新增後台頁面時要記得加
+- 「不能停用自己 / 最後一位」在 RPC `disable_admin()` 裡檢查，鎖住 `admins` 表，避免兩位主辦同時停用對方而一個都不剩。已撤銷 anon 的執行權限
+- **停用也要輸入 PIN**：後台沒有「重新啟用」，停用後只能重新新增，所以比照不可逆操作
+- 新 PIN 的規則在 [lib/auth/pinRules.ts](lib/auth/pinRules.ts)：6–12 位數字。重複檢查也會比對已停用的 admin。v1 的 4 位數 PIN 仍可登入
+- `scripts/hash-pin.mjs` 只在沒有任何人能登入時使用（例如剛建好的資料庫），規則同上
+
 ## 資料模型
 
 **D19. 名次戰開關每級各自設定。**

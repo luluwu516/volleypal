@@ -61,6 +61,16 @@ export interface FormSubmission {
 }
 
 /** One waiver signature, matched or not (D10). */
+/** An `admins` row as the app passes it around — never with pin_hash. */
+export interface Admin {
+  id: string;
+  name: string;
+  /** Set when disabled (D18). Disabled admins can't log in, and their open
+   *  sessions stop working on the next request. */
+  disabled_at: string | null;
+  created_at: string;
+}
+
 export interface Waiver {
   id: string;
   tournament_id: string;

@@ -6,13 +6,13 @@ import { AnnounceForm } from "./_components/AnnounceForm";
 import { AnnouncementList } from "./_components/AnnouncementList";
 import { LockedBanner } from "@/components/LockedBanner";
 import { EmptyState } from "@/components/EmptyState";
-import { getAdminSession } from "@/lib/auth/getSession";
+import { requireAdminPage } from "@/lib/auth/getSession";
 
 export const dynamic = "force-dynamic";
 
 export default async function AnnouncePage() {
   const tournament = await getCurrentTournament();
-  const sess = await getAdminSession();
+  const sess = await requireAdminPage();
   if (!tournament) {
     return (
       <div className="flex flex-col gap-4">

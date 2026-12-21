@@ -708,6 +708,45 @@ language sql as $$
 $$;
 
 -- ============================================================================
+-- RPC: disable_admin (D18)
+-- ============================================================================
+--
+-- "Never disable yourself or the last active admin" as a check-then-update in
+-- the app has a hole: two admins disabling each other at the same moment both
+-- see two active admins, both succeed, and nobody can log in any more. The
+-- table lock serialises disables (the mode conflicts with itself), so the
+-- second one sees the first one's result.
+--
+-- Returns 'ok', 'self', 'actor_disabled', 'not_found' (missing or already
+-- disabled) or 'last_admin'.
+
+create function disable_admin(target uuid, actor uuid)
+returns text
+language plpgsql as $$
+begin
+  if target = actor then
+    return 'self';
+  end if;
+  lock table admins in share row exclusive mode;
+  if not exists (select 1 from admins where id = actor and disabled_at is null) then
+    return 'actor_disabled';
+  end if;
+  if not exists (select 1 from admins where id = target and disabled_at is null) then
+    return 'not_found';
+  end if;
+  if (select count(*) from admins where disabled_at is null) <= 1 then
+    return 'last_admin';
+  end if;
+  update admins set disabled_at = now() where id = target;
+  return 'ok';
+end;
+$$;
+-- Functions are executable by PUBLIC by default. This one runs with the
+-- caller's rights, so RLS would already stop anon; revoke anyway, it has no
+-- business being reachable with the public key.
+revoke execute on function disable_admin(uuid, uuid) from public, anon, authenticated;
+
+-- ============================================================================
 -- RPC: bump_match_score
 -- ============================================================================
 --

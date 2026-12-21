@@ -16,7 +16,7 @@ import { clampTeamCount } from "@/lib/tournamentFormat";
 import { LockedBanner } from "@/components/LockedBanner";
 import { EmptyState } from "@/components/EmptyState";
 import { supabaseAdmin } from "@/lib/supabase/server";
-import { getAdminSession } from "@/lib/auth/getSession";
+import { requireAdminPage } from "@/lib/auth/getSession";
 import { SubmissionReviewList } from "./_components/SubmissionReviewList";
 import { stuckCutoff } from "@/lib/forms/review";
 import { WaiverStoreProvider } from "./_components/WaiverStore";
@@ -29,7 +29,7 @@ export default async function TeamsPage() {
   // Let DB errors bubble to error.tsx (with retry). null → not-yet-created,
   // show the shared empty state with a nudge toward settings.
   const tournament = await getCurrentTournament();
-  const sess = await getAdminSession();
+  const sess = await requireAdminPage();
   if (!tournament) {
     return (
       <div className="flex flex-col gap-4">

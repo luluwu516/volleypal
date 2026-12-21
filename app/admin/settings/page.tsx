@@ -2,21 +2,31 @@ import { getCurrentTournament } from "@/lib/db/repository";
 import { TournamentSettingsForm } from "../_components/TournamentSettingsForm";
 import { LockedBanner } from "@/components/LockedBanner";
 import { EmptyState } from "@/components/EmptyState";
-import { getAdminSession } from "@/lib/auth/getSession";
+import { requireAdminPage } from "@/lib/auth/getSession";
 import { ExportButton } from "./_components/ExportButton";
 import { CsvExportButtons } from "./_components/CsvExportButtons";
 import { ImportButton } from "./_components/ImportButton";
+import Link from "next/link";
+import { ChevronRight } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
 export default async function SettingsPage() {
   const tournament = await getCurrentTournament();
-  const sess = await getAdminSession();
+  const sess = await requireAdminPage();
   const locked = Boolean(sess.locked);
   return (
     <div className="flex flex-col gap-4">
       {locked && <LockedBanner />}
       <h1 className="text-xl font-bold">賽事設定</h1>
+      {/* Outside the tournament check: managing admins doesn't need one. */}
+      <Link
+        href="/admin/admins"
+        className="flex items-center justify-between rounded-lg border border-border/40 px-3 py-2.5 text-sm hover:bg-white/5"
+      >
+        <span>管理員與 PIN</span>
+        <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
+      </Link>
       {tournament ? (
         <>
           <TournamentSettingsForm tournament={tournament} disabled={locked} />

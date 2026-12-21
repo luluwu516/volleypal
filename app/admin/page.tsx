@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Settings } from "lucide-react";
-import { getAdminSession } from "@/lib/auth/getSession";
+import { requireAdminPage } from "@/lib/auth/getSession";
 import { getCurrentTournament } from "@/lib/db/repository";
 import type { GroupingStrategy } from "@/lib/db/types";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,7 +19,7 @@ const STRATEGY_SUBTITLE: Record<GroupingStrategy, string> = {
 export const dynamic = "force-dynamic";
 
 export default async function AdminHome() {
-  const sess = await getAdminSession();
+  const sess = await requireAdminPage();
   const tournament = await getCurrentTournament().catch(() => null);
   const locked = Boolean(sess.locked);
 

@@ -6,6 +6,7 @@ import {
   listTeams,
 } from "@/lib/db/repository";
 import { AdminScoreboard } from "./_components/AdminScoreboard";
+import { requireAdminPage } from "@/lib/auth/getSession";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +15,7 @@ interface Props {
 }
 
 export default async function ScoreEditPage({ params }: Props) {
+  await requireAdminPage();
   const { matchId } = await params;
   const tournament = await getCurrentTournament().catch(() => null);
   if (!tournament) return notFound();

@@ -7,14 +7,14 @@ import { GenerateScheduleForm } from "./_components/GenerateScheduleForm";
 import { ScheduleList } from "@/components/admin/ScheduleList";
 import { LockedBanner } from "@/components/LockedBanner";
 import { EmptyState } from "@/components/EmptyState";
-import { getAdminSession } from "@/lib/auth/getSession";
+import { requireAdminPage } from "@/lib/auth/getSession";
 import { tournamentShape, describeShape } from "@/lib/tournamentFormat";
 
 export const dynamic = "force-dynamic";
 
 export default async function SchedulerPage() {
   const tournament = await getCurrentTournament();
-  const sess = await getAdminSession();
+  const sess = await requireAdminPage();
   if (!tournament) {
     return (
       <div className="flex flex-col gap-4">

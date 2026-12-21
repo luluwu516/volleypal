@@ -7,10 +7,12 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/EmptyState";
 import { fmtDateTime } from "@/lib/formatTime";
+import { requireAdminPage } from "@/lib/auth/getSession";
 
 export const dynamic = "force-dynamic";
 
 export default async function ScoreListPage() {
+  await requireAdminPage();
   const tournament = await getCurrentTournament();
   if (!tournament) {
     return (
