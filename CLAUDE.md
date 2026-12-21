@@ -103,7 +103,6 @@ supabase/migrations/     見〈資料庫〉
 google-apps-script/      表單 → webhook 的 Apps Script（有自己的 README）
 scripts/
   hash-pin.mjs           產生新增 admin 的 INSERT
-  wipe-tournament-data.sql  清空某賽事的隊伍 / 比賽 / 報名，保留設定
 tests/                   純邏輯單元測試
 public/sw.js, manifest.webmanifest, offline.html   PWA
 ```
@@ -400,6 +399,16 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 4. 輸入 PIN，再輸入賽事名稱確認
 5. tournament 的 id 不變（D1）
 - 取代 `scripts/wipe-tournament-data.sql`
+
+**D17 已實作**（`v2` 分支）：
+- 頁面在 `/admin/new-season`，從賽事設定頁最下方的「開始新一屆」進入。API：`POST /api/admin/new-season`；RPC `start_new_season()`（已撤銷 anon 的執行權限）。`scripts/wipe-tournament-data.sql` 已刪除
+- 「下載備份」是前端的關卡：`downloadBackup()`（[ExportButton.tsx](app/admin/settings/_components/ExportButton.tsx)）成功產生檔案前，步驟 2–4 都無法操作。真正的保障在伺服器：先用 `buildBackupPayload()` 存一份到 `import_backups`，失敗就中止，和匯入相同。這份快照可以直接用匯入還原（已驗證）
+- 可選擇清空：報名資料（含表單送出紀錄、waiver）、隊伍、賽程與比分、公告。**清空報名會連帶清空隊伍，清空隊伍會連帶清空賽程**，規則在 [lib/newSeason.ts](lib/newSeason.ts)，RPC 裡再強制一次
+- 設定預設保留；可另外勾選清空「場地與餐廳資訊」「規則與表單連結（含回應試算表 ID）」。賽事名稱、賽制、場地數、比賽時間一律保留，之後在設定頁修改
+- 「保留 admins」的另一個選項是「停用其他管理員」（停用而非刪除，同 D18），執行者自己一定保留
+- 一律清空：報名開始 / 截止、比賽日，以及**隊伍公開時間**（去年的時間已經過了，不清掉的話新的隊伍一產生就會公開）
+- 「強制重新填寫」的做法：設定頁新增獨立儲存的「日期」區塊（[SeasonDatesForm.tsx](app/admin/settings/_components/SeasonDatesForm.tsx)），有空白時顯示琥珀色提醒。不阻擋其他操作。獨立儲存是因為現有的大表單還會送 v1 的 `skip_*` 欄位
+- 確認方式：自己的 PIN + 輸入賽事名稱（去頭尾空白、連續空白視為一個）。請求帶「頁面上看到的年份」，RPC 鎖住 tournament 列後比對，重複送出或兩位主辦同時執行時，後到的回 409，不會加兩年
 
 **D18. Admin 管理。**
 - **不分角色**，所有 admin 權限相同

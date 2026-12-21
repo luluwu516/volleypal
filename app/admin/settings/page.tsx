@@ -6,6 +6,7 @@ import { requireAdminPage } from "@/lib/auth/getSession";
 import { ExportButton } from "./_components/ExportButton";
 import { CsvExportButtons } from "./_components/CsvExportButtons";
 import { ImportButton } from "./_components/ImportButton";
+import { SeasonDatesForm } from "./_components/SeasonDatesForm";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 
@@ -29,6 +30,17 @@ export default async function SettingsPage() {
       </Link>
       {tournament ? (
         <>
+          <SeasonDatesForm
+            // Remount when the stored dates change (saved, or cleared by a
+            // new season) so the inputs show the new values.
+            key={`${tournament.year}|${tournament.registration_opens_at}|${tournament.registration_closes_at}|${tournament.match_day_date}`}
+            tournamentId={tournament.id}
+            year={tournament.year}
+            opensAt={tournament.registration_opens_at}
+            closesAt={tournament.registration_closes_at}
+            matchDay={tournament.match_day_date}
+            disabled={locked}
+          />
           <TournamentSettingsForm tournament={tournament} disabled={locked} />
           <section className="mt-2">
             <h2 className="text-xs font-semibold mb-2 text-muted-foreground uppercase tracking-wider">
@@ -53,6 +65,20 @@ export default async function SettingsPage() {
               PIN 確認。
             </p>
           </section>
+          {!locked && (
+            <section className="mt-2">
+              <h2 className="text-xs font-semibold mb-2 text-muted-foreground uppercase tracking-wider">
+                新一屆
+              </h2>
+              <Link
+                href="/admin/new-season"
+                className="flex items-center justify-between rounded-lg border border-red-500/40 px-3 py-2.5 text-sm text-red-300 hover:bg-red-500/10"
+              >
+                <span>開始新一屆（清空報名、隊伍、賽程）</span>
+                <ChevronRight className="size-4" aria-hidden />
+              </Link>
+            </section>
+          )}
         </>
       ) : (
         <EmptyState

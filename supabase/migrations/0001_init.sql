@@ -747,6 +747,142 @@ $$;
 revoke execute on function disable_admin(uuid, uuid) from public, anon, authenticated;
 
 -- ============================================================================
+-- RPC: start_new_season (D17)
+-- ============================================================================
+--
+-- Clears the tournament for next year IN PLACE: the row and its id stay (D1),
+-- so the Apps Script TOURNAMENT_ID and every link keep working. Replaces
+-- scripts/wipe-tournament-data.sql. The route has already verified the PIN
+-- and the typed name, and written a snapshot to import_backups.
+--
+-- p_expected_year is the year the admin saw on the confirmation page. The
+-- row is locked and the year compared first, so a double submit or two
+-- admins confirming at once clear once and add one year, not two: the second
+-- call gets 'stale' and changes nothing.
+--
+-- Dependencies are enforced here as well as in lib/newSeason.ts: clearing
+-- registrations clears teams, clearing teams clears matches.
+--
+-- Dates are always cleared, never kept: last year's registration window and
+-- match day silently carrying over is the mistake this guards against, and
+-- a past teams_public_at would publish next year's rosters the moment teams
+-- exist. Name, format and match-day settings are always kept (editable in
+-- settings); venue info and links are blanked only if asked.
+--
+-- Returns {"status": "ok" | "stale" | "actor_disabled" | "no_tournament",
+--          "year": new year, "deleted": {table: rows}}.
+
+create function start_new_season(
+  p_actor uuid,
+  p_expected_year int,
+  p_clear_registrations boolean,
+  p_clear_teams boolean,
+  p_clear_matches boolean,
+  p_clear_announcements boolean,
+  p_reset_venue boolean,
+  p_reset_links boolean,
+  p_disable_other_admins boolean
+) returns jsonb
+language plpgsql as $$
+declare
+  tid uuid;
+  cur_year int;
+  n int;
+  deleted jsonb := '{}'::jsonb;
+begin
+  -- Same lock mode as disable_admin, so the two serialise.
+  lock table admins in share row exclusive mode;
+  if not exists (select 1 from admins where id = p_actor and disabled_at is null) then
+    return jsonb_build_object('status', 'actor_disabled');
+  end if;
+
+  select id, year into tid, cur_year from tournaments for update;
+  if tid is null then
+    return jsonb_build_object('status', 'no_tournament');
+  end if;
+  if cur_year <> p_expected_year then
+    return jsonb_build_object('status', 'stale', 'year', cur_year);
+  end if;
+
+  p_clear_teams := p_clear_teams or p_clear_registrations;
+  p_clear_matches := p_clear_matches or p_clear_teams;
+
+  -- Every DELETE has a WHERE (Supabase's pg_safeupdate). Children first, so
+  -- nothing relies on cascade order: matches take match_sets and score_edits;
+  -- teams take team_members.
+  if p_clear_matches then
+    delete from matches where tournament_id = tid;
+    get diagnostics n = row_count;
+    deleted := deleted || jsonb_build_object('matches', n);
+  end if;
+  if p_clear_teams then
+    delete from teams where tournament_id = tid;
+    get diagnostics n = row_count;
+    deleted := deleted || jsonb_build_object('teams', n);
+  end if;
+  if p_clear_registrations then
+    -- Waivers before registrations, so waivers_clear_match doesn't spend
+    -- time unmatching rows that are about to go anyway.
+    delete from waivers where tournament_id = tid;
+    get diagnostics n = row_count;
+    deleted := deleted || jsonb_build_object('waivers', n);
+    delete from registrations where tournament_id = tid;
+    get diagnostics n = row_count;
+    deleted := deleted || jsonb_build_object('registrations', n);
+    delete from form_submissions where tournament_id = tid;
+    get diagnostics n = row_count;
+    deleted := deleted || jsonb_build_object('form_submissions', n);
+  end if;
+  if p_clear_announcements then
+    delete from announcements where tournament_id = tid;
+    get diagnostics n = row_count;
+    deleted := deleted || jsonb_build_object('announcements', n);
+  end if;
+
+  update tournaments set
+    year = cur_year + 1,
+    registration_opens_at = null,
+    registration_closes_at = null,
+    match_day_date = null,
+    teams_public_at = null
+  where id = tid;
+
+  if p_reset_venue then
+    update tournaments set
+      venue_address = null,
+      venue_transport = null,
+      venue_nearby = null,
+      venue_lunch_options = null,
+      venue_drink_options = null,
+      dinner_venue_name = null,
+      dinner_venue_address = null
+    where id = tid;
+  end if;
+  if p_reset_links then
+    update tournaments set
+      rules_doc_url = null,
+      registration_form_url = null,
+      waiver_url = null,
+      registration_sheet_id = null,
+      waiver_sheet_id = null
+    where id = tid;
+  end if;
+
+  if p_disable_other_admins then
+    update admins set disabled_at = now()
+    where id <> p_actor and disabled_at is null;
+    get diagnostics n = row_count;
+    deleted := deleted || jsonb_build_object('admins_disabled', n);
+  end if;
+
+  return jsonb_build_object('status', 'ok', 'year', cur_year + 1, 'deleted', deleted);
+end;
+$$;
+revoke execute on function start_new_season(
+  uuid, int, boolean, boolean, boolean, boolean, boolean, boolean, boolean
+) from public, anon, authenticated;
+
+-- ============================================================================
 -- RPC: bump_match_score
 -- ============================================================================
 --

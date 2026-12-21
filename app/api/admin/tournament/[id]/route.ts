@@ -26,6 +26,20 @@ const Body = z.object({
     .union([z.string().datetime({ offset: true }).nullable(), z.literal("")])
     .transform((v) => (v === "" ? null : v))
     .optional(),
+  // This year's dates (D17 clears them at a new season). Same "" → null
+  // convention as teams_public_at.
+  registration_opens_at: z
+    .union([z.string().datetime({ offset: true }).nullable(), z.literal("")])
+    .transform((v) => (v === "" ? null : v))
+    .optional(),
+  registration_closes_at: z
+    .union([z.string().datetime({ offset: true }).nullable(), z.literal("")])
+    .transform((v) => (v === "" ? null : v))
+    .optional(),
+  match_day_date: z
+    .union([z.iso.date().nullable(), z.literal("")])
+    .transform((v) => (v === "" ? null : v))
+    .optional(),
   num_courts: z.number().int().min(1).max(8).optional(),
   match_duration_min: z.number().int().min(10).max(180).optional(),
   group_stage_time_limit_min: z.number().int().nullable().optional(),
