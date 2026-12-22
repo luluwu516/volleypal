@@ -45,7 +45,8 @@ export function SubmissionReviewList({
   if (open.length === 0 && ignored.length === 0) return null;
 
   return (
-    <section>
+    // Anchor for the reconcile page's "到待處理清單" link.
+    <section id="review" className="scroll-mt-16">
       {open.length > 0 && (
         <>
           <h2 className="text-xs font-semibold mb-2 text-muted-foreground uppercase tracking-wider">

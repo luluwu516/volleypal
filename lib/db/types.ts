@@ -125,6 +125,10 @@ export interface Tournament {
   rules_doc_url: string | null;
   registration_form_url: string | null;
   waiver_url: string | null;
+  /** D9: response spreadsheets read by reconciliation. The registration one
+   *  is the team form's in team mode (one deployment, one mode). */
+  registration_sheet_id: string | null;
+  waiver_sheet_id: string | null;
   venue_address: string | null;
   venue_transport: string | null;
   venue_nearby: string | null;

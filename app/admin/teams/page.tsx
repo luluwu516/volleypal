@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { strategyLabel } from "@/lib/classifiers";
 import {
   getCurrentTournament,
@@ -105,7 +106,10 @@ export default async function TeamsPage() {
           <h1 className="text-xl font-bold">隊伍審核</h1>
           <p className="text-xs text-muted-foreground">
             隊伍報名 · {teams.length} 隊 · 每隊 {tournament.min_team_size}–
-            {tournament.max_team_size} 人
+            {tournament.max_team_size} 人 ·{" "}
+            <Link href="/admin/reconcile" className="underline underline-offset-2">
+              對帳與補件
+            </Link>
           </p>
         </header>
         <PublishTimePicker
@@ -160,7 +164,10 @@ export default async function TeamsPage() {
         <h1 className="text-xl font-bold">分隊</h1>
         <p className="text-xs text-muted-foreground">
           已確認 {activeCount} · 隊伍 {teams.length} · 策略 {strategyName} ·
-          設定 {numTeams} 隊
+          設定 {numTeams} 隊 ·{" "}
+          <Link href="/admin/reconcile" className="underline underline-offset-2">
+            對帳與補件
+          </Link>
         </p>
       </header>
 

@@ -70,6 +70,7 @@ app/
     scheduler/           產生 / 重排賽程
     score/               選場次 → score/[matchId] 計分板
     settings/            賽事設定、下載 / 匯入備份、CSV 匯出
+    reconcile/           與 Google Sheet 對帳、手動補件（D9）
     announce/            發公告
   api/
     admin/**             後台寫入（全部要 session）
@@ -98,6 +99,8 @@ lib/
   supabase/client.ts     anon client（瀏覽器唯讀）
   auth/                  session 設定、requireXxx 守門函式
   rateLimit.ts           Postgres 限流，DB 掛掉時放行（fail open）
+  google/                service account 授權、讀回應試算表（D9）
+  reconcile.ts           Sheet 列和 form_submissions 的比對（D9）
   alert.ts               Resend 告警，SHA-1 去重
   env.ts                 Zod 驗證環境變數
 supabase/migrations/     見〈資料庫〉
@@ -122,8 +125,10 @@ public/sw.js, manifest.webmanifest, offline.html   PWA
 | `FORM_WEBHOOK_SHARED_SECRET` | 要和 Apps Script 的 `SHARED_SECRET` 一致 |
 | `NEXT_PUBLIC_APP_TZ` | 預設 `America/Los_Angeles`，所有時間顯示都以此為準 |
 | `RESEND_API_KEY` / `ALERT_EMAIL_TO` / `ALERT_EMAIL_FROM` | 三個都設才啟用告警 |
+| `GOOGLE_SERVICE_ACCOUNT_KEY` | 選填（D9 對帳）。Google service account 的 JSON 金鑰整份轉 base64、一行：`base64 -i key.json \| tr -d '\n'`。**每個盃賽各自一個 service account**（2026-12 決定），金鑰外洩只影響那個盃賽的試算表。沒設定時對帳頁會說明怎麼設定，其他功能不受影響。建立步驟見 [google-apps-script/README.md](google-apps-script/README.md)〈Reconciliation〉 |
+| `GOOGLE_SHEETS_API_URL` | **只給測試用**：本機整合測試把 Sheets API 指向假的伺服器。正式部署不設定（預設 `https://sheets.googleapis.com`）。`NODE_ENV=production`（`next build` / `next start`、Vercel）時一律忽略，避免誤設時把存取權杖送到別的主機，所以本機的假 Google 伺服器只能搭配 `next dev` |
 
-每個盃賽的部署各有一組。`.env.local` 是正式環境的金鑰，不要 commit，也不要把內容送到任何外部服務。v2 的對帳功能會新增 Google service account 的憑證。
+每個盃賽的部署各有一組。`.env.local` 是正式環境的金鑰，不要 commit，也不要把內容送到任何外部服務。Google service account 的金鑰也一樣：只放在 Vercel 的環境變數和 `.env.local`，不能進 repo 或任何其他檔案。
 
 ---
 
@@ -132,7 +137,7 @@ public/sw.js, manifest.webmanifest, offline.html   PWA
 - **`proxy.ts`**：每個 request 產生 CSP nonce（`strict-dynamic`）；沒有 `volleypal_admin` cookie 的 `/admin/*` 直接導去登入。這裡只檢查 cookie 是否存在，真正的驗證在 Node runtime。
 - **後台 API 都要經過** [lib/auth/getSession.ts](lib/auth/getSession.ts) 的 `getAdminSession()`（它也負責 D18 的「停用立即失效」）：
   - **既有的 route** 都直接呼叫 `getAdminSession()`，自己檢查：沒有 `adminId` 回 401；一般後台寫入在 `sess.locked`（裁判模式）時回 403；計分 route 在鎖定時只允許被鎖定的那場（`sess.lockedMatchId`），其他場回 403
-  - 同一個檔案裡的 `requireUnlockedAdmin()`（一般寫入）、`requireMatchScoringSession(matchId)`（計分）、`requireAdminSession()`（只要登入）把上面的檢查包成函式，失敗時**拋出** `Response`（401 / 403）。Route handler 不會自動處理拋出的 `Response`，所以新 route 使用時要接住並回傳它：`try { sess = await requireUnlockedAdmin(); } catch (e) { if (e instanceof Response) return e; throw e; }`。目前只有隊伍審核的 route 這樣用（[roster/route.ts](app/api/admin/teams/[id]/roster/route.ts)）
+  - 同一個檔案裡的 `requireUnlockedAdmin()`（一般寫入）、`requireMatchScoringSession(matchId)`（計分）、`requireAdminSession()`（只要登入）把上面的檢查包成函式，失敗時**拋出** `Response`（401 / 403）。Route handler 不會自動處理拋出的 `Response`，所以新 route 使用時要接住並回傳它：`try { sess = await requireUnlockedAdmin(); } catch (e) { if (e instanceof Response) return e; throw e; }`。[lib/auth/guard.ts](lib/auth/guard.ts) 的 `unlockedAdminOr()` 把這段包好了，回傳 `{ sess }` 或要回傳的 `{ response }`（D9 的 route 用它；隊伍審核的 route 是直接寫 try/catch）
 - **PIN 二次確認**（`PinConfirmDialog` + 後端再驗 PIN + rate limit）用在不可逆或影響大的操作：重新分隊（已有隊伍時）、重新產生賽程（已有賽程時）、刪除未配對 waiver、匯入備份，以及 v2 的隊伍報名「以新名單取代」（會刪除被移除隊員的報名）和「刪除隊伍」（會刪除全隊的報名）。新增這類操作時沿用同樣模式。**可以復原的操作不需要 PIN。**
 - **登入只輸入 PIN，沒有帳號名稱**：[lib/auth/pin.ts](lib/auth/pin.ts) 拿 PIN 逐一和每位 admin 的 hash 比對，第一個相符的就是登入者。所以 PIN 本身就是身分，**PIN 不得重複**。
 - **RLS**：anon key 只能讀 tournaments / matches / match_sets / announcements；teams / team_members 要到 `teams_public_at` 才能讀；registrations（個資）、admins、score_edits 完全不開放。所有寫入都走 API route + service role。
@@ -264,9 +269,11 @@ SESSION_COOKIE_SECRET=0123456789abcdef0123456789abcdef0123456789abcdef \
 FORM_WEBHOOK_SHARED_SECRET=test-webhook-secret-0123456789 \
 RESEND_API_KEY= \
 ALERT_EMAIL_TO=alerts@example.com ALERT_EMAIL_FROM=noreply@example.com \
+GOOGLE_SERVICE_ACCOUNT_KEY=$GKEY GOOGLE_SHEETS_API_URL=http://localhost:54340 \
 npx next dev -p 3123
 ```
 
+- Google 的兩個變數一定要覆蓋：`.env.local` 裡如果有真的金鑰，漏掉的話 dev server 會去讀正式的回應試算表。測試用假金鑰（自己產生 RSA 金鑰，`token_uri` 指向 `http://localhost:54340/token`，整份 JSON 轉 base64 存成 `$S/gkey.env` 的 `GKEY`），再在 `$S` 放一支假的 Google 伺服器（port 54340）回應 `/token` 和 Sheets API 的 `/v4/spreadsheets/...`，試算表內容從 `$S` 裡的 JSON 檔讀，測試改寫它就能換資料。用不到對帳時，`GOOGLE_SERVICE_ACCOUNT_KEY=` 設成空字串即可
 - `RESEND_API_KEY` 設成空字串，告警就不會啟用。`ALERT_EMAIL_TO` / `ALERT_EMAIL_FROM` 要填格式正確的假 email，空字串會讓 [lib/env.ts](lib/env.ts) 的驗證失敗
 - 確認真的連到本機：用只存在測試資料庫的 admin PIN 登入，再查本機的 `rate_limits` 有沒有新增紀錄
 - 跑 `npm run build` 前先停掉 dev server；build 也要用同樣的 env 覆蓋。build 會把 `NEXT_PUBLIC_*` 寫進 `.next`，之後要在本機 `npm run start` 的話，先用正常的 env 重新 build
@@ -296,10 +303,10 @@ export default {
 **8. 拆掉**
 
 ```bash
-pkill -f "next dev -p 3123"; pkill -f "$S/proxy.mjs"
+pkill -f "next dev -p 3123"; pkill -f "$S/proxy.mjs"; pkill -f "$S/fakegoogle.mjs"
 docker rm -f vp-rest vp-pg && docker network rm vpnet
 # 確認沒有東西還佔著 port；有的話用 lsof 列出的 PID 結束它
-lsof -nP -iTCP:3123 -iTCP:54330 -iTCP:54331 -iTCP:55432 -sTCP:LISTEN
+lsof -nP -iTCP:3123 -iTCP:54330 -iTCP:54331 -iTCP:54340 -iTCP:55432 -sTCP:LISTEN
 ```
 
 ### 備份與還原（v1）
@@ -486,6 +493,16 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 - **對帳**：後台按「與 Google Sheet 對帳」，App 用 **Google service account** 讀取表單的回應試算表，列出「Sheet 有、資料庫沒有」的人，可一鍵補入，並一併顯示雙方的總筆數。每個盃賽要把回應 Sheet 分享給 service account。不採用「發佈成 CSV」，因為 Sheet 裡有個資。
 - **手動補件**：後台提供「貼上一列 Sheet 資料 → 新增報名」，用於 Sheet 權限沒設好、或報名來自表單以外管道的情況，取代手寫 SQL。
 - 不做「最後收到時間」心跳警告：trigger 完全停擺時它分辨不出原因，而對帳已經能直接回答「誰漏掉了」。
+
+**D9 已實作**（`v2` 分支）：
+- 頁面在 `/admin/reconcile`（「對帳與補件」，從 `/admin/teams` 上方進入）。試算表在賽事設定的「規則與表單連結」填，可以貼整個網址，PATCH route 會取出 ID（[extractSheetId()](lib/google/sheets.ts)）
+- **哪幾份試算表**（2026-12 決定）：`registration_sheet_id` 和 `waiver_sheet_id`。隊伍模式的隊伍報名表**沿用 `registration_sheet_id`**（一個部署只會是一種報名方式），沒有新增欄位
+- **讀取**（[lib/google/](lib/google/)）：不用 googleapis 套件，用 Node 的 crypto 簽 RS256 JWT 換 token，只要求 `spreadsheets.readonly`。回應分頁用「第一欄標題是 時間戳記 / Timestamp」找，不看分頁名稱。答案讀顯示值（和 Apps Script 的 namedValues 一樣），時間戳記讀序號（serial number），再用試算表本身的時區換成 UTC。讀取失敗時分成：沒設定金鑰、金鑰無效、沒分享（訊息裡附上要分享的 service account email）、ID 錯誤、Sheets API 沒啟用、找不到回應分頁、網路錯誤，每一種都說明怎麼修
+- **比對**（[lib/reconcile.ts](lib/reconcile.ts)，2026-12 決定）：回應試算表**沒有 Google 的回應 ID**，所以用時間戳記比對：Sheet 的時間戳記和 `submitted_at`（Apps Script 送的 Google 時間戳記）相差 2 秒內；同一秒有好幾筆時 email 相同的優先，再來是時間最近的。補入過的列用 row key 精確比對（見下面）。結果分成：對上、**Sheet 有、系統沒有**（trigger 沒送到）、**收到了但不是 applied**（連到待處理清單）、系統多的（手動補件、Apps Script 的測試送出，只顯示數量）。兩邊的總筆數都顯示
+- **一鍵補入和手動補件都走 webhook 的同一條路**：「先存再處理」抽成 [lib/forms/ingest.ts](lib/forms/ingest.ts) 的 `ingestSubmission()`，webhook、`POST /api/admin/reconcile/import`、`POST /api/admin/manual-submission` 三者共用
+- **row key**：`sheet:<form_type>:<答案內容的 sha1 前 16 碼>`，不含時間戳記格、不含尾端空白格，存成 `form_response_id`。所以同一列補入兩次（連按、兩支手機、補入後又手動貼）會撞到唯一索引，只存一次。一鍵補入時瀏覽器只送 key，伺服器重新讀 Sheet，只補還在漏單清單裡的列
+- **手動補件**（2026-12 決定）：報名表（隊伍模式是隊伍報名表）和 waiver 都能用。主辦貼上一整列（TSV，支援引號裡的換行），標題列能讀 Sheet 就自動讀，讀不到時請主辦一起貼標題列。預覽時列出「題目 → 答案」和送出時間，並警告：格數不符、時間戳記讀不懂（會用送出的時間）、這一列已經補入過、資料庫已有同一時間的送出。送出時伺服器重新解析，不信任預覽
+- 三個 route 都用 `requireUnlockedAdmin()`；對帳每分鐘最多 10 次（每次都會呼叫 Google）
 
 **D10. `waivers` 獨立成表。**
 - 每次送出 waiver 就新增一筆，保留原始內容；`registration_id` 可為 null。null 表示未配對（取代 `pending_waivers`），有值表示已配對，並記錄是自動配對（email 相符）還是主辦手動配對

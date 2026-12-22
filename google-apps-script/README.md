@@ -36,6 +36,9 @@ in Vercel — the webhook rejects any bearer that doesn't `timingSafeEqual`.
 The webhook now uses two form types multiplexed onto one endpoint, so the
 URL and secret are the same for the registration form and the waiver form.
 
+For catching submissions a trigger missed, see
+[Reconciliation](#reconciliation-the-service-account-d9) at the end.
+
 ## Typical setup for a new tournament
 
 **Team registration (報名方式 = 隊伍報名)** — instead of step 1 or 2 below:
@@ -154,3 +157,77 @@ event. Select it in the Apps Script editor and click Run. Check:
 pointing at the SAME form as the one being installed. This means the
 registration and waiver forms can safely live under separate Apps Script
 projects (or even the same project) without wiping each other's triggers.
+
+## Reconciliation: the service account (D9)
+
+A trigger can die silently — in 2026 the registration form's trigger was
+dead for about six weeks before anyone noticed. VolleyPal → 對帳與補件
+(`/admin/reconcile`, linked from `/admin/teams`) reads each form's response
+spreadsheet and compares it with what the webhook actually stored:
+
+- **Sheet 有、系統沒收到** — rows the trigger never delivered. 「補入」 sends
+  them through the webhook's own path (stored first, then processed), so
+  they end up exactly as if the trigger had worked.
+- **收到了但還沒處理好** — stored but not applied; handle them in
+  「待處理表單」.
+
+Rows are matched by the response timestamp (the sheet's 時間戳記 column vs
+the `submitted_at` Apps Script sends — Google's timestamp for the same
+response), within 2 seconds, with email deciding between rows submitted in
+the same second. The sheet has no response id to match on. The mocked
+`testOnFormSubmit` sends the current time, so test runs never match a row;
+they're counted as 「系統多」, which is harmless.
+
+Reading the sheets takes a Google **service account** — a robot Google
+account that the organizer shares the response sheets with, read-only. Make
+**one per cup** (one per deployment), so a leaked key only reads that cup's
+sheets and each can be revoked on its own.
+
+### Creating it (once per cup)
+
+1. Go to <https://console.cloud.google.com>. Project menu at the top →
+   「新增專案」(New project), e.g. `volleypal`. No billing needed. Both cups'
+   service accounts can live in this one project.
+2. 「API 和服務」(APIs & Services) → 「程式庫」(Library) → search
+   **Google Sheets API** → 「啟用」(Enable). Only this API is needed.
+3. 「IAM 與管理」(IAM & Admin) → 「服務帳戶」(Service accounts) →
+   「建立服務帳戶」(Create), named after the cup, e.g. `volleypal-socal`.
+   Skip the step that grants roles — it needs none.
+4. Open the new service account → 「金鑰」(Keys) → 「新增金鑰」(Add key) →
+   「建立新的金鑰」(Create new key) → **JSON**. The file downloads once; it
+   is a password.
+5. Note the service account's email
+   (`volleypal-socal@<project>.iam.gserviceaccount.com`). The reconcile page
+   shows it too.
+6. Turn the key into one line and copy it:
+   `base64 -i <downloaded-key>.json | tr -d '\n' | pbcopy`
+7. Vercel → this cup's project → Settings → Environment Variables → add
+   `GOOGLE_SERVICE_ACCOUNT_KEY` with that value (Production), and redeploy.
+   Then delete the downloaded file (or keep it only in a password manager).
+   Never commit it or put it in any file in the repo.
+
+### Each season
+
+1. Open the registration form's response spreadsheet (the team form's, for
+   隊伍報名) and the waiver form's → 「共用」(Share) → add the service
+   account's email as **檢視者 (Viewer)**, untick 「通知」.
+2. VolleyPal → 賽事設定 → 規則與表單連結 → paste each spreadsheet's URL into
+   「回應試算表（對帳用）」. The id is taken out of the URL.
+3. 對帳與補件 → 開始對帳. If something is wrong it says what — not shared
+   (and with which email), wrong id, Sheets API not enabled, key missing or
+   revoked.
+
+### Without the service account: 手動補件
+
+On the same page, an admin can copy one whole row from the response sheet
+(click the row number, copy) and paste it. VolleyPal shows how it read the
+row before anything is saved, then sends it through the same path. Column
+titles come from the sheet when the service account can read it; otherwise
+copy the sheet's first row (the header) into the header box too. The same
+row can't be brought in twice.
+
+### Rotating or revoking a key
+
+Google Cloud → the service account → 金鑰 → delete the old key, create a
+new one, and replace `GOOGLE_SERVICE_ACCOUNT_KEY` in Vercel. Removing the
+account from a sheet's 共用 list cuts its access to that sheet at once.

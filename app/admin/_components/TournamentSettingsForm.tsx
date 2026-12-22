@@ -99,6 +99,8 @@ export function TournamentSettingsForm({
   const [rulesUrl, setRulesUrl] = useState(tournament.rules_doc_url ?? "");
   const [regUrl, setRegUrl] = useState(tournament.registration_form_url ?? "");
   const [waiverUrl, setWaiverUrl] = useState(tournament.waiver_url ?? "");
+  const [regSheet, setRegSheet] = useState(tournament.registration_sheet_id ?? "");
+  const [waiverSheet, setWaiverSheet] = useState(tournament.waiver_sheet_id ?? "");
   const [address, setAddress] = useState(tournament.venue_address ?? "");
   const [transport, setTransport] = useState(tournament.venue_transport ?? "");
   const [lunch, setLunch] = useState(tournament.venue_lunch_options ?? "");
@@ -137,6 +139,8 @@ export function TournamentSettingsForm({
     rulesUrl !== (tournament.rules_doc_url ?? "") ||
     regUrl !== (tournament.registration_form_url ?? "") ||
     waiverUrl !== (tournament.waiver_url ?? "") ||
+    regSheet !== (tournament.registration_sheet_id ?? "") ||
+    waiverSheet !== (tournament.waiver_sheet_id ?? "") ||
     address !== (tournament.venue_address ?? "") ||
     transport !== (tournament.venue_transport ?? "") ||
     lunch !== (tournament.venue_lunch_options ?? "") ||
@@ -194,6 +198,8 @@ export function TournamentSettingsForm({
           rules_doc_url: rulesUrl || null,
           registration_form_url: regUrl || null,
           waiver_url: waiverUrl || null,
+          registration_sheet_id: regSheet.trim() || null,
+          waiver_sheet_id: waiverSheet.trim() || null,
           venue_address: address || null,
           venue_transport: transport || null,
           venue_lunch_options: lunch || null,
@@ -450,6 +456,30 @@ export function TournamentSettingsForm({
                 value={waiverUrl}
                 onChange={(e) => setWaiverUrl(e.target.value)}
               />
+            </div>
+            {/* D9: read by 與 Google Sheet 對帳 through the service account. */}
+            <div>
+              <Label htmlFor="regsheet">
+                {teamMode ? "隊伍報名表" : "報名表"}的回應試算表（對帳用）
+              </Label>
+              <Input
+                id="regsheet"
+                placeholder="貼上試算表網址或 ID"
+                value={regSheet}
+                onChange={(e) => setRegSheet(e.target.value)}
+              />
+            </div>
+            <div>
+              <Label htmlFor="waiversheet">Waiver 的回應試算表（對帳用）</Label>
+              <Input
+                id="waiversheet"
+                placeholder="貼上試算表網址或 ID"
+                value={waiverSheet}
+                onChange={(e) => setWaiverSheet(e.target.value)}
+              />
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                兩份試算表都要「共用」給這個部署的 service account（檢視者）。
+              </p>
             </div>
           </div>
         </div>

@@ -4,12 +4,8 @@ import { z } from "zod";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { getCurrentTournament } from "@/lib/db/repository";
 import { normalizeResponses } from "@/lib/forms/parse";
-import {
-  processSubmission,
-  processingError,
-  recordOutcome,
-  type Outcome,
-} from "@/lib/forms/process";
+import type { Outcome } from "@/lib/forms/process";
+import { ingestSubmission, StoreFailed } from "@/lib/forms/ingest";
 import type { FormType } from "@/lib/db/types";
 
 /**
@@ -100,64 +96,44 @@ export async function POST(req: Request) {
   const formType: FormType =
     env?.form_type && knownType ? (env.form_type as FormType) : "registration";
 
-  const db = supabaseAdmin();
-  const { data: stored, error: storeErr } = await db
-    .from("form_submissions")
-    .insert({
-      tournament_id: tournament.id,
-      form_type: formType,
-      form_response_id: env?.form_response_id ?? null,
-      submitted_at: validDate(env?.submitted_at),
-      responses: env ? normalizeResponses(env.responses) : { _unparsed_body: raw ?? null },
-    })
-    .select("id, tournament_id, form_type, responses, submitted_at, received_at")
-    .single();
-
-  if (storeErr) {
-    // Apps Script's retry of a POST we already stored.
-    if (storeErr.code === "23505") {
-      return NextResponse.json({ ok: true, duplicate: true });
-    }
-    console.error("form-webhook: store failed", storeErr);
-    return NextResponse.json({ error: "could not store submission" }, { status: 500 });
-  }
-
-  let outcome: Outcome;
+  let presetOutcome: Outcome | undefined;
   if (!env) {
-    outcome = {
+    presetOutcome = {
       status: "needs_review",
       reason: "parse_error",
       detail: `無法解析送出內容：${envelope.error?.issues.map((i) => `${i.path.join(".") || "(root)"} ${i.message}`).join("；")}`,
     };
   } else if (!knownType) {
-    outcome = {
+    presetOutcome = {
       status: "needs_review",
       reason: "unknown_form_type",
       detail: `未知的 form_type：${env.form_type}`,
     };
-  } else {
-    try {
-      outcome = await processSubmission(db, stored, {
-        registrationMode: tournament.registration_mode,
-        teamSize: { min: tournament.min_team_size, max: tournament.max_team_size },
-      });
-    } catch (e) {
-      console.error("form-webhook: processing failed", e);
-      outcome = processingError(e);
-    }
   }
 
+  // Same path as the reconciliation's import and the manual paste (D9).
+  let result;
   try {
-    await recordOutcome(db, stored.id, outcome);
+    result = await ingestSubmission(supabaseAdmin(), tournament, {
+      formType,
+      formResponseId: env?.form_response_id ?? null,
+      submittedAt: validDate(env?.submitted_at),
+      responses: env ? normalizeResponses(env.responses) : { _unparsed_body: raw ?? null },
+      presetOutcome,
+    });
   } catch (e) {
-    // The row stays at 'received' and surfaces as 處理中斷 in the review
-    // list. Still 200: the data is stored.
-    console.error("form-webhook: could not record outcome", e);
+    if (e instanceof StoreFailed) {
+      return NextResponse.json({ error: "could not store submission" }, { status: 500 });
+    }
+    throw e;
   }
+  // Apps Script's retry of a POST we already stored.
+  if (result.duplicate) return NextResponse.json({ ok: true, duplicate: true });
+  const { submissionId, outcome } = result;
 
   return NextResponse.json({
     ok: true,
-    submission_id: stored.id,
+    submission_id: submissionId,
     status: outcome.status,
     ...(outcome.status === "needs_review" && { reason: outcome.reason }),
   });

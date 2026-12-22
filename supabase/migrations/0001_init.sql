@@ -173,7 +173,8 @@ create table tournaments (
   max_non_taiwanese smallint not null default 0 check (max_non_taiwanese >= 0),
   -- D9: Google Sheet IDs of the form response sheets, read by the
   -- reconciliation check through a service account. Null = not set up; the
-  -- reconcile button explains what's missing instead of failing.
+  -- reconcile button explains what's missing instead of failing. In team
+  -- mode registration_sheet_id is the team form's (one deployment, one mode).
   registration_sheet_id text,
   waiver_sheet_id text,
 

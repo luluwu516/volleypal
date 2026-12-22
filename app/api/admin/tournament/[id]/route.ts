@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { extractSheetId } from "@/lib/google/sheets";
 import { getAdminSession } from "@/lib/auth/getSession";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { MAX_TEAMS, MIN_TEAMS, TierOptionsSchema, isValidTeamCount } from "@/lib/tournamentFormat";
@@ -68,6 +69,10 @@ const Body = z.object({
     .optional()
     .or(z.literal("")),
   waiver_url: z.string().url().nullable().optional().or(z.literal("")),
+  // D9. The id, or the spreadsheet's whole URL (the id is taken out of it
+  // below). Empty = not set up.
+  registration_sheet_id: z.string().max(300).nullable().optional(),
+  waiver_sheet_id: z.string().max(300).nullable().optional(),
   venue_address: z.string().nullable().optional(),
   venue_transport: z.string().nullable().optional(),
   venue_nearby: z.string().nullable().optional(),
@@ -97,6 +102,22 @@ export async function PATCH(
     );
   }
   const body = parsed.data;
+  for (const field of ["registration_sheet_id", "waiver_sheet_id"] as const) {
+    const raw = body[field];
+    if (raw === undefined) continue;
+    if (raw === null || !raw.trim()) {
+      body[field] = null;
+      continue;
+    }
+    const sheetId = extractSheetId(raw);
+    if (!sheetId) {
+      return NextResponse.json(
+        { error: `${field === "waiver_sheet_id" ? "waiver" : "報名表"}的試算表 ID 看起來不對：請貼試算表網址，或網址裡 /spreadsheets/d/ 和 /edit 之間那段` },
+        { status: 400 },
+      );
+    }
+    body[field] = sheetId;
+  }
   // D6: the settings form sends the mode on every save, so only an actual
   // change is refused — and only by the server's clock and stored opening
   // time, not by whatever the page believed when it rendered.
