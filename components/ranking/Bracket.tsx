@@ -1,19 +1,22 @@
-import type { Match, Team } from "@/lib/db/types";
+import type { Match, MatchSet, Team } from "@/lib/db/types";
 import { TIERS, type Tier } from "@/lib/tournamentFormat";
-import { teamOrSource as teamLabel } from "@/lib/matchLabels";
+import {
+  bracketMatchTitle,
+  byGroupRecordLabel,
+  refereeLabel,
+  teamOrSource as teamLabel,
+  tiedPlacesLabel,
+  tierLabel,
+} from "@/lib/matchLabels";
+import { formatOfSchedule, placementBands, type PlacementBand } from "@/lib/ranking-helpers";
 
 interface Props {
   matches: Match[];
+  sets: MatchSet[];
   teams: Team[];
 }
 
-// Interim headings, one section per tier the schedule has. The D12 wording
-// with places (「銀級（5-8 名）」) comes with the bracket UI step.
-const TIER_HEADING: Record<Tier, string> = {
-  gold: "🥇 金級",
-  silver: "🥈 銀級",
-  bronze: "🥉 銅級",
-};
+const TIER_EMOJI: Record<Tier, string> = { gold: "🥇", silver: "🥈", bronze: "🥉" };
 
 function MatchCard({
   m,
@@ -62,9 +65,9 @@ function MatchCard({
           struck={isCanceled}
         />
       </div>
-      {m.referee_team_id && !isCanceled && (
+      {(m.referee_team_id || m.referee_from) && !isCanceled && !isFinished && (
         <p className="text-xs text-muted-foreground mt-1">
-          🦓 {teamLabel(m.referee_team_id, null, teams)}
+          🦓 {refereeLabel(m, teams)}
         </p>
       )}
     </div>
@@ -112,9 +115,8 @@ function BracketSection({
   tier: Tier;
 }) {
   const accent = tier;
-  const finalTitle = "決賽";
-  const thirdTitle = "季軍戰";
-  const tiedRankLabel = "並列第 3";
+  const thirdTitle = bracketMatchTitle({ tier, round: "third_place", slot: 1 });
+  const tiedRankLabel = tiedPlacesLabel(tier);
   const semis = matches
     .filter((m) => m.round === "semifinal")
     .sort((a, b) => a.slot - b.slot);
@@ -154,12 +156,12 @@ function BracketSection({
     >
       {semis.length > 0 && (
         <div className="flex flex-col gap-3">
-          {semis.map((m, i) => (
+          {semis.map((m) => (
             <MatchCard
               key={m.id}
               m={m}
               teams={teams}
-              title={`準決賽 ${i + 1}`}
+              title={bracketMatchTitle(m)}
               accent={accent}
             />
           ))}
@@ -167,7 +169,7 @@ function BracketSection({
       )}
       <div className="flex flex-col gap-3">
         {final && (
-          <MatchCard m={final} teams={teams} title={finalTitle} accent={accent} />
+          <MatchCard m={final} teams={teams} title={bracketMatchTitle(final)} accent={accent} />
         )}
         {third && (
           <MatchCard m={third} teams={teams} title={thirdTitle} accent={accent} />
@@ -221,11 +223,46 @@ function BracketSection({
   );
 }
 
-export function Bracket({ matches, teams }: Props) {
-  const knockout = matches.filter((m) => m.stage === "knockout");
-  const tiers = TIERS.filter((t) => knockout.some((m) => m.tier === t));
+/** Teams placed by group record: an unplayed tier, or the ranks below bronze. */
+function PlacementSection({ band, teams }: { band: PlacementBand; teams: Team[] }) {
+  return (
+    <div className="rounded-lg border border-dashed border-border/60 p-3">
+      <p className="text-[11px] text-muted-foreground mb-2">
+        {band.tier ? "不打淘汰賽，" : ""}
+        {byGroupRecordLabel(band.places)}
+      </p>
+      {band.rows === null ? (
+        <p className="text-xs text-muted-foreground">預賽結束後公布</p>
+      ) : (
+        <ol className="flex flex-col gap-1">
+          {band.rows.map((r) => (
+            <li key={r.teamId} className="flex items-baseline gap-2 text-sm">
+              <span className="w-10 shrink-0 tabular-nums text-muted-foreground">第 {r.place}</span>
+              <span className="flex-1 min-w-0 break-words">{teamLabel(r.teamId, null, teams)}</span>
+              <span className="shrink-0 text-[11px] text-muted-foreground">
+                {r.group} 組 #{r.rank}
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
 
-  if (tiers.length === 0) {
+/**
+ * One section per tier, in place order, with D12's wording: 「🥈 銀級（5-8 名）」.
+ * The layout is read off the generated matches (formatOfSchedule), not the
+ * settings: settings edited after generation don't change the schedule.
+ * Tiers set not to play and the ranks below bronze appear in their place in
+ * the order, listing teams and places by group record once the groups end.
+ */
+export function Bracket({ matches, teams, sets }: Props) {
+  const knockout = matches.filter((m) => m.stage === "knockout");
+  const format = formatOfSchedule(matches);
+  const bands = placementBands(matches, sets);
+
+  if (!format || knockout.length === 0) {
     return (
       <p className="text-sm text-muted-foreground text-center py-6">
         淘汰賽尚未建立。預賽結束後將自動填入。
@@ -233,20 +270,44 @@ export function Bracket({ matches, teams }: Props) {
     );
   }
 
+  const unbracketed = bands.find((b) => b.tier === null);
   return (
     <div className="flex flex-col gap-6">
-      {tiers.map((tier) => (
-        <section key={tier}>
-          <h3 className={`text-sm font-semibold mb-2 ${ACCENT_TEXT[tier]}`}>
-            {TIER_HEADING[tier]}
+      {format.tiers.map((t) => {
+        const band = bands.find((b) => b.tier === t.tier);
+        const tierMatches = knockout.filter((m) => m.tier === t.tier);
+        if (!band && tierMatches.length === 0) return null;
+        return (
+          <section key={t.tier}>
+            <h3 className={`text-sm font-semibold mb-2 ${ACCENT_TEXT[t.tier]}`}>
+              {TIER_EMOJI[t.tier]} {tierLabel(t)}
+            </h3>
+            {band ? (
+              <PlacementSection band={band} teams={teams} />
+            ) : (
+              <BracketSection matches={tierMatches} teams={teams} tier={t.tier} />
+            )}
+          </section>
+        );
+      })}
+      {/* Knockout rows for a tier the schedule's own format doesn't have
+          (hand-made data); shown rather than silently dropped. */}
+      {TIERS.filter((tier) => !format.tiers.some((t) => t.tier === tier))
+        .filter((tier) => knockout.some((m) => m.tier === tier))
+        .map((tier) => (
+          <section key={tier}>
+            <h3 className={`text-sm font-semibold mb-2 ${ACCENT_TEXT[tier]}`}>{TIER_EMOJI[tier]}</h3>
+            <BracketSection matches={knockout.filter((m) => m.tier === tier)} teams={teams} tier={tier} />
+          </section>
+        ))}
+      {unbracketed && (
+        <section>
+          <h3 className="text-sm font-semibold mb-2 text-muted-foreground">
+            {unbracketed.places[0]}-{unbracketed.places[1]} 名
           </h3>
-          <BracketSection
-            matches={knockout.filter((m) => m.tier === tier)}
-            teams={teams}
-            tier={tier}
-          />
+          <PlacementSection band={unbracketed} teams={teams} />
         </section>
-      ))}
+      )}
     </div>
   );
 }

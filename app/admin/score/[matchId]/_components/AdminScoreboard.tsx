@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Flag } from "lucide-react";
 import type { Match, MatchSet, Team } from "@/lib/db/types";
 import type { Source } from "@/lib/tournamentFormat";
-import { rawMatchLabel, teamOrSource } from "@/lib/matchLabels";
+import { rawMatchLabel, teamOrSource, refereeLabel } from "@/lib/matchLabels";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
@@ -210,11 +210,7 @@ export function AdminScoreboard({
           />
         </div>
         <p>
-          🦓 裁判：
-          {match.referee_team_id
-            ? (teams.find((t) => t.id === match.referee_team_id)?.name ??
-              match.referee_team_id.slice(0, 6))
-            : "現場協調"}
+          🦓 裁判：{refereeLabel(match, teams)}
         </p>
       </div>
 

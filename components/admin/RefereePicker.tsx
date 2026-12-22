@@ -11,17 +11,13 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
+import { needsManualReferee, refereeLabel } from "@/lib/matchLabels";
 
 interface Props {
   match: Match;
   slotMatches: Match[];
   teams: Team[];
   disabled?: boolean;
-}
-
-function teamName(id: string | null, teams: Team[]): string {
-  if (!id) return "現場協調";
-  return teams.find((t) => t.id === id)?.name ?? id.slice(0, 6);
 }
 
 /**
@@ -68,7 +64,9 @@ export function RefereePicker({
 
   async function pick(teamId: string | null) {
     setOpen(false);
-    if (teamId === match.referee_team_id) return;
+    // Picking 現場協調 on a match whose planned referee (D13) hasn't resolved
+    // yet is still a change: it drops the plan.
+    if (teamId === match.referee_team_id && (teamId !== null || !match.referee_from)) return;
     startTransition(async () => {
       try {
         const res = await fetch(`/api/match/${match.id}/referee`, {
@@ -87,8 +85,10 @@ export function RefereePicker({
     });
   }
 
-  const displayName = teamName(match.referee_team_id, teams);
+  const displayName = refereeLabel(match, teams);
   const isUnassigned = match.referee_team_id === null;
+  // D13: the scheduler found no team free for this knockout match.
+  const needsManual = needsManualReferee(match);
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -96,12 +96,16 @@ export function RefereePicker({
         <button
           type="button"
           disabled={disabled || pending}
-          className={`inline-flex items-center gap-1 rounded border border-border/40 px-2 py-1.5 text-xs min-h-9 hover:bg-white/5 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${
-            isUnassigned ? "text-muted-foreground" : "text-foreground"
+          className={`inline-flex items-center gap-1 rounded border px-2 py-1.5 text-xs min-h-9 hover:bg-white/5 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${
+            needsManual
+              ? "border-amber-500/60 bg-amber-500/10 text-amber-200"
+              : isUnassigned
+                ? "border-border/40 text-muted-foreground"
+                : "border-border/40 text-foreground"
           }`}
           aria-label="選擇裁判"
         >
-          <span>🦓 {displayName}</span>
+          <span>🦓 {needsManual ? "需要手動指派" : displayName}</span>
           {currentIsDoubled && (
             <span
               className="text-amber-400"

@@ -5,6 +5,8 @@ import {
   topNTeamIds,
   MatchResult,
   emptyRow,
+  placementsByGroupRecord,
+  type StandingRow,
 } from "../lib/ranking";
 
 function match(
@@ -142,5 +144,40 @@ describe("time-limited (partial) sets", () => {
     expect(aRow.setsWon).toBe(1);
     expect(aRow.pointsWon).toBe(21);
     expect(aRow.pointsLost).toBe(18);
+  });
+});
+
+describe("placementsByGroupRecord: unplayed tiers and ranks below bronze", () => {
+  const row = (teamId: string, wins: number, points = 0): StandingRow => ({ ...emptyRow(teamId), wins, points });
+
+  it("ranks each group's same-place teams against each other, band by band", () => {
+    // 4 groups of 4; ranks 3-4 → places 9-16 (two ranks × four groups).
+    const byGroup: Record<string, StandingRow[]> = {
+      A: [row("a1", 3), row("a2", 2), row("a3", 1, 40), row("a4", 0, 30)],
+      B: [row("b1", 3), row("b2", 2), row("b3", 1, 50), row("b4", 0, 20)],
+      C: [row("c1", 3), row("c2", 2), row("c3", 1, 45), row("c4", 0, 35)],
+      D: [row("d1", 3), row("d2", 2), row("d3", 2, 10), row("d4", 0, 25)],
+    };
+    const p = placementsByGroupRecord(byGroup, [3, 4], 9);
+    expect(p.map((x) => [x.place, x.teamId])).toEqual([
+      [9, "d3"], [10, "b3"], [11, "c3"], [12, "a3"],
+      [13, "c4"], [14, "a4"], [15, "d4"], [16, "b4"],
+    ]);
+    // A #3 with more wins can't jump into the #2 band: bands stay in rank order.
+    expect(p.find((x) => x.teamId === "d3")).toMatchObject({ group: "D", rank: 3 });
+  });
+
+  it("two groups, one rank", () => {
+    const p = placementsByGroupRecord(
+      { A: [row("a1", 2), row("a2", 0, 10)], B: [row("b1", 2), row("b2", 0, 30)] },
+      [2, 2],
+      3,
+    );
+    expect(p.map((x) => [x.place, x.teamId])).toEqual([[3, "b2"], [4, "a2"]]);
+  });
+
+  it("a group short of that rank is skipped, not a crash", () => {
+    const p = placementsByGroupRecord({ A: [row("a1", 1)], B: [] }, [1, 1], 1);
+    expect(p).toEqual([{ place: 1, teamId: "a1", group: "A", rank: 1 }]);
   });
 });

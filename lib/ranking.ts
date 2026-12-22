@@ -121,3 +121,34 @@ export function compareStandings(a: StandingRow, b: StandingRow): number {
 export function topNTeamIds(standings: StandingRow[], n: number): string[] {
   return standings.slice(0, n).map((s) => s.teamId);
 }
+
+/**
+ * Places decided by group record — a tier set not to play (D19) and the ranks
+ * below bronze (D12). Each rank in the band is a sub-band: every group's #r
+ * ranked against each other with the usual tiebreak, before any #(r+1). Fair
+ * across groups because the groups are the same size and played the same
+ * number of matches.
+ *
+ * @param byGroup each group's standings, best first
+ * @param ranks the band of group ranks, inclusive
+ * @param firstPlace the place the band starts at
+ */
+export function placementsByGroupRecord(
+  byGroup: Record<string, StandingRow[]>,
+  ranks: [number, number],
+  firstPlace: number,
+): { place: number; teamId: string; group: string; rank: number }[] {
+  const out: { place: number; teamId: string; group: string; rank: number }[] = [];
+  let place = firstPlace;
+  for (let rank = ranks[0]; rank <= ranks[1]; rank++) {
+    const atRank = Object.keys(byGroup)
+      .sort()
+      .flatMap((group) => {
+        const row = byGroup[group][rank - 1];
+        return row ? [{ row, group }] : [];
+      })
+      .sort((a, b) => compareStandings(a.row, b.row));
+    for (const { row, group } of atRank) out.push({ place: place++, teamId: row.teamId, group, rank });
+  }
+  return out;
+}

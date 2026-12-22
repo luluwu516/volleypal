@@ -9,6 +9,9 @@
  *                       from that group's standings
  *     winner / loser  → once the referenced match is finished with a winner
  *
+ * The referee (referee_from, planned by the scheduler — D13) fills by the
+ * same rule.
+ *
  * Only EMPTY slots are filled, side by side: a team an admin set by hand is
  * never overwritten, and the other side still fills. Running it again
  * changes nothing, so it can run after every status change without caring
@@ -35,14 +38,17 @@ export interface FillMatch {
   team_b_id: string | null;
   team_a_from: Source | null;
   team_b_from: Source | null;
+  referee_team_id: string | null;
+  referee_from: Source | null;
   winner_team_id: string | null;
 }
 
-/** Only the sides that change are present. */
+/** Only the fields that change are present. */
 export interface FillUpdate {
   id: string;
   team_a_id?: string;
   team_b_id?: string;
+  referee_team_id?: string;
 }
 
 /**
@@ -91,7 +97,14 @@ export function planKnockoutFills(
       const id = resolve(m.team_b_from);
       if (id) u.team_b_id = id;
     }
-    if (u.team_a_id || u.team_b_id) updates.push(u);
+    // D13: the planned referee fills the same way. A referee an admin set or
+    // cleared by hand has referee_from nulled (referee route), so it's never
+    // refilled here.
+    if (!m.referee_team_id) {
+      const id = resolve(m.referee_from);
+      if (id) u.referee_team_id = id;
+    }
+    if (u.team_a_id || u.team_b_id || u.referee_team_id) updates.push(u);
   }
   return updates;
 }
@@ -111,7 +124,7 @@ export async function advanceBracket(db: SupabaseClient, tournamentId: string): 
     const { data, error } = await db
       .from("matches")
       .select(
-        "id, stage, group_label, tier, round, slot, status, team_a_id, team_b_id, team_a_from, team_b_from, winner_team_id",
+        "id, stage, group_label, tier, round, slot, status, team_a_id, team_b_id, team_a_from, team_b_from, referee_team_id, referee_from, winner_team_id",
       )
       .eq("tournament_id", tournamentId);
     if (error) throw error;
@@ -119,6 +132,7 @@ export async function advanceBracket(db: SupabaseClient, tournamentId: string): 
       ...(m as FillMatch),
       team_a_from: parseSource(m.team_a_from),
       team_b_from: parseSource(m.team_b_from),
+      referee_from: parseSource(m.referee_from),
     }));
 
     let standings: Record<string, string[]> | null = null;
@@ -149,6 +163,17 @@ export async function advanceBracket(db: SupabaseClient, tournamentId: string): 
           .update({ team_b_id: u.team_b_id })
           .eq("id", u.id)
           .is("team_b_id", null);
+        if (e) throw e;
+      }
+      if (u.referee_team_id) {
+        // Also conditional on referee_from: the referee route nulls it on a
+        // manual change, including "cleared to 現場協調" (referee_team_id null).
+        const { error: e } = await db
+          .from("matches")
+          .update({ referee_team_id: u.referee_team_id })
+          .eq("id", u.id)
+          .is("referee_team_id", null)
+          .not("referee_from", "is", null);
         if (e) throw e;
       }
     }

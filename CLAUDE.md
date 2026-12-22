@@ -497,6 +497,14 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 - 排不出來就保持空白，並在後台標示「需要手動指派」，不硬塞一支有衝突的隊伍
 - 起因：三級並行時，最後一輪所有隊伍都有比賽，v1「敗隊接著當下一場裁判」的規則會造成衝突
 
+**D13 已實作**（`v2` 分支）：
+- 預排在 [lib/scheduler.ts](lib/scheduler.ts) 的 `planKnockoutReferees()`，產生賽程時寫入 `referee_from`；autoFill 用和隊伍相同的規則把它解析成 `referee_team_id`。status route 裡 v1 的「敗隊接著當裁判」已移除
+- 候選來源：所有 `group_rank`，以及每場淘汰賽的勝隊 / 敗隊（只能用在那場之後的比賽）。真正的隊伍還不知道，所以檢查都以「可能是誰」為準：一個來源可能上場的時段 = 它直接參加的比賽，加上那些比賽勝隊 / 敗隊後續的比賽；同一時段的兩位裁判不能可能是同一隊。寧可空白，不排可能衝突的
+- 排序：**沒有淘汰賽可打的隊伍**（不打的級別、銅級以下）**排在最後**（主辦決定：他們可能預賽結束就離開）→ 同一級 → 上個時段沒當裁判 → 下個時段沒有比賽 → 當裁判次數少 → 敗隊優先於勝隊、勝隊優先於小組名次。同一時段內，有同級選項的比賽先挑，避免沒有同級選項的金級決賽搶走銀級決賽唯一的同級人選
+- 主辦手動指派或清成「現場協調」時，referee route 同時把 `referee_from` 清成 null，autoFill 之後就不會再填。寫入也帶 `referee_team_id is null` 和 `referee_from is not null` 條件
+- 沒有預排、也沒有裁判的淘汰賽（`needsManualReferee()`）在後台賽程以琥珀色「需要手動指派」標示。公開頁面在裁判確定前顯示來源（「金級準決賽 1 敗者」）
+- 測試（`tests/knockoutReferees.test.ts`）：每一種合法設定 × 1–3 個場地，用四種勝負組合實際跑完，檢查裁判從不在自己有比賽的時段執法、同一時段沒有一隊兼兩場，以及所有預排的裁判最後都有填上
+
 ## 分隊（個人模式）
 
 **D14. 新增 `balanced` 策略。** 只看技術分數、性別、位置，任意隊數都能用，新盃賽預設使用。報名表的生日和 MBTI 改為選填；設定頁選擇策略時，提示該策略需要哪個欄位，並顯示目前名單中缺少該資料的人數。
@@ -558,10 +566,13 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 - 理由：實際的取捨通常是「金級完整打完，下面的級別精簡」，共用一組開關無法表達
 
 **D11、D12、D19 的賽制推導已實作**（`v2` 分支，只有 `lib/tournamentFormat.ts`）：
-- `deriveFormat({ numTeams, numGroups, groupRounds, tierOptions })` 回傳各級的名次區段、名次範圍、參賽來源、場次（含 D20 形狀的 `group_rank` / `winner` / `loser` 來源）、銅級以下的「依預賽成績」區段，以及總場數。`describeFormat()`、`tierLabel()` 產生顯示文字，`TierOptionsSchema` 驗證 `tier_options`
+- `deriveFormat({ numTeams, numGroups, groupRounds, tierOptions })` 回傳各級的名次區段、名次範圍、參賽來源、場次（含 D20 形狀的 `group_rank` / `winner` / `loser` 來源）、銅級以下的「依預賽成績」區段，以及總場數。`TierOptionsSchema` 驗證 `tier_options`。顯示文字（`describeFormat()`、`tierLabel()`）已搬到 [lib/matchLabels.ts](lib/matchLabels.ts)
 - 規則只有一條：每級從每組取 4/G 個名次；2 組且組內隊數為奇數時，最後剩下的一個名次組成 2 隊的級別
 - v1 的 `tournamentShape()` / `FormatSettings` / `TournamentShape` 已刪除（D20 那一步）。`formatOfTournament(row)` 從 tournaments 列推導，設定無效時回 null，給頁面用
-- `teamCountOptions` / `isValidTeamCount` / `clampTeamCount` / `maxConcurrentMatches` / `refereeCoverage` 多了 `numGroups` 參數（預設 2）。`minSlotCount(format, courts)` 已支援 G 組；設定頁的預估結束時間介面留到實作順序裡的那一步
+- `teamCountOptions` / `isValidTeamCount` / `clampTeamCount` / `maxConcurrentMatches` / `refereeCoverage` 多了 `numGroups` 參數（預設 2）。`minSlotCount(format, courts)` 已支援 G 組
+- **設定頁**：分組（2 / 4 組）可選，隊伍數選項跟著變（換組數時自動改成最接近、能平均分組的隊數）；每級一列「進行」「季軍戰」勾選（金級固定進行，2 隊的級別沒有季軍戰）。`tier_options` 只存和預設不同的項目。PATCH `/api/admin/tournament/[id]` 會用 `isValidTeamCount()` 檢查隊伍數能不能平均分組（沒送的那一半讀資料庫的值），不合格回 400
+- **預估結束時間**（D11）：`estimateDayEnd(format, courts, duration, startTime)` = 開打時間 + `minSlotCount` × 每場長度，不計休息。超過 `LATE_FINISH_MIN`（18:00）時整塊變琥珀色並提示怎麼縮短。用尚未儲存的值即時計算
+- **開打時間**：新增 `tournaments.day_starts_at time`（null = 09:00，主辦決定加在設定頁並存進資料庫）。產生賽程的預設開始時間 = 比賽日 + 開打時間。開始新一屆時保留
 
 **D20. 比賽位置與隊伍來源結構化。**
 - `matches` 用 `stage`（group / knockout）+ `tier`（gold / silver / bronze）+ `round`（semifinal / final / third_place）+ `slot`（同一輪的第幾場）表示位置，取代 `phase` enum。`tier`、`round` 用 enum（集合小且概念固定），`slot` 用整數
@@ -577,10 +588,13 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 - **蛇行種子**一般化成 `seedIntoGroups(ids, G)`：4 組是 A B C D D C B A …，A 組拿 1 號、D 組拿 4 號種子，A–D、B–C 的交叉對戰才等於 1 對 4、2 對 3
 - 淘汰賽分兩波：只靠小組排名的場次（各級準決賽、2 隊級別的那一場）先打，等準決賽結果的後打；同一波內金級優先
 - **autoFill**（[lib/autoFillKnockout.ts](lib/autoFillKnockout.ts)）：純函式 `planKnockoutFills()` 加上寫入的 `advanceBracket()`。每次有比賽 finished 就整個跑一次，不管是哪一場。小組賽是否結束由規則本身檢查，不信任呼叫端。兩邊分開判斷，主辦手動填了一邊，另一邊仍會補上；寫入時帶 `team_x_id is null` 條件，讀取後才被手動改的也不會被覆蓋。讀回的來源用 `SourceSchema` 驗證，不合格就不填
-- **淘汰賽裁判暫時維持 v1 的做法**：一場淘汰賽結束後，敗隊擔任下一場還沒有裁判的淘汰賽的裁判（改用 `stage = 'knockout'` 判斷）。D13 的預排是下一步
-- **顯示文字**在 [lib/matchLabels.ts](lib/matchLabels.ts)：`sourceLabel()`（「A 組 #1」「金級準決賽 1 勝者」）、`matchLabel()`（「預賽 A 組」「金級準決賽」）、後台計分用的 `rawMatchLabel()`（「group A」「silver semifinal 1」）。Bracket、ScheduleList、計分頁、CSV 都改用它們；排名頁的分組分頁依實際分組數產生。「金級（1-4 名）」的完整用語和 Bracket UI 是下一步
-- 設定頁暫時不能改分組數和各級開關：拿掉了 v1 的三個 skip 開關，改成依 `num_groups` / `tier_options` 唯讀顯示各級。要改得用 SQL，介面是下一步
+- 淘汰賽裁判：見〈D13 已實作〉
+- **顯示文字**在 [lib/matchLabels.ts](lib/matchLabels.ts)：`sourceLabel()`（「A 組 #1」「金級準決賽 1 勝者」）、`matchLabel()`（「預賽 A 組」「金級準決賽」）、後台計分用的 `rawMatchLabel()`（「group A」「silver semifinal 1」）。Bracket、ScheduleList、計分頁、CSV 都改用它們
+- **D12 用語**：級別標題「🥈 銀級（5-8 名）」；金級以下的決賽 / 季軍戰用名次命名（「銀級 5-6 名」「銀級 7-8 名」），金級維持「決賽」「季軍戰」；沒打季軍戰時「並列第 7 名」。每個級別以上都剛好 4 隊，所以名次起點固定是 1 / 5 / 9，不需要 format
+- **Bracket** 的分級從**已產生的比賽**推導（`formatOfSchedule()`），不看設定，因為產生賽程後改設定不會改變賽程。不打的級別和銅級以下依位置顯示「9-12 名依預賽成績」，預賽結束後列出隊伍和名次（`placementBands()`：每個名次各組互比，用原本的 tiebreak，#3 全部排在 #4 前面）
+- **排名頁**固定三個分頁：賽程 / 預賽 / 淘汰賽。4 組時一組一個分頁會變成 6 個分頁，手機上太擠，所以各組疊在「預賽」裡，超過 2 組時上方有跳到各組的按鈕
 - 已知：重新產生賽程會保留已 finished 的比賽（v1 行為）。如果有已 finished 的**淘汰賽**，新產生的同位置場次會撞到 `matches_knockout_position` 唯一索引而失敗（回錯誤，不會寫壞資料）
+- 已知：重新產生賽程時，已打完的小組賽會出現重複對戰（保留下來的 finished 比賽加上新產生的整套循環）。尚未修正
 
 **D21. `form_submissions` 記錄所有表單送出。**
 - webhook 收到每一筆送出（個人報名、隊伍報名、waiver），**都先原樣存入再處理**，並記錄結果：
@@ -609,7 +623,7 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 新 `0001` 要包含的內容：
 
 - `tournaments`：
-  - 新增 `registration_mode`、`num_groups`、`min_team_size`、`max_team_size`、`foreign_quota_scope`、`tier_options`、對帳用的回應 Sheet ID（報名表、waiver 各一）
+  - 新增 `registration_mode`、`num_groups`、`min_team_size`、`max_team_size`、`foreign_quota_scope`、`tier_options`、對帳用的回應 Sheet ID（報名表、waiver 各一）、開打時間 `day_starts_at`（D11 的預估結束時間）
   - 外籍上限沿用 `max_non_taiwanese`，或改名為較中性的名稱（實作時決定）
   - 移除 `skip_third_place`、`skip_silver_bracket`、`skip_silver_third_place`（D19）
 - `grouping_strategy` enum 加入 `balanced`
@@ -639,7 +653,7 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 
 ## 用語慣例
 
-- 下層名次戰在 v1 的程式和資料庫叫 `silver_*`，但給球員看的文字**不用「銀盃」**。v1 的寫法是「爭冠組（1-4 名）」「5-8 名排位賽」「5-6 名」「7-8 名」；v2 改用「金級（1-4 名）」「銀級（5-8 名）」「銅級（9-12 名）」。
+- 下層名次戰在 v1 的程式和資料庫叫 `silver_*`，但給球員看的文字**不用「銀盃」**。v1 的寫法是「爭冠組（1-4 名）」「5-8 名排位賽」「5-6 名」「7-8 名」；v2 改用「金級（1-4 名）」「銀級（5-8 名）」「銅級（9-12 名）」；金級以下的單場用名次（「銀級 5-6 名」）。
 - 公開頁面的比賽名稱用 `matchLabel()`（中文，[lib/matchLabels.ts](lib/matchLabels.ts)）。後台計分畫面刻意顯示原始英文位置（v1 是 phase，v2 是 `rawMatchLabel()` 的「silver semifinal 1」），這是主辦的決定，不要改。
 - 小組叫「A 組 / B 組」，小組賽叫「預賽」。
 

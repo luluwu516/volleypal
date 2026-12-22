@@ -187,6 +187,10 @@ create table tournaments (
 
   -- ---- Match day ----
   match_day_date date,
+  -- First match of the day, for the settings page's estimated end time (D11)
+  -- and the schedule generator's default start. Null = 09:00. Kept by 開始
+  -- 新一屆 like the other match-day settings.
+  day_starts_at time,
   num_courts smallint not null default 2 check (num_courts between 1 and 8),
   match_duration_min smallint not null default 30 check (match_duration_min > 0),
   group_stage_time_limit_min smallint,
@@ -664,8 +668,8 @@ grant select (
   registration_closes_at, max_active_participants, min_team_size,
   max_team_size, non_taiwanese_scope, max_non_taiwanese, grouping_strategy,
   teams_public_at, num_teams, num_groups, group_rounds, tier_options,
-  match_day_date, num_courts, match_duration_min, group_stage_time_limit_min,
-  allow_player_broadcast, rules_doc_url, registration_form_url, waiver_url,
+  match_day_date, day_starts_at, num_courts, match_duration_min,
+  group_stage_time_limit_min, allow_player_broadcast, rules_doc_url, registration_form_url, waiver_url,
   venue_address, venue_transport, venue_nearby, venue_lunch_options,
   venue_drink_options, dinner_venue_name, dinner_venue_address, created_at
 ) on tournaments to anon;

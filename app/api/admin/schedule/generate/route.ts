@@ -118,10 +118,8 @@ export async function POST(req: Request) {
     .eq("tournament_id", body.tournamentId)
     .neq("status", "finished");
 
-  // Knockout referees stay null here and are assigned as the knockout is
-  // played: when a knockout match finishes, its loser referees the next
-  // pending knockout match without one (/api/match/[id]/status). D13's
-  // pre-planned referee_from replaces this in the next step.
+  // Knockout referees are planned now as referee_from (D13) and resolved to
+  // a team by autoFill, the same way as the teams.
   const rows = [...schedule.groupMatches, ...schedule.knockoutMatches].map((m) => ({
     tournament_id: body.tournamentId,
     stage: m.stage,
@@ -136,6 +134,7 @@ export async function POST(req: Request) {
     team_a_from: m.teamAFrom,
     team_b_from: m.teamBFrom,
     referee_team_id: m.refereeTeamId,
+    referee_from: m.refereeFrom,
     status: "pending",
   }));
   const { error: insErr } = await db.from("matches").insert(rows);

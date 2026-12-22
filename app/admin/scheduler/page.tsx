@@ -8,7 +8,8 @@ import { ScheduleList } from "@/components/admin/ScheduleList";
 import { LockedBanner } from "@/components/LockedBanner";
 import { EmptyState } from "@/components/EmptyState";
 import { requireAdminPage } from "@/lib/auth/getSession";
-import { formatOfTournament, describeFormat } from "@/lib/tournamentFormat";
+import { formatOfTournament } from "@/lib/tournamentFormat";
+import { describeFormat } from "@/lib/matchLabels";
 
 export const dynamic = "force-dynamic";
 
@@ -60,6 +61,8 @@ export default async function SchedulerPage() {
         existingCount={matches.length}
         teamCount={teams.length}
         numTeams={format?.numTeams ?? null}
+        matchDayDate={tournament.match_day_date}
+        dayStartsAt={tournament.day_starts_at}
         disabled={locked}
       />
 

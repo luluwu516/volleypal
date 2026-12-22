@@ -5,19 +5,21 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import type { GroupingStrategy, Tournament } from "@/lib/db/types";
 import {
+  LATE_FINISH_MIN,
   MIXED_COUNTERPART,
+  TIERS,
   TierOptionsSchema,
   clampGroupRounds,
   clampTeamCount,
   deriveFormat,
-  describeFormat,
-  minSlotCount,
+  estimateDayEnd,
   refereeCoverage,
   teamCountOptions,
   teamCountSupported,
-  tierLabel,
+  type Tier,
   type TierOption,
 } from "@/lib/tournamentFormat";
+import { describeFormat, tierLabel } from "@/lib/matchLabels";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -50,14 +52,17 @@ export function TournamentSettingsForm({ tournament, disabled = false }: Props) 
   const [strategy, setStrategy] = useState<GroupingStrategy>(
     tournament.grouping_strategy,
   );
-  // Group count and per-tier options (D11, D19) are read-only here for now:
-  // the editing UI comes with the format settings step. Until then they're
-  // set in the database, and this form previews the format they make.
-  const numGroups = tournament.num_groups === 4 ? 4 : 2;
+  const savedGroups = tournament.num_groups === 4 ? 4 : 2;
+  const [numGroups, setNumGroups] = useState<2 | 4>(savedGroups);
   const tierOptionsParsed = TierOptionsSchema.safeParse(tournament.tier_options ?? []);
-  const tierOptions: TierOption[] = tierOptionsParsed.success ? tierOptionsParsed.data : [];
+  const savedTiers = toTierSwitches(tierOptionsParsed.success ? tierOptionsParsed.data : []);
+  // All three tiers are kept even when the current size has fewer, so trying
+  // a smaller team count and back doesn't lose a tier's switches.
+  const [tierSwitches, setTierSwitches] = useState(savedTiers);
+  const savedStart = (tournament.day_starts_at ?? DEFAULT_START).slice(0, 5);
+  const [dayStartsAt, setDayStartsAt] = useState(savedStart);
   const [numTeams, setNumTeams] = useState(
-    clampTeamCount(tournament.num_teams, numGroups),
+    clampTeamCount(tournament.num_teams, savedGroups),
   );
   const [groupRounds, setGroupRounds] = useState(
     clampGroupRounds(tournament.group_rounds),
@@ -97,7 +102,10 @@ export function TournamentSettingsForm({ tournament, disabled = false }: Props) 
     name !== tournament.name ||
     year !== tournament.year ||
     strategy !== tournament.grouping_strategy ||
-    numTeams !== clampTeamCount(tournament.num_teams, numGroups) ||
+    numTeams !== clampTeamCount(tournament.num_teams, savedGroups) ||
+    numGroups !== savedGroups ||
+    JSON.stringify(fromTierSwitches(tierSwitches)) !== JSON.stringify(fromTierSwitches(savedTiers)) ||
+    dayStartsAt !== savedStart ||
     groupRounds !== clampGroupRounds(tournament.group_rounds) ||
     numCourts !== tournament.num_courts ||
     matchDuration !== tournament.match_duration_min ||
@@ -135,6 +143,17 @@ export function TournamentSettingsForm({ tournament, disabled = false }: Props) 
     }
   }
 
+  // The team-count options are multiples of the group count, so switching
+  // groups snaps the count to the nearest one that splits evenly.
+  function changeNumGroups(g: 2 | 4) {
+    setNumGroups(g);
+    const n = clampTeamCount(numTeams, g);
+    if (n !== numTeams) {
+      changeNumTeams(n);
+      toast.info(`隊伍數已改為 ${n} 隊`, { description: `${numTeams} 隊無法平均分成 ${g} 組。` });
+    }
+  }
+
   async function save() {
     if (maxNonTw > maxActive) {
       toast.error("非台灣配額不能超過總人數上限");
@@ -150,7 +169,10 @@ export function TournamentSettingsForm({ tournament, disabled = false }: Props) 
           year,
           grouping_strategy: strategy,
           num_teams: numTeams,
+          num_groups: numGroups,
           group_rounds: groupRounds,
+          tier_options: fromTierSwitches(tierSwitches),
+          day_starts_at: dayStartsAt,
           num_courts: numCourts,
           match_duration_min: matchDuration,
           group_stage_time_limit_min: groupTimeLimit || null,
@@ -226,12 +248,12 @@ export function TournamentSettingsForm({ tournament, disabled = false }: Props) 
         <TournamentSizeSection
           numTeams={numTeams}
           onNumTeams={changeNumTeams}
+          numGroups={numGroups}
+          onNumGroups={changeNumGroups}
           groupRounds={groupRounds}
           onGroupRounds={setGroupRounds}
-          numCourts={numCourts}
-          matchDuration={matchDuration}
-          numGroups={numGroups}
-          tierOptions={tierOptions}
+          tierSwitches={tierSwitches}
+          onTierSwitches={setTierSwitches}
           tierOptionsInvalid={!tierOptionsParsed.success}
           strategy={strategy}
         />
@@ -284,6 +306,16 @@ export function TournamentSettingsForm({ tournament, disabled = false }: Props) 
             onChange={(e) => setMatchDuration(Number(e.target.value))}
           />
         </div>
+        <MatchDaySection
+          numTeams={numTeams}
+          numGroups={numGroups}
+          groupRounds={groupRounds}
+          tierSwitches={tierSwitches}
+          numCourts={numCourts}
+          matchDuration={matchDuration}
+          dayStartsAt={dayStartsAt}
+          onDayStartsAt={setDayStartsAt}
+        />
         <div>
           <Label htmlFor="limit">預賽單場時間上限 (分)</Label>
           <Input
@@ -516,44 +548,73 @@ export function TournamentSettingsForm({ tournament, disabled = false }: Props) 
   );
 }
 
+const DEFAULT_START = "09:00";
+
+type TierSwitches = Record<Tier, { play: boolean; thirdPlace: boolean }>;
+
+/** tier_options (only deviations listed) → one row per tier. */
+function toTierSwitches(options: TierOption[]): TierSwitches {
+  const out = {} as TierSwitches;
+  for (const tier of TIERS) {
+    const o = options.find((x) => x.tier === tier);
+    out[tier] = { play: tier === "gold" || o?.play !== false, thirdPlace: o?.third_place !== false };
+  }
+  return out;
+}
+
+/** Back to tier_options, listing only what differs from the defaults (play,
+ *  with a third-place match), so an untouched tier stays out of the column. */
+function fromTierSwitches(s: TierSwitches): TierOption[] {
+  const out: TierOption[] = [];
+  for (const tier of TIERS) {
+    const o: TierOption = { tier };
+    if (tier !== "gold" && !s[tier].play) o.play = false;
+    if (!s[tier].thirdPlace) o.third_place = false;
+    if (o.play !== undefined || o.third_place !== undefined) out.push(o);
+  }
+  return out;
+}
+
+const SELECT_CLASS =
+  "w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50";
+
 /**
- * Tournament SIZE — how many teams and how many group rounds, plus a
- * read-only view of the group count and tiers they make (deriveFormat). They
- * were once a "format" enum with entries like "8 teams, gold only", which
- * meant a new enum value and a migration every time a roster was a
- * different size.
- *
- * The live readout is the part that gets used: the reason to resize
- * mid-crisis is almost always the venue booking, and that's the number being
- * checked against it.
+ * Tournament SIZE and FORMAT — teams, groups (D11), group rounds, and each
+ * tier's switches (D19). All numbers: deriveFormat() turns them into the
+ * bracket, so there is no list of formats to pick from. They were once a
+ * "format" enum with entries like "8 teams, gold only", which meant a new
+ * enum value and a migration every time a roster was a different size.
  */
 function TournamentSizeSection({
   numTeams,
   onNumTeams,
+  numGroups,
+  onNumGroups,
   groupRounds,
   onGroupRounds,
-  numCourts,
-  matchDuration,
-  numGroups,
-  tierOptions,
+  tierSwitches,
+  onTierSwitches,
   tierOptionsInvalid,
   strategy,
 }: {
   numTeams: number;
   onNumTeams: (n: number) => void;
+  numGroups: 2 | 4;
+  onNumGroups: (g: 2 | 4) => void;
   groupRounds: number;
   onGroupRounds: (n: number) => void;
-  numCourts: number;
-  matchDuration: number;
-  numGroups: number;
-  tierOptions: TierOption[];
+  tierSwitches: TierSwitches;
+  onTierSwitches: (s: TierSwitches) => void;
   tierOptionsInvalid: boolean;
   strategy: GroupingStrategy;
 }) {
   // numTeams comes from teamCountOptions(numGroups), so this can't throw.
-  const format = deriveFormat({ numTeams, numGroups, groupRounds, tierOptions });
-  const slots = minSlotCount(format, numCourts);
-  const refs = refereeCoverage(numTeams, numCourts, numGroups);
+  const format = deriveFormat({
+    numTeams,
+    numGroups,
+    groupRounds,
+    tierOptions: fromTierSwitches(tierSwitches),
+  });
   // The *_together strategies bucket by 4 attributes and halve each bucket,
   // so they're structurally 8 teams. Flag it here rather than letting 一鍵分隊
   // fail later — that failure would land on match day.
@@ -561,33 +622,48 @@ function TournamentSizeSection({
     numTeams !== 8 &&
     (strategy === "zodiac_together" || strategy === "mbti_together");
 
+  const setTier = (tier: Tier, patch: Partial<TierSwitches[Tier]>) =>
+    onTierSwitches({ ...tierSwitches, [tier]: { ...tierSwitches[tier], ...patch } });
+
   return (
     <div className="border-t border-border/40 pt-2">
       <p className="text-xs uppercase text-muted-foreground mb-2 tracking-wider">
-        賽事規模
+        賽事規模與賽制
       </p>
       <div className="flex flex-col gap-2">
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-3 gap-2">
+          <div>
+            <Label htmlFor="numgroups">分組</Label>
+            <select
+              id="numgroups"
+              className={SELECT_CLASS}
+              value={numGroups}
+              onChange={(e) => onNumGroups(Number(e.target.value) === 4 ? 4 : 2)}
+            >
+              <option value={2}>2 組</option>
+              <option value={4}>4 組</option>
+            </select>
+          </div>
           <div>
             <Label htmlFor="numteams">隊伍數</Label>
             <select
               id="numteams"
-              className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              className={SELECT_CLASS}
               value={numTeams}
               onChange={(e) => onNumTeams(Number(e.target.value))}
             >
               {teamCountOptions(numGroups).map((n) => (
                 <option key={n} value={n}>
-                  {n} 隊（{numGroups} 組各 {n / numGroups}）
+                  {n} 隊
                 </option>
               ))}
             </select>
           </div>
           <div>
-            <Label htmlFor="grouprounds">小組循環</Label>
+            <Label htmlFor="grouprounds">預賽</Label>
             <select
               id="grouprounds"
-              className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              className={SELECT_CLASS}
               value={groupRounds}
               onChange={(e) => onGroupRounds(Number(e.target.value))}
             >
@@ -601,56 +677,62 @@ function TournamentSizeSection({
           {describeFormat(format)}
         </p>
 
-        <div className="rounded-md border border-border/60 px-3 py-2 text-xs flex flex-col gap-1">
-          <p className="text-muted-foreground">淘汰賽分級（{numGroups} 組）</p>
-          <ul className="flex flex-col gap-0.5">
-            {format.tiers.map((t) => (
-              <li key={t.tier}>
-                {tierLabel(t)}：
-                {!t.played
-                  ? "不打，依預賽成績"
-                  : t.size === 2
-                    ? "一場定名次"
-                    : t.thirdPlace
-                      ? "準決賽、決賽、季軍戰"
-                      : "準決賽、決賽（不打季軍戰）"}
-              </li>
-            ))}
-          </ul>
-          {tierOptionsInvalid && (
-            <p className="text-amber-400">資料庫裡的分級選項格式不正確，目前以預設值（各級都打、都打季軍戰）顯示。</p>
+        <div className="rounded-md border border-border/60 text-xs">
+          <div className="grid grid-cols-[1fr_auto_auto] items-center gap-x-3 px-3 py-1.5 text-[11px] text-muted-foreground border-b border-border/40">
+            <span>淘汰賽分級</span>
+            <span className="w-10 text-center">進行</span>
+            <span className="w-12 text-center">季軍戰</span>
+          </div>
+          {format.tiers.map((t) => {
+            const sw = tierSwitches[t.tier];
+            return (
+              <div
+                key={t.tier}
+                className="grid grid-cols-[1fr_auto_auto] items-center gap-x-3 px-3 py-2 border-b border-border/20 last:border-b-0"
+              >
+                <span>
+                  {tierLabel(t)}
+                  <span className="block text-[11px] text-muted-foreground">
+                    {!t.played
+                      ? "不打，依預賽成績排名"
+                      : t.size === 2
+                        ? "一場定名次"
+                        : t.thirdPlace
+                          ? "準決賽、決賽、季軍戰"
+                          : "準決賽、決賽，準決賽敗隊並列"}
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  aria-label={`${tierLabel(t)} 進行`}
+                  className="size-5 w-10 accent-emerald-500"
+                  checked={t.tier === "gold" || sw.play}
+                  // Gold is always played (D19): it is the tournament.
+                  disabled={t.tier === "gold"}
+                  onChange={(e) => setTier(t.tier, { play: e.target.checked })}
+                />
+                <input
+                  type="checkbox"
+                  aria-label={`${tierLabel(t)} 季軍戰`}
+                  className="size-5 w-12 accent-emerald-500"
+                  checked={t.size === 4 && t.played && sw.thirdPlace}
+                  // A 2-team tier is one match; an unplayed one has none.
+                  disabled={t.size !== 4 || !t.played}
+                  onChange={(e) => setTier(t.tier, { thirdPlace: e.target.checked })}
+                />
+              </div>
+            );
+          })}
+          {format.unbracketed && (
+            <div className="px-3 py-2 text-muted-foreground">
+              {format.unbracketed.places[0]}-{format.unbracketed.places[1]} 名：
+              不打淘汰賽，依預賽成績排名
+            </div>
           )}
-          <p className="text-[11px] text-muted-foreground">
-            分組數和各級是否進行、是否打季軍戰，設定介面會在下一版加入；目前請聯絡開發者修改。
-          </p>
         </div>
-
-        <div className="rounded-md border border-border/60 bg-muted/30 px-3 py-2 text-xs flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
-          <span>
-            總場數 <span className="font-semibold">{format.totalMatches}</span>
-          </span>
-          <span>
-            時段 <span className="font-semibold">{slots}</span>
-          </span>
-          <span>
-            佔用場地時間{" "}
-            <span className="font-semibold">
-              {formatSpan(slots * matchDuration)}
-            </span>
-          </span>
-          <span className="w-full text-muted-foreground text-[11px]">
-            以 {numCourts} 個場地、每場 {matchDuration} 分計。預賽排程還有「不連續
-            兩場」的休息限制,實際可能再多一個時段。
-          </span>
-        </div>
-
-        {!refs.ok && (
-          <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
-            ⚠ 同時開 {refs.concurrent} 場會用掉 {refs.playing} 隊,只剩{" "}
-            {refs.resting} 隊能當裁判,但需要 {refs.concurrent} 隊。部分預賽會排
-            不到裁判(賽程的裁判欄會是空的),要現場自己找人。
-            {numTeams} 隊最多用 {refs.maxCourts} 個場地;
-            {numCourts} 個場地需要 ≥ {refs.minTeams} 隊。
+        {tierOptionsInvalid && (
+          <p className="text-xs text-amber-400">
+            資料庫裡的分級選項格式不正確，目前以預設值（各級都打、都打季軍戰）顯示；儲存後會改正。
           </p>
         )}
 
@@ -662,14 +744,111 @@ function TournamentSizeSection({
         )}
 
         <p className="text-[11px] text-muted-foreground">
-          改隊伍數後要重新「一鍵分隊」再「產生賽程」才會套用 ——
-          兩者都會清掉現有的隊伍和未完成的賽程。
+          改隊伍數或分組後要重新「一鍵分隊」再「產生賽程」才會套用；只改各級開關的話重新產生賽程即可。
+          兩者都會清掉現有的隊伍或未完成的賽程。
         </p>
       </div>
     </div>
   );
 }
 
+/**
+ * The first match's time and D11's estimated end. Recomputed on every
+ * keystroke from the unsaved values, so the organizer can see the effect of
+ * a court, a group count or a tier switch before saving. The reason to
+ * resize is almost always the venue booking, and this is the number being
+ * checked against it.
+ */
+function MatchDaySection({
+  numTeams,
+  numGroups,
+  groupRounds,
+  tierSwitches,
+  numCourts,
+  matchDuration,
+  dayStartsAt,
+  onDayStartsAt,
+}: {
+  numTeams: number;
+  numGroups: 2 | 4;
+  groupRounds: number;
+  tierSwitches: TierSwitches;
+  numCourts: number;
+  matchDuration: number;
+  dayStartsAt: string;
+  onDayStartsAt: (v: string) => void;
+}) {
+  const format = deriveFormat({
+    numTeams,
+    numGroups,
+    groupRounds,
+    tierOptions: fromTierSwitches(tierSwitches),
+  });
+  const courts = Math.max(1, numCourts || 1);
+  const duration = Math.max(1, matchDuration || 1);
+  const end = estimateDayEnd(format, courts, duration, dayStartsAt || DEFAULT_START);
+  const refs = refereeCoverage(numTeams, courts, numGroups);
+  const lateHour = `${Math.floor(LATE_FINISH_MIN / 60)}:${String(LATE_FINISH_MIN % 60).padStart(2, "0")}`;
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div>
+        <Label htmlFor="daystart">第一場開打時間</Label>
+        <Input
+          id="daystart"
+          type="time"
+          step={300}
+          value={dayStartsAt}
+          onChange={(e) => onDayStartsAt(e.target.value)}
+        />
+        <p className="text-xs text-muted-foreground mt-1">
+          用來估算結束時間，也是產生賽程時的預設開始時間。
+        </p>
+      </div>
+
+      <div
+        className={
+          "rounded-md border px-3 py-2 text-xs flex flex-wrap gap-x-4 gap-y-1 tabular-nums " +
+          (end.late
+            ? "border-amber-500/40 bg-amber-500/10 text-amber-100"
+            : "border-border/60 bg-muted/30")
+        }
+      >
+        <span>
+          預估結束 <span className="font-semibold text-sm">{end.label}</span>
+        </span>
+        <span>
+          總場數 <span className="font-semibold">{format.totalMatches}</span>
+        </span>
+        <span>
+          時段 <span className="font-semibold">{end.slots}</span>
+        </span>
+        <span>
+          佔用場地{" "}
+          <span className="font-semibold">{formatSpan(end.slots * duration)}</span>
+        </span>
+        {end.late && (
+          <span className="w-full">
+            ⚠ 會打到 {lateHour} 之後。可以改成 4 組、加場地、縮短每場時間，或關掉下面級別的季軍戰／整個級別。
+          </span>
+        )}
+        <span className={"w-full text-[11px] " + (end.late ? "" : "text-muted-foreground")}>
+          以 {courts} 個場地、每場 {duration} 分、中間不休息計。預賽排程還有「不連續兩場」的休息限制，實際可能再多一個時段。
+        </span>
+      </div>
+
+      {!refs.ok && (
+        <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+          ⚠ 同時開 {refs.concurrent} 場會用掉 {refs.playing} 隊,只剩{" "}
+          {refs.resting} 隊能當裁判,但需要 {refs.concurrent} 隊。部分預賽會排
+          不到裁判(賽程的裁判欄會是空的),要現場自己找人。
+          {numTeams} 隊最多用 {refs.maxCourts} 個場地;
+          {courts} 個場地需要 ≥ {refs.minTeams} 隊。
+        </p>
+      )}
+    </div>
+  );
+}
 
 /** "3 小時 30 分" from a minute count; drops the hours part under an hour. */
 function formatSpan(minutes: number): string {

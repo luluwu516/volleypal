@@ -175,6 +175,39 @@ export function minSlotCount(format: Format, numCourts: number): number {
   return groupSlots + Math.ceil(firstWave / courts) + Math.ceil(secondWave / courts);
 }
 
+/**
+ * A finish after this, in minutes after midnight, is flagged on the settings
+ * page. D11: a match day usually runs 9:00 to 17:00–18:00, so 18:00 is where
+ * the organizer should start cutting (fewer groups' matches, a tier's
+ * third-place match, …).
+ */
+export const LATE_FINISH_MIN = 18 * 60;
+
+/**
+ * D11's estimated end: the first match's start plus minSlotCount slots of
+ * one match length each. An estimate — no breaks, no overruns.
+ *
+ * @param startTime "HH:MM" or Postgres's "HH:MM:SS"; null = 09:00
+ */
+export function estimateDayEnd(
+  format: Format,
+  numCourts: number,
+  matchDurationMin: number,
+  startTime: string | null,
+): { slots: number; endMin: number; label: string; late: boolean } {
+  const m = /^(\d{1,2}):(\d{2})/.exec(startTime ?? "");
+  const startMin = m ? Number(m[1]) * 60 + Number(m[2]) : 9 * 60;
+  const slots = minSlotCount(format, numCourts);
+  const endMin = startMin + slots * matchDurationMin;
+  const hhmm = `${String(Math.floor(endMin / 60) % 24).padStart(2, "0")}:${String(endMin % 60).padStart(2, "0")}`;
+  return {
+    slots,
+    endMin,
+    label: endMin >= 24 * 60 ? `隔天 ${hhmm}` : hhmm,
+    late: endMin > LATE_FINISH_MIN,
+  };
+}
+
 /** Both teams come from the group standings: playable as soon as groups end. */
 export function isFedByGroups(m: Pick<KnockoutMatchSpec, "teamA" | "teamB">): boolean {
   return m.teamA.type === "group_rank" && m.teamB.type === "group_rank";
@@ -207,7 +240,6 @@ export const TIERS = ["gold", "silver", "bronze"] as const;
 export type Tier = (typeof TIERS)[number];
 export type KnockoutRound = "semifinal" | "final" | "third_place";
 
-const TIER_NAME: Record<Tier, string> = { gold: "金級", silver: "銀級", bronze: "銅級" };
 
 /** One element of tournaments.tier_options (D19), as stored. */
 export const TierOptionSchema = z.object({
@@ -413,33 +445,6 @@ function tierMatches(
     out.push({ tier, round: "third_place", slot: 1, teamA: from("loser", 1), teamB: from("loser", 2) });
   }
   return out;
-}
-
-/** "銀級（5-8 名）" — D12's display name: the tier plus the places it decides. */
-export function tierLabel(t: Pick<TierFormat, "tier" | "places">): string {
-  return `${TIER_NAME[t.tier]}（${t.places[0]}-${t.places[1]} 名）`;
-}
-
-/** Human summary of what this configuration will actually play. */
-export function describeFormat(f: Format): string {
-  const parts = [
-    `${f.numGroups} 組各 ${f.groupSize} 隊，${f.groupRounds === 2 ? "各打兩輪" : "單循環"} ${f.groupMatches} 場`,
-  ];
-  for (const t of f.tiers) {
-    const range = `${t.places[0]}-${t.places[1]} 名`;
-    if (!t.played) {
-      parts.push(`${range}依預賽成績`);
-    } else if (t.size === 4 && !t.thirdPlace) {
-      const skipped = t.tier === "gold" ? "季軍戰" : ` ${t.places[0] + 2}-${t.places[1]} 名戰`;
-      parts.push(`${TIER_NAME[t.tier]}（${range}，不打${skipped}）`);
-    } else {
-      parts.push(tierLabel(t));
-    }
-  }
-  if (f.unbracketed) {
-    parts.push(`${f.unbracketed.places[0]}-${f.unbracketed.places[1]} 名依預賽成績`);
-  }
-  return parts.join("；") + "。";
 }
 
 /**

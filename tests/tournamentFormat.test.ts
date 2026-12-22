@@ -5,6 +5,8 @@ import {
   clampGroupRounds,
   isValidTeamCount,
   minSlotCount,
+  estimateDayEnd,
+  LATE_FINISH_MIN,
   refereeCoverage,
   maxConcurrentMatches,
   MIN_TEAMS,
@@ -13,8 +15,6 @@ import {
   MIXED_COUNTERPART,
   FIXED_EIGHT_STRATEGIES,
   deriveFormat,
-  describeFormat,
-  tierLabel,
   TierOptionsSchema,
   SourceSchema,
   formatOfTournament,
@@ -480,34 +480,6 @@ describe("v2 concurrency with G groups", () => {
   });
 });
 
-describe("v2 labels", () => {
-  it("names a tier with its places (D12 wording)", () => {
-    const f = deriveFormat({ numTeams: 12, numGroups: 2, groupRounds: 1 });
-    expect(f.tiers.map(tierLabel)).toEqual(["金級（1-4 名）", "銀級（5-8 名）", "銅級（9-12 名）"]);
-    expect(tierLabel(tierOf(deriveFormat({ numTeams: 6, numGroups: 2, groupRounds: 1 }), "silver"))).toBe(
-      "銀級（5-6 名）",
-    );
-  });
-
-  it("describes groups, tiers, skipped matches and the unplayed tail", () => {
-    const d = describeFormat(
-      deriveFormat({
-        numTeams: 12, numGroups: 4, groupRounds: 1,
-        tierOptions: [{ tier: "silver", third_place: false }, { tier: "bronze", play: false }],
-      }),
-    );
-    expect(d).toContain("4 組各 3 隊");
-    expect(d).toContain("單循環 12 場");
-    expect(d).toContain("金級（1-4 名）");
-    expect(d).toContain("銀級（5-8 名，不打 7-8 名戰）");
-    expect(d).toContain("9-12 名依預賽成績");
-    expect(describeFormat(deriveFormat({ numTeams: 8, numGroups: 2, groupRounds: 1, tierOptions: [{ tier: "gold", third_place: false }] })))
-      .toContain("金級（1-4 名，不打季軍戰）");
-    expect(describeFormat(deriveFormat({ numTeams: 16, numGroups: 2, groupRounds: 2 })))
-      .toContain("13-16 名依預賽成績");
-  });
-});
-
 describe("SourceSchema (D20 jsonb)", () => {
   it("accepts the three source shapes and rejects junk", () => {
     const ok: Source[] = [
@@ -531,5 +503,39 @@ describe("formatOfTournament", () => {
   it("returns null instead of throwing for settings that make no format", () => {
     expect(formatOfTournament({ num_teams: 10, num_groups: 4, group_rounds: 1, tier_options: [] })).toBeNull();
     expect(formatOfTournament({ num_teams: 8, num_groups: 2, group_rounds: 1, tier_options: [{ tier: "iron" }] })).toBeNull();
+  });
+});
+
+describe("estimateDayEnd (D11)", () => {
+  it("start + slots × match length", () => {
+    const f = deriveFormat({ numTeams: 8, numGroups: 2, groupRounds: 1 });
+    const slots = minSlotCount(f, 2);
+    const e = estimateDayEnd(f, 2, 30, "09:00");
+    expect(e.slots).toBe(slots);
+    expect(e.endMin).toBe(9 * 60 + slots * 30);
+    expect(e.label).toBe(`${String(Math.floor(e.endMin / 60)).padStart(2, "0")}:${String(e.endMin % 60).padStart(2, "0")}`);
+    expect(e.late).toBe(false);
+  });
+
+  it("D11's own example: 12 teams, 30 min — 2 × 6 on 2 courts runs late, 4 × 3 doesn't", () => {
+    const twoGroups = estimateDayEnd(deriveFormat({ numTeams: 12, numGroups: 2, groupRounds: 1 }), 2, 30, "09:00");
+    const fourGroups = estimateDayEnd(deriveFormat({ numTeams: 12, numGroups: 4, groupRounds: 1 }), 2, 30, "09:00");
+    expect(twoGroups.endMin).toBeGreaterThan(LATE_FINISH_MIN);
+    expect(twoGroups.late).toBe(true);
+    expect(fourGroups.endMin).toBeLessThanOrEqual(LATE_FINISH_MIN);
+    expect(fourGroups.late).toBe(false);
+  });
+
+  it("accepts HH:MM:SS as Postgres returns it, and defaults to 09:00", () => {
+    const f = deriveFormat({ numTeams: 8, numGroups: 2, groupRounds: 1 });
+    expect(estimateDayEnd(f, 2, 30, "08:30:00").endMin).toBe(estimateDayEnd(f, 2, 30, "09:00").endMin - 30);
+    expect(estimateDayEnd(f, 2, 30, null).endMin).toBe(estimateDayEnd(f, 2, 30, "09:00").endMin);
+  });
+
+  it("past midnight says so", () => {
+    const f = deriveFormat({ numTeams: 16, numGroups: 2, groupRounds: 2 });
+    const e = estimateDayEnd(f, 1, 60, "09:00");
+    expect(e.endMin).toBeGreaterThan(24 * 60);
+    expect(e.label).toMatch(/^隔天 \d\d:\d\d$/);
   });
 });

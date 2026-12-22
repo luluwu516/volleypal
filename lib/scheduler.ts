@@ -56,8 +56,12 @@ export interface ScheduledMatch {
   court: number;
   scheduledAt: Date;
   /** Group matches: a resting team, or null when the slot has too few.
-   *  Knockout matches: always null here — see the generate route. */
+   *  Knockout matches: always null here; the team comes from refereeFrom. */
   refereeTeamId: string | null;
+  /** Knockout matches: whose team referees (D13), filled in by autoFill like
+   *  the teams. Null for group matches, and for a knockout match nobody
+   *  could be planned for (shown as 「需要手動指派」). */
+  refereeFrom: Source | null;
 }
 
 export interface ScheduledTournament {
@@ -159,6 +163,7 @@ function assignCourtsAndTimes(
         court: courtIdx + 1,
         scheduledAt: new Date(startsAt.getTime() + slot * matchDurationMin * 60_000),
         refereeTeamId: null,
+        refereeFrom: null,
       });
       remaining.splice(remaining.indexOf(m), 1);
     });
@@ -308,12 +313,169 @@ export function buildKnockoutShells(
           court: court + 1,
           scheduledAt: new Date(startsAt.getTime() + slot * matchDurationMin * 60_000),
           refereeTeamId: null,
+          refereeFrom: null,
         });
       });
       slot++;
     }
   }
-  return out;
+  return planKnockoutReferees(out, format);
+}
+
+const sourceKey = (s: Source): string =>
+  s.type === "group_rank" ? `${s.group}#${s.rank}` : `${s.type}:${s.tier}/${s.round}/${s.slot}`;
+const positionKey = (m: { tier: Tier | null; round: KnockoutRound | null; slot: number }) =>
+  `${m.tier}/${m.round}/${m.slot}`;
+
+/**
+ * D13: plan every knockout match's referee at generation time, as a source
+ * (`refereeFrom`) that autoFill resolves exactly like a team slot. Replaces
+ * v1's "the loser referees the next match", which in a three-tier final
+ * round hands the whistle to a team that is itself on court.
+ *
+ * The real team behind a source isn't known yet, so every check is made
+ * against what it COULD be:
+ *   - a winner/loser source is usable only for a match after the one it
+ *     comes from;
+ *   - busy(source) = every slot the team could still be playing in: the
+ *     matches it feeds, and recursively whatever their winner and loser
+ *     play. A candidate busy in the match's own slot is never used;
+ *   - two referees in the same slot must not possibly be the same team
+ *     (their sets of possible group_rank origins are disjoint).
+ * Conservative on purpose: a referee that might clash is worse than none.
+ *
+ * Preference, first key wins:
+ *   0. a team that has knockout matches — teams with none (a tier set not to
+ *      play, ranks below bronze) referee only as a last resort, the
+ *      organizer's call: they may have gone home after the group stage;
+ *   1. same tier as the match;
+ *   2. didn't referee the previous slot;
+ *   3. doesn't (possibly) play the next slot;
+ *   then fewest referee shifts so far, a loser over a winner over a group
+ *   rank (a loser is out of contention), and source order for determinism.
+ * Nobody valid → null, and the admin schedule shows 「需要手動指派」.
+ */
+export function planKnockoutReferees(matches: ScheduledMatch[], format: Format): ScheduledMatch[] {
+  const knockout = matches.filter((m) => m.stage === "knockout");
+  const byPos = new Map(knockout.map((m) => [positionKey(m), m]));
+  const time = (m: ScheduledMatch) => m.scheduledAt.getTime();
+
+  const fed = new Map<string, ScheduledMatch[]>();
+  for (const m of knockout) {
+    for (const s of [m.teamAFrom, m.teamBFrom]) {
+      if (s) fed.set(sourceKey(s), [...(fed.get(sourceKey(s)) ?? []), m]);
+    }
+  }
+
+  const busyMemo = new Map<string, Set<number>>();
+  const busy = (s: Source): Set<number> => {
+    const k = sourceKey(s);
+    const hit = busyMemo.get(k);
+    if (hit) return hit;
+    const out = new Set<number>();
+    busyMemo.set(k, out);
+    for (const m of fed.get(k) ?? []) {
+      out.add(time(m));
+      if (!m.tier || !m.round) continue;
+      for (const type of ["winner", "loser"] as const) {
+        for (const t of busy({ type, tier: m.tier, round: m.round, slot: m.slot })) out.add(t);
+      }
+    }
+    return out;
+  };
+
+  const possMemo = new Map<string, Set<string>>();
+  const poss = (s: Source | null): Set<string> => {
+    if (!s) return new Set();
+    const k = sourceKey(s);
+    const hit = possMemo.get(k);
+    if (hit) return hit;
+    let out: Set<string>;
+    if (s.type === "group_rank") out = new Set([k]);
+    else {
+      const m = byPos.get(positionKey(s));
+      out = new Set([...poss(m?.teamAFrom ?? null), ...poss(m?.teamBFrom ?? null)]);
+    }
+    possMemo.set(k, out);
+    return out;
+  };
+  const overlaps = (a: Set<string>, b: Set<string>) => [...a].some((x) => b.has(x));
+
+  const tierOf = (s: Source): Tier | null => {
+    if (s.type !== "group_rank") return s.tier;
+    return format.tiers.find((t) => s.rank >= t.ranks[0] && s.rank <= t.ranks[1])?.tier ?? null;
+  };
+
+  const candidates: Source[] = [];
+  for (const group of format.groups) {
+    for (let rank = 1; rank <= format.groupSize; rank++) candidates.push({ type: "group_rank", group, rank });
+  }
+  for (const m of knockout) {
+    if (!m.tier || !m.round) continue;
+    candidates.push({ type: "loser", tier: m.tier, round: m.round, slot: m.slot });
+    candidates.push({ type: "winner", tier: m.tier, round: m.round, slot: m.slot });
+  }
+  const kindRank = { loser: 0, winner: 1, group_rank: 2 } as const;
+
+  const slotTimes = [...new Set(knockout.map(time))].sort((a, b) => a - b);
+  const load = new Map<string, number>();
+  let prevRefs = new Set<string>();
+
+  for (const [i, t] of slotTimes.entries()) {
+    const next = slotTimes[i + 1];
+    const taken = new Set<string>();
+    const usable = (c: Source) => {
+      if (c.type !== "group_rank") {
+        const src = byPos.get(positionKey(c));
+        if (!src || time(src) >= t) return false;
+      }
+      if (busy(c).has(t)) return false;
+      return !overlaps(poss(c), taken);
+    };
+    // Matches that have same-tier options choose first, fewest options first;
+    // otherwise a gold final with no gold team free (court 1, so first) takes
+    // the one silver team the silver final next to it needed.
+    const sameTierCount = (m: ScheduledMatch) =>
+      candidates.filter((c) => usable(c) && fed.has(sourceKey(c)) && tierOf(c) === m.tier).length;
+    const slotMatches = knockout
+      .filter((m) => time(m) === t)
+      .map((m) => ({ m, n: sameTierCount(m) }))
+      .sort((a, b) => (a.n === 0 ? 1 : 0) - (b.n === 0 ? 1 : 0) || (a.n === 0 ? 0 : a.n - b.n))
+      .map((x) => x.m);
+
+    for (const m of slotMatches) {
+      const options = candidates.filter(usable);
+      const score = (c: Source) => [
+        fed.has(sourceKey(c)) ? 0 : 1,
+        tierOf(c) === m.tier ? 0 : 1,
+        overlaps(poss(c), prevRefs) ? 1 : 0,
+        next !== undefined && busy(c).has(next) ? 1 : 0,
+        load.get(sourceKey(c)) ?? 0,
+        kindRank[c.type],
+      ];
+      // Lexicographic; ties keep the earlier candidate.
+      const lt = (a: number[], b: number[]) => {
+        const j = a.findIndex((v, k) => v !== b[k]);
+        return j >= 0 && a[j] < b[j];
+      };
+      let best: Source | null = null;
+      let bestScore: number[] = [];
+      for (const c of options) {
+        const sc = score(c);
+        if (best === null || lt(sc, bestScore)) {
+          best = c;
+          bestScore = sc;
+        }
+      }
+      m.refereeFrom = best;
+      if (best) {
+        for (const x of poss(best)) taken.add(x);
+        load.set(sourceKey(best), (load.get(sourceKey(best)) ?? 0) + 1);
+      }
+    }
+    prevRefs = taken;
+  }
+  return matches;
 }
 
 export function buildFullSchedule(input: SchedulerInput): ScheduledTournament {

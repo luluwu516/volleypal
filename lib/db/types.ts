@@ -92,6 +92,8 @@ export interface Tournament {
   registration_opens_at: string | null;
   registration_closes_at: string | null;
   match_day_date: string | null;
+  /** "HH:MM:SS" as Postgres returns a `time`; null = 09:00. */
+  day_starts_at: string | null;
   grouping_strategy: GroupingStrategy;
   /** Even, 4-16. Null only for a row predating the column — treat as 8. */
   num_teams: number | null;

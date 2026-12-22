@@ -5,7 +5,7 @@ import { fmtTime } from "@/lib/formatTime";
 import { RefereePicker } from "@/components/admin/RefereePicker";
 import { CancelMatchButton } from "@/components/admin/CancelMatchButton";
 import { RestoreMatchButton } from "@/components/admin/RestoreMatchButton";
-import { matchLabel, teamOrSource } from "@/lib/matchLabels";
+import { matchLabel, needsManualReferee, refereeLabel, teamOrSource } from "@/lib/matchLabels";
 
 // Player-facing labels come from lib/matchLabels, generated from the match's
 // D20 position. The scoring screens deliberately show the raw English
@@ -143,11 +143,8 @@ export function ScheduleList({
                         disabled={disabled}
                       />
                     ) : (
-                      <span>
-                        🦓{" "}
-                        {m.referee_team_id
-                          ? teamOrSource(m.referee_team_id, null, teams)
-                          : "現場協調"}
+                      <span className={needsManualReferee(m) ? "text-amber-300" : ""}>
+                        🦓 {needsManualReferee(m) ? "需要手動指派" : refereeLabel(m, teams)}
                       </span>
                     )}
                   </div>

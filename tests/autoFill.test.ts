@@ -34,6 +34,8 @@ function rowsFor(config: Partial<FormatConfig> & { numTeams: number }) {
     team_b_id: m.teamBId,
     team_a_from: m.teamAFrom,
     team_b_from: m.teamBFrom,
+    referee_team_id: m.refereeTeamId,
+    referee_from: m.refereeFrom,
     winner_team_id: null,
   }));
   // Standings: each group's teams in the order they were seeded into it.
@@ -47,6 +49,7 @@ function apply(rows: FillMatch[], updates: FillUpdate[]) {
     const r = rows.find((x) => x.id === u.id)!;
     if (u.team_a_id !== undefined) r.team_a_id = u.team_a_id;
     if (u.team_b_id !== undefined) r.team_b_id = u.team_b_id;
+    if (u.referee_team_id !== undefined) r.referee_team_id = u.referee_team_id;
   }
 }
 
@@ -232,4 +235,47 @@ describe("the whole bracket advances in every structure", () => {
       }
     });
   }
+});
+
+describe("D13: the planned referee fills like a team", () => {
+  it("a loser-sourced referee fills once its match is finished", () => {
+    const { rows, standings } = rowsFor({ numTeams: 8 });
+    const final = at(rows, "gold", "final");
+    expect(final.referee_from).not.toBeNull();
+    finishGroups(rows);
+    for (let i = 0; i < 6; i++) {
+      apply(rows, planKnockoutFills(rows, standings));
+      finishPlayable(rows);
+    }
+    expect(final.referee_team_id).toBeTruthy();
+  });
+
+  it("a referee already set (by hand) is never replaced", () => {
+    const { rows, standings } = rowsFor({ numTeams: 8 });
+    const semi = at(rows, "gold", "semifinal", 1);
+    expect(semi.referee_from).not.toBeNull();
+    semi.referee_team_id = "t8";
+    finishGroups(rows);
+    const u = planKnockoutFills(rows, standings).find((x) => x.id === semi.id);
+    expect(u?.referee_team_id).toBeUndefined();
+  });
+
+  it("no plan (referee_from null, e.g. cleared by hand) → nothing fills", () => {
+    const { rows, standings } = rowsFor({ numTeams: 8 });
+    const semi = at(rows, "gold", "semifinal", 1);
+    semi.referee_from = null;
+    finishGroups(rows);
+    const u = planKnockoutFills(rows, standings).find((x) => x.id === semi.id);
+    expect(u?.referee_team_id).toBeUndefined();
+  });
+
+  it("group_rank referees wait for the group stage like teams do", () => {
+    const { rows, standings } = rowsFor({ numTeams: 8 });
+    const semi = at(rows, "gold", "semifinal", 1);
+    semi.referee_from = { type: "group_rank", group: "A", rank: 3 };
+    expect(planKnockoutFills(rows, standings).find((x) => x.id === semi.id)).toBeUndefined();
+    finishGroups(rows);
+    const u = planKnockoutFills(rows, standings).find((x) => x.id === semi.id);
+    expect(u?.referee_team_id).toBe(standings.A[2]);
+  });
 });

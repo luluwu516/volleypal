@@ -237,7 +237,7 @@ async function buildScheduleCsv(db: DB, tid: string): Promise<string> {
   const { data: matches } = await db
     .from("matches")
     .select(
-      "scheduled_at, court, stage, group_label, tier, round, slot, team_a_id, team_b_id, team_a_from, team_b_from, referee_team_id",
+      "scheduled_at, court, stage, group_label, tier, round, slot, team_a_id, team_b_id, team_a_from, team_b_from, referee_team_id, referee_from",
     )
     .eq("tournament_id", tid)
     .order("scheduled_at", { ascending: true, nullsFirst: false });
@@ -254,7 +254,11 @@ async function buildScheduleCsv(db: DB, tid: string): Promise<string> {
     m.group_label ?? "",
     m.team_a_id ? teamName.get(m.team_a_id) ?? "?" : sourceLabel(m.team_a_from),
     m.team_b_id ? teamName.get(m.team_b_id) ?? "?" : sourceLabel(m.team_b_from),
-    m.referee_team_id ? teamName.get(m.referee_team_id) ?? "?" : "",
+    m.referee_team_id
+      ? teamName.get(m.referee_team_id) ?? "?"
+      : m.referee_from
+        ? sourceLabel(m.referee_from)
+        : "",
   ]);
   return csvDoc(
     ["時間", "場地", "階段", "群組", "隊 A", "隊 B", "裁判"],

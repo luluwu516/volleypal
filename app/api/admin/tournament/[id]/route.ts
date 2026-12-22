@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getAdminSession } from "@/lib/auth/getSession";
 import { supabaseAdmin } from "@/lib/supabase/server";
+import { MAX_TEAMS, MIN_TEAMS, TierOptionsSchema, isValidTeamCount } from "@/lib/tournamentFormat";
 
 const Body = z.object({
   name: z.string().min(1).max(120).optional(),
@@ -9,16 +10,17 @@ const Body = z.object({
   grouping_strategy: z
     .enum(["zodiac_together", "zodiac_mixed", "mbti_together", "mbti_mixed"])
     .optional(),
-  // Even only — the format is always two equal groups. Mirrors the CHECK on
-  // the column and MIN_TEAMS / MAX_TEAMS in lib/tournamentFormat.ts.
-  num_teams: z
-    .number()
-    .int()
-    .min(4)
-    .max(16)
-    .refine((n) => n % 2 === 0, { message: "num_teams must be even" })
-    .optional(),
+  // Whether the count splits into the groups is checked below against the
+  // group count, sent or stored (the column CHECK says the same).
+  num_teams: z.number().int().min(MIN_TEAMS).max(MAX_TEAMS).optional(),
+  num_groups: z.union([z.literal(2), z.literal(4)]).optional(),
   group_rounds: z.number().int().min(1).max(2).optional(),
+  tier_options: TierOptionsSchema.optional(),
+  // "HH:MM" from <input type="time">, or null / "" for the 09:00 default.
+  day_starts_at: z
+    .union([z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable(), z.literal("")])
+    .transform((v) => (v === "" ? null : v))
+    .optional(),
   // ISO 8601 UTC string (from datetime-local converted to UTC on client) or
   // null to unset. Empty string coerces to null so the picker's "clear"
   // button can just send "".
@@ -75,7 +77,31 @@ export async function PATCH(
     return NextResponse.json({ error: "locked" }, { status: 403 });
   }
   const { id } = await params;
-  const body = Body.parse(await req.json());
+  const parsed = Body.safeParse(await req.json());
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") },
+      { status: 400 },
+    );
+  }
+  const body = parsed.data;
+  // Cross-field: the teams must split evenly into the groups (D11). Same
+  // read-the-other-half approach as the quota check below.
+  if (body.num_teams !== undefined || body.num_groups !== undefined) {
+    const { data: current } = await supabaseAdmin()
+      .from("tournaments")
+      .select("num_teams, num_groups")
+      .eq("id", id)
+      .maybeSingle();
+    const teams = body.num_teams ?? current?.num_teams ?? 8;
+    const groups = body.num_groups ?? current?.num_groups ?? 2;
+    if (!isValidTeamCount(teams, groups)) {
+      return NextResponse.json(
+        { error: `${teams} 隊無法平均分成 ${groups} 組（每組至少 2 隊）` },
+        { status: 400 },
+      );
+    }
+  }
   // Cross-field: non-TW sub-cap can never exceed total cap. Read current
   // values for whichever half of the pair the caller didn't send so a PATCH
   // that changes only one is still validated against the other's live value.

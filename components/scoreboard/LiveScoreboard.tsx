@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { WifiOff } from "lucide-react";
 import type { Match, MatchSet, Team, Tournament } from "@/lib/db/types";
 import type { Source } from "@/lib/tournamentFormat";
-import { teamOrSource } from "@/lib/matchLabels";
+import { matchLabel, refereeLabel, teamOrSource } from "@/lib/matchLabels";
 import { MatchTimer } from "@/components/MatchTimer";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
@@ -228,21 +228,20 @@ export function LiveScoreboard() {
                 key={m.id}
                 className="rounded-lg border p-3 flex flex-col gap-1 text-sm"
               >
-                <div className="flex items-center justify-between">
-                  <span>
+                {/* Unresolved slots read "銀級準決賽 1 勝者", long enough to
+                    squeeze the time into two lines; the time never wraps. */}
+                <div className="flex items-start justify-between gap-2">
+                  <span className="min-w-0 break-words">
                     {teamName(m.team_a_id, m.team_a_from, data.teams)} vs{" "}
                     {teamName(m.team_b_id, m.team_b_from, data.teams)}
                   </span>
-                  <span className="text-muted-foreground text-xs">
+                  <span className="text-muted-foreground text-xs shrink-0 whitespace-nowrap pt-0.5">
                     Court {m.court ?? "?"}
                     {m.scheduled_at && ` · ${fmtTime(m.scheduled_at)}`}
                   </span>
                 </div>
                 <p className="text-[11px] text-muted-foreground">
-                  🦓 裁判：
-                  {m.referee_team_id
-                    ? teamName(m.referee_team_id, null, data.teams)
-                    : "現場協調"}
+                  {matchLabel(m)} · 🦓 裁判：{refereeLabel(m, data.teams)}
                 </p>
               </li>
             ))}
@@ -329,10 +328,7 @@ function ScoreCard({
         />
       </div>
       <p className="text-[11px] text-muted-foreground text-center">
-        🦓 裁判：
-        {match.referee_team_id
-          ? teamName(match.referee_team_id, null, teams)
-          : "現場協調"}
+        {matchLabel(match)} · 🦓 裁判：{refereeLabel(match, teams)}
       </p>
 
       {/* Team names + ball possession */}

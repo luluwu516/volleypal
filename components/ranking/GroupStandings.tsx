@@ -1,14 +1,31 @@
 import type { StandingRow } from "@/lib/ranking";
 import type { Team } from "@/lib/db/types";
+import type { Tier } from "@/lib/tournamentFormat";
+
+/** Where a group rank goes after the group stage (D12): a tier's knockout,
+ *  or a place by group record. */
+export interface RankDestination {
+  tier: Tier | null;
+  label: string;
+}
 
 interface Props {
   standings: StandingRow[];
   teams: Team[];
-  /** First N rows are above the promotion line (default 2 for 4-team group). */
-  promote?: number;
+  /** Indexed by rank - 1. Omitted (no schedule format) → no tier marks. */
+  destinations?: RankDestination[];
 }
 
-export function GroupStandings({ standings, teams, promote = 2 }: Props) {
+const CHIP: Record<Tier, string> = {
+  gold: "text-amber-300 border-amber-400/40",
+  silver: "text-slate-300 border-slate-300/30",
+  bronze: "text-orange-400 border-orange-700/40",
+};
+
+// v1 drew one 晉級線 under #2 (two groups of four, the top two to the title
+// bracket). In v2 every rank goes somewhere, so each row says where, and a
+// line separates the tiers.
+export function GroupStandings({ standings, teams, destinations }: Props) {
   const teamName = (id: string) =>
     teams.find((t) => t.id === id)?.name ?? id.slice(0, 6);
   return (
@@ -26,7 +43,9 @@ export function GroupStandings({ standings, teams, promote = 2 }: Props) {
         </thead>
         <tbody>
           {standings.map((s, i) => {
-            const isPromotionEdge = i === promote - 1;
+            const dest = destinations?.[i];
+            const next = destinations?.[i + 1];
+            const isPromotionEdge = !!dest && !!next && dest.label !== next.label;
             return (
               <tr
                 key={s.teamId}
@@ -35,7 +54,18 @@ export function GroupStandings({ standings, teams, promote = 2 }: Props) {
                 }`}
               >
                 <td className="px-3 py-2 text-muted-foreground">{i + 1}</td>
-                <td className="px-3 py-2 font-medium">{teamName(s.teamId)}</td>
+                <td className="px-3 py-2 font-medium">
+                  <span className="break-words">{teamName(s.teamId)}</span>
+                  {dest && (
+                    <span
+                      className={`ml-1.5 inline-block rounded border px-1 text-[10px] font-normal whitespace-nowrap ${
+                        dest.tier ? CHIP[dest.tier] : "text-muted-foreground border-border/60"
+                      }`}
+                    >
+                      {dest.label}
+                    </span>
+                  )}
+                </td>
                 <td className="text-center px-2 py-2">{s.wins}</td>
                 <td className="text-center px-2 py-2">{s.losses}</td>
                 <td className="text-center px-2 py-2 font-semibold">
@@ -49,9 +79,6 @@ export function GroupStandings({ standings, teams, promote = 2 }: Props) {
           })}
         </tbody>
       </table>
-      <div className="bg-amber-400/10 text-amber-400 text-xs px-3 py-1.5 text-center">
-        — 晉級線 —
-      </div>
       <p className="text-xs text-muted-foreground px-3 py-1.5 border-t border-border/30">
         得失局 (Set Ratio) = 贏得局數 / 輸掉局數
       </p>

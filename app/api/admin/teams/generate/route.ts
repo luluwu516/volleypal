@@ -115,7 +115,7 @@ async function handleGenerate(req: Request) {
 
   const { data: tournament, error: tErr } = await db
     .from("tournaments")
-    .select("id, grouping_strategy, num_teams")
+    .select("id, grouping_strategy, num_teams, num_groups")
     .eq("id", tournamentId)
     .maybeSingle();
   if (tErr) {
@@ -134,7 +134,7 @@ async function handleGenerate(req: Request) {
     | "mbti_mixed";
   // Team count comes off the tournament setting, so the teams built here
   // always fit the bracket that 產生賽程 will build from the same number.
-  const teamCount = clampTeamCount(tournament.num_teams);
+  const teamCount = clampTeamCount(tournament.num_teams, tournament.num_groups);
   if (!teamCountSupported(strategy, teamCount)) {
     return NextResponse.json(
       {

@@ -88,7 +88,7 @@ export default async function TeamsPage() {
       teams.map((t) => t.id),
     );
 
-  const numTeams = clampTeamCount(tournament.num_teams);
+  const numTeams = clampTeamCount(tournament.num_teams, tournament.num_groups);
   const activeCount = registrations.filter((r) => r.is_active).length;
   const canGenerate = activeCount >= numTeams;
   // Confirmed players with no seat. Produced by the replacement flow: 退回候補
