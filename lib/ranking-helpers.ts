@@ -138,3 +138,52 @@ export function placementBands(matches: Match[], sets: MatchSet[]): PlacementBan
     rows: done ? placementsByGroupRecord(byGroup, b.ranks, b.places[0]) : null,
   }));
 }
+
+export interface Placement {
+  /** Inclusive; [3, 4] = tied for 3rd (no third-place match was played). */
+  places: [number, number];
+  teamIds: string[];
+}
+
+/**
+ * Final places decided so far, best first: each played tier from its final
+ * (and third-place match, or the semifinal losers tied when there was none
+ * or it was canceled), then the places decided by group record
+ * (placementBands). A tier whose final isn't finished lists nothing yet.
+ * Used by the archive viewer (D5) for 「最終名次」.
+ */
+export function finalPlacements(matches: Match[], sets: MatchSet[]): Placement[] {
+  const format = formatOfSchedule(matches);
+  if (!format) return [];
+  const at = (tier: Tier, round: Match["round"], slot = 1) =>
+    matches.find((m) => m.stage === "knockout" && m.tier === tier && m.round === round && m.slot === slot);
+  // Not a type guard on purpose: a false answer mustn't narrow a Match away.
+  const decided = (m: Match | undefined): boolean =>
+    m?.status === "finished" && Boolean(m.winner_team_id && m.team_a_id && m.team_b_id);
+  const loser = (m: Match) => (m.winner_team_id === m.team_a_id ? m.team_b_id : m.team_a_id) as string;
+
+  const out: Placement[] = [];
+  for (const t of format.tiers) {
+    if (!t.played) continue;
+    const p = t.places[0];
+    const final = at(t.tier, "final");
+    if (!final || !decided(final)) continue;
+    out.push({ places: [p, p], teamIds: [final.winner_team_id as string] });
+    out.push({ places: [p + 1, p + 1], teamIds: [loser(final)] });
+    if (t.size !== 4) continue;
+    const third = at(t.tier, "third_place");
+    if (third && decided(third)) {
+      out.push({ places: [p + 2, p + 2], teamIds: [third.winner_team_id as string] });
+      out.push({ places: [p + 3, p + 3], teamIds: [loser(third)] });
+    } else if (!third || third.status === "canceled") {
+      const semis = [at(t.tier, "semifinal", 1), at(t.tier, "semifinal", 2)];
+      if (semis.every(decided)) {
+        out.push({ places: [p + 2, p + 3], teamIds: (semis as Match[]).map(loser) });
+      }
+    }
+  }
+  for (const band of placementBands(matches, sets)) {
+    for (const r of band.rows ?? []) out.push({ places: [r.place, r.place], teamIds: [r.teamId] });
+  }
+  return out.sort((a, b) => a.places[0] - b.places[0]);
+}

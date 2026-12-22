@@ -71,6 +71,7 @@ app/
     score/               選場次 → score/[matchId] 計分板
     settings/            賽事設定、下載 / 匯入備份、CSV 匯出
     reconcile/           與 Google Sheet 對帳、手動補件（D9）
+    archive/             歷屆紀錄：在瀏覽器裡唯讀打開舊備份（D5）
     announce/            發公告
   api/
     admin/**             後台寫入（全部要 session）
@@ -101,6 +102,7 @@ lib/
   rateLimit.ts           Postgres 限流，DB 掛掉時放行（fail open）
   google/                service account 授權、讀回應試算表（D9）
   reconcile.ts           Sheet 列和 form_submissions 的比對（D9）
+  archive/               備份檔 → 檢視頁：去個資、版本轉換（D5）
   alert.ts               Resend 告警，SHA-1 去重
   env.ts                 Zod 驗證環境變數
 supabase/migrations/     見〈資料庫〉
@@ -276,6 +278,7 @@ npx next dev -p 3123
 - Google 的兩個變數一定要覆蓋：`.env.local` 裡如果有真的金鑰，漏掉的話 dev server 會去讀正式的回應試算表。測試用假金鑰（自己產生 RSA 金鑰，`token_uri` 指向 `http://localhost:54340/token`，整份 JSON 轉 base64 存成 `$S/gkey.env` 的 `GKEY`），再在 `$S` 放一支假的 Google 伺服器（port 54340）回應 `/token` 和 Sheets API 的 `/v4/spreadsheets/...`，試算表內容從 `$S` 裡的 JSON 檔讀，測試改寫它就能換資料。用不到對帳時，`GOOGLE_SERVICE_ACCOUNT_KEY=` 設成空字串即可
 - `RESEND_API_KEY` 設成空字串，告警就不會啟用。`ALERT_EMAIL_TO` / `ALERT_EMAIL_FROM` 要填格式正確的假 email，空字串會讓 [lib/env.ts](lib/env.ts) 的驗證失敗
 - 確認真的連到本機：用只存在測試資料庫的 admin PIN 登入，再查本機的 `rate_limits` 有沒有新增紀錄
+- **`v2` 分支上的 `npm run build` 一律用測試 env 覆蓋（同上面 dev server 那一串），不要讀 `.env.local`**：build 時預先產生頁面會查詢資料庫，讀 `.env.local` 就會連到正式資料庫，而 v2 的程式和正式環境的 v1 schema 不相容。
 - 跑 `npm run build` 前先停掉 dev server；build 也要用同樣的 env 覆蓋。build 會把 `NEXT_PUBLIC_*` 寫進 `.next`，之後要在本機 `npm run start` 的話，先用正常的 env 重新 build
 
 **7. 用 vitest 跑整合測試**
@@ -434,6 +437,14 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 - **不顯示個資**：電話、email、生日
 - export 加上 `format_version`，沒有這個欄位的（2026 年的）視為 v1。每次格式變動就新增一支 `vN → vN+1` 的純函式轉換，依序串起來，再交給現有元件顯示
 - 每一年的真實備份**去識別化後**（換假名，刪電話、email、生日）存進 `tests/fixtures/`，當作回歸測試。2028 年必須能檢視 2026 和 2027 年的備份。
+
+**D5 已實作**（`v2` 分支）：
+- 頁面在 `/admin/archive`（「歷屆紀錄」，從賽事設定頁的「資料備份」進入）。選檔後全部在瀏覽器裡處理：`loadArchive()`（[lib/archive/load.ts](lib/archive/load.ts)）= 解析 JSON → **去個資** → 版本轉換 → Zod 檢查 → 給元件用的 `Archive`。不上傳、不寫入資料庫。壞檔、不認得的版本都回一句說明，不會整頁出錯
+- **去個資是第一步**（[lib/archive/redact.ts](lib/archive/redact.ts)）：只留下檢視頁會顯示的表（tournament、teams、team_members、registrations、matches、match_sets），form_submissions、waivers、pending_waivers、公告整張丟掉；再在任何深度刪掉 `PII_KEYS`（phone、email、birthday）和表單原始答案（`raw_form_payload`、`raw_payload`、`responses`）。`Archive` 的成員型別也沒有這些欄位。**migration 新增個資欄位時要加進 `PII_KEYS`**；`tests/archive.test.ts` 會用 v2 fixture 檢查 registrations 的每個欄位都已歸類
+- **版本轉換**（[lib/archive/upgrade.ts](lib/archive/upgrade.ts)）：`UPGRADES[n]` 把版本 n 轉成 n+1，依序串起來。沒有 `format_version` 的是 v1。格式變動時：`FORMAT_VERSION` 加 1、加一支轉換、產生一份新版本的 fixture
+- **v1 → v2**（[lib/archive/v1.ts](lib/archive/v1.ts)）：`phase` → stage / tier / round / slot（準決賽的 slot 看 A 隊來自哪一組；小組賽依時間排序）；來源字串（新的「A 組 #1」「準決賽 1 勝者」「5-8 準決賽 2 敗者」、舊的「Group A #1」「Gold Semi 1 W」）→ `team_*_from`，讀不懂的用推導賽制裡同一位置的來源；`skip_*` → `tier_options`；`waiver_signed_at` + `pending_waivers` → `waivers`（已配對的標 `auto_email`，2026-12 決定）；移除 `mode`、`raw_form_payload`、`team_members.role`
+- **最終名次**（`finalPlacements()`，[lib/ranking-helpers.ts](lib/ranking-helpers.ts)）：各級決賽、季軍戰；沒打或取消季軍戰時兩支準決賽敗隊並列；不打的級別和銅級以下依預賽成績
+- **fixtures**：`tests/fixtures/backup-2026-v1.json`（2026 南加，去識別化：球員、隊名換成假的，電話、email、生日、表單原始答案、公告內容、場地與連結都移除或換成範例；比分、賽程、技術分數保留），測試要求名次和 2026 年實際結果一致。`tests/fixtures/backup-v2-team.json` 用本機整合測試環境走真的流程產生（隊伍模式、4 組 12 隊、銅級不打季軍戰），資料全是假的
 
 ## 報名
 

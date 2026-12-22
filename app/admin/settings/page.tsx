@@ -61,6 +61,13 @@ export default async function SettingsPage() {
               <div className="flex flex-col gap-2">
                 <ExportButton />
                 {!locked && <ImportButton />}
+                <Link
+                  href="/admin/archive"
+                  className="flex items-center justify-between rounded-lg border border-border/40 px-3 py-2.5 text-sm hover:bg-white/5"
+                >
+                  <span>歷屆紀錄（打開以前的備份檔，唯讀）</span>
+                  <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
+                </Link>
               </div>
               <div>
                 <p className="text-[11px] text-muted-foreground mb-1.5 uppercase tracking-wider">

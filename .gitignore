@@ -43,3 +43,6 @@ next-env.d.ts
 
 # migration targets (production database passwords)
 .migrate-targets.json
+
+# local Claude Code settings and skills
+.claude/

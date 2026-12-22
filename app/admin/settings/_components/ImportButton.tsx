@@ -42,7 +42,7 @@ export function ImportButton() {
         // dialog rather than after.
         if ((parsed.format_version ?? 1) !== FORMAT_VERSION) {
           toast.error(
-            `這是格式版本 ${parsed.format_version ?? 1} 的備份，只能匯入版本 ${FORMAT_VERSION}。較舊的備份請用歷屆備份檢視頁查看。`,
+            `這是格式版本 ${parsed.format_version ?? 1} 的備份，只能匯入版本 ${FORMAT_VERSION}。較舊的備份請到「歷屆紀錄」查看。`,
           );
           return;
         }
