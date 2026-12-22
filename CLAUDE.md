@@ -4,7 +4,7 @@
 
 台灣人排球盃賽的「比賽日作業系統」。可安裝的 PWA，涵蓋：Google 表單報名 → 主辦確認名單 → 分隊 → 排賽程與裁判 → 現場計分 → 戰績與淘汰賽 → 公告。
 
-**現況與方向**：v1 已用於 2026-11-14 南加盃賽。2026-12 決定把它通用化成 v2，讓多個盃賽共用：北加盃賽（每年 5 月）會加入，南加盃賽則在每年 11 月舉行。v2 的設計已定案但**尚未實作**，見下方〈v2 設計〉。本文件其餘章節描述的是 **v1 現況**；和 v2 衝突的地方都有標註。
+**現況與方向**：v1 已用於 2026-11-14 南加盃賽。2026-12 決定把它通用化成 v2，讓多個盃賽**輪流**使用同一個網站：北加盃賽（每年 5 月）會加入，南加盃賽則在每年 11 月舉行（見 D2）。v2 的設計已定案但**尚未實作**，見下方〈v2 設計〉。本文件其餘章節描述的是 **v1 現況**；和 v2 衝突的地方都有標註。
 
 使用者有三種：
 
@@ -30,7 +30,7 @@ npx tsc --noEmit     # 單純型別檢查
 
 CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）在 push / PR 到 `main` 時跑 lint → build → test。用 `npm install` 而不是 `npm ci`，因為 lockfile 在 macOS 產生，Linux 上的 optional binary 會讓 `npm ci` 失敗。
 
-部署在 Vercel，push 到 `main` 就自動部署。v2 之後**所有盃賽的部署都跟 `main`**，一次 push 會同時更新所有盃賽。
+部署在 Vercel，push 到 `main` 就自動部署。v2 之後**只有一個部署**，由目前的盃賽使用（D2）。
 
 ---
 
@@ -127,10 +127,10 @@ public/sw.js, manifest.webmanifest, offline.html   PWA
 | `FORM_WEBHOOK_SHARED_SECRET` | 要和 Apps Script 的 `SHARED_SECRET` 一致 |
 | `NEXT_PUBLIC_APP_TZ` | 預設 `America/Los_Angeles`，所有時間顯示都以此為準 |
 | `RESEND_API_KEY` / `ALERT_EMAIL_TO` / `ALERT_EMAIL_FROM` | 三個都設才啟用告警 |
-| `GOOGLE_SERVICE_ACCOUNT_KEY` | 選填（D9 對帳）。Google service account 的 JSON 金鑰整份轉 base64、一行：`base64 -i key.json \| tr -d '\n'`。**每個盃賽各自一個 service account**（2026-12 決定），金鑰外洩只影響那個盃賽的試算表。沒設定時對帳頁會說明怎麼設定，其他功能不受影響。建立步驟見 [google-apps-script/README.md](google-apps-script/README.md)〈Reconciliation〉 |
+| `GOOGLE_SERVICE_ACCOUNT_KEY` | 選填（D9 對帳）。Google service account 的 JSON 金鑰整份轉 base64、一行：`base64 -i key.json \| tr -d '\n'`。只有一個部署（D2），所以只有一個 service account；換盃賽時，新盃賽的回應試算表分享給同一個 service account。沒設定時對帳頁會說明怎麼設定，其他功能不受影響。建立步驟見 [google-apps-script/README.md](google-apps-script/README.md)〈Reconciliation〉 |
 | `GOOGLE_SHEETS_API_URL` | **只給測試用**：本機整合測試把 Sheets API 指向假的伺服器。正式部署不設定（預設 `https://sheets.googleapis.com`）。`NODE_ENV=production`（`next build` / `next start`、Vercel）時一律忽略，避免誤設時把存取權杖送到別的主機，所以本機的假 Google 伺服器只能搭配 `next dev` |
 
-每個盃賽的部署各有一組。`.env.local` 是正式環境的金鑰，不要 commit，也不要把內容送到任何外部服務。Google service account 的金鑰也一樣：只放在 Vercel 的環境變數和 `.env.local`，不能進 repo 或任何其他檔案。
+只有一個部署，所以只有一組（D2）。`.env.local` 是正式環境的金鑰，不要 commit，也不要把內容送到任何外部服務。Google service account 的金鑰也一樣：只放在 Vercel 的環境變數和 `.env.local`，不能進 repo 或任何其他檔案。
 
 ---
 
@@ -378,7 +378,7 @@ v1 推導：爭冠組 = 各組前 2 名交叉準決賽（A1–B2、B1–A2）→
 
 ### 排名：[lib/ranking.ts](lib/ranking.ts)
 
-Tiebreak：勝場 → 總得分 → 局數比 → 分數比。只計 finished；canceled 不計，也不卡淘汰賽。限時小組賽可能在局中結束，由領先方獲勝。
+Tiebreak：勝場 → 總得分 → 局數比 → 分數比（v2 改為 D24）。只計 finished；canceled 不計，也不卡淘汰賽。限時小組賽可能在局中結束，由領先方獲勝。
 
 ### 計分
 
@@ -405,8 +405,14 @@ Tiebreak：勝場 → 總得分 → 局數比 → 分數比。只計 finished；
 
 **D1. 每年清空。** 歷史只存在備份 JSON 裡。同一個部署永遠只用**同一筆 tournament**，每年在上面清空重來，所以 Apps Script 的 `TOURNAMENT_ID` 不必每年更換，`getCurrentTournament()` 也不會取錯。
 
-**D2. 每個盃賽獨立部署。** 同一個 repo，各自的 Vercel 專案、Supabase 專案、env、網址。所有部署都跟 `main`，所有資料庫的 schema 完全相同。部署和設定由開發者一人處理，不在 App 裡設跨盃賽的超級管理員。
-- 不採用「共用一個部署、資料庫裡放多個 tournament」，因為那需要大改：`getCurrentTournament()` 取最新一筆、`admins` 沒有 `tournament_id`、匯入會刪掉所有 tournament
+**D2. 一個部署、一個資料庫，盃賽輪流使用。**（2026-12 修改，原本是每個盃賽各自部署）
+- 只有一個 Vercel 專案（沿用南加的網址）和一個 Supabase 專案。App 名稱固定是 VolleyPal；盃賽名稱、主題色和 logo 跟著目前的盃賽換（D25）
+- 兩個盃賽的使用期間不重疊：北加大約 1–5 月，南加大約 6–11 月。**換盃賽的流程**：下載備份 →「開始新一屆」（D17）清空全部資料、停用上一個盃賽的 admin → 到設定頁改成新盃賽的名稱、報名方式、賽制、場地、主題色和 logo → 新盃賽的表單接上 webhook，回應試算表分享給 service account
+- 理由：Supabase 免費方案最多 2 個啟用中的專案，另一個位置被開發者的其他專案佔用，而且不能暫停；兩個盃賽本來就不會同時進行
+- 資料庫裡仍然只有一筆 tournament（D1），不是同時放多個盃賽。不採用「資料庫裡放多個 tournament」，因為那需要大改：`getCurrentTournament()` 取最新一筆、`admins` 沒有 `tournament_id`、匯入會刪掉所有 tournament
+- **過去的資料用歷屆紀錄頁（D5）在瀏覽器檢視，不要用匯入**：匯入會覆蓋目前盃賽的所有資料
+- 免費專案連續 7 天沒有使用會自動暫停。報名期間如果被暫停，webhook 會失敗；資料仍在 Google Sheet 裡，可以用對帳（D9）補回
+- 部署和設定由開發者一人處理，不在 App 裡設跨盃賽的超級管理員
 - 程式碼裡**不能寫死任何盃賽專屬的內容**（地名、賽事名稱、規則）。這些都放在 `tournaments` 的設定裡
 
 **D3. Migration 規則。**
@@ -430,6 +436,8 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 - 也可以照舊把檔案貼到 SQL editor 手動執行；`0001` 會自己寫入 `schema_migrations`，腳本下次執行時會補上 checksum
 
 **D4. 南加資料庫砸掉重建。** 用新基準重建，不寫「舊 → 新」的轉換 SQL，也不要求舊備份能匯入新資料庫。前提是：**重建前先下載一份最新備份，並確認檔案能打開、內容完整。**
+- 做法（2026-12 決定，配合 D2）：刪除南加 v1 的 Supabase 專案，建立一個新的共用專案並套用新基準。不在原專案裡清空重建，因為 Supabase 在 `public` schema 上有預設權限，清空時容易一併刪掉。網站沿用南加的 Vercel 專案，只換 Supabase 的三個環境變數
+- 備份 JSON 不含 `admins` 和 `score_edits`。admin 在新資料庫重新建立；需要保留計分修改紀錄的話，刪除前另外做一份資料庫 dump
 
 **D5. 歷屆備份檢視頁。**
 - 後台頁面：主辦選一個備份 JSON，瀏覽器直接讀取並唯讀顯示，**不寫入資料庫、不上傳**
@@ -705,6 +713,28 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 
 **D22. 保留匯入 RPC**，用途限定為「同一個 `format_version` 的備份還原」，作為比賽當天資料出問題時的退路。不同版本的舊備份只能用檢視頁（D5）查看。
 
+## 排名與外觀（2026-12 追加）
+
+**D24. 預賽排名的同分處理。**（參考 FIVB 和美國業餘賽事的規則）
+1. 勝場數
+2. 只有兩隊同勝場：看兩隊對戰的勝負
+3. 三隊以上同勝場：只計這幾隊彼此之間的比賽，依序比局數比、得失分比；分出部分名次後，剩下仍同分的如果只剩兩隊，看兩隊對戰的勝負
+4. 局數比（勝局 ÷ 敗局）
+5. 得失分比（得分 ÷ 失分）
+6. 仍然同分：抽籤，由主辦決定。不再用隊伍 id 排序（v1 的做法，等於沒有規則）
+- **不用總得分或總勝局數**：打滿三局的比賽會累積較多分數和局數，對這些隊伍有利（2026 南加用總得分決定晉級，發現這個問題）。正式規則都用比值
+- 比值的分母是 0（沒有輸過任何一局或一分）時視為無限大。v1 把它算成等於分子，結果局數 4:0 的隊伍排在 5:1 後面
+- 只計 finished；canceled 不計，棄權記為 0:2（同 v1）
+- **不同組之間的比較**（例如 4 組時排各組第 2 名的種子順序、「依預賽成績」排名的區段）沒有交手紀錄，跳過對戰勝負，只比勝場、局數比、得失分比
+- 抽籤結果在 App 裡怎麼記錄和呈現：實作時先問使用者
+- 歷屆紀錄頁（D5）用新規則重算 2026 年的資料，預賽名次可能和當年實際晉級不同。實作時檢查 fixture，有差異先問使用者要怎麼顯示
+
+**D25. 盃賽的主題色和 logo。** 換盃賽時讓使用者一眼看出 App 目前在服務哪個盃賽（D2）
+- 設定頁可以選主題色、上傳 logo。開始新一屆時預設保留（同其他設定）
+- **主題色從預設色盤選**（6–8 色，其中一個是目前的橘色並當作預設值），每一色都確認在深色背景上的文字對比足夠。不開放自由選色
+- **logo 在設定頁上傳，存在資料庫**，限 200KB 以內，接受 PNG、JPG、WebP。不接受 SVG（可以夾帶 script）。存在資料庫是為了讓 logo 跟著備份匯出，歷屆紀錄頁也能顯示當年的 logo 和主題色，而且不用另外設定檔案儲存空間
+- **套用範圍**：App 內的標題列（logo 和盃賽名稱）、按鈕和強調色、瀏覽器的 `theme-color`。**主畫面圖示（PWA manifest 的 icons）和 App 名稱固定是 VolleyPal**，因為手機系統會快取已安裝的圖示，換了也不會更新
+
 ## 新基準需要的 schema 變更
 
 新 `0001` 要包含的內容：
@@ -713,6 +743,7 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
   - 新增 `registration_mode`、`num_groups`、`min_team_size`、`max_team_size`、`foreign_quota_scope`、`tier_options`、對帳用的回應 Sheet ID（報名表、waiver 各一）、開打時間 `day_starts_at`（D11 的預估結束時間）
   - 外籍上限沿用 `max_non_taiwanese`，或改名為較中性的名稱（實作時決定）
   - 移除 `skip_third_place`、`skip_silver_bracket`、`skip_silver_third_place`（D19）
+  - 新增主題色和 logo（D25）；D24 的抽籤結果如果需要存，也一併加入。新基準上線前要寫進 `0001`
 - `grouping_strategy` enum 加入 `balanced`，以及 D23 的生肖三合、血型各兩個值
 - `matches`：
   - `group_label` 改為文字（A–D）
@@ -734,7 +765,8 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 5. **隊伍模式**（D6、D7）：隊伍報名表的 Apps Script、webhook、隊伍審核 UI
 6. **對帳與手動補件**（D9）
 7. **歷屆備份檢視頁**（D5）+ `format_version` + 去識別化的 fixtures
-8. **上線**：下載南加最新備份並確認完整 → 重建南加資料庫（D4）→ 建立北加的部署
+8. **排名與外觀**：預賽同分處理（D24）、主題色和 logo（D25）
+9. **上線**：下載南加最新備份，用歷屆紀錄頁確認完整 → 刪除南加 v1 的 Supabase 專案，建立共用專案並套用 `0001`（D2、D4）→ Vercel 換 Supabase 環境變數 → merge `v2` 到 `main` → 設定北加盃賽（名稱、隊伍模式、主題色、logo）→ 建立 service account、接上北加的表單
 
 ---
 

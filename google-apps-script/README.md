@@ -30,9 +30,9 @@ TOURNAMENT_ID        = <賽事 id，見下方說明>
 
 - `SHARED_SECRET` 必須和 Vercel 的 `FORM_WEBHOOK_SHARED_SECRET` **完全相同**，否則 webhook 會拒絕。
 - 報名表和 waiver 表用**同一個網址和同一個密鑰**，伺服器靠 `form_type` 分辨。
-- `TOURNAMENT_ID`：v2 的伺服器**不使用**這個值，一律使用該網站唯一的賽事（每個盃賽各自一個網站，見 CLAUDE.md D1、D2）。但舊的腳本仍要求它有值，可以填 Supabase `tournaments` 表那一筆的 `id`。填錯不會影響進件，只會在伺服器記錄留下一行警告。`createCaptainTeamForm.gs` 不需要這個屬性。
+- `TOURNAMENT_ID`：伺服器**不使用**這個值，一律使用目前這一屆的賽事。但腳本仍要求它有值，可以填 Supabase `tournaments` 表那一筆的 `id`。填錯不會影響進件，只會在伺服器記錄留下一行警告。`createCaptainTeamForm.gs` 不需要這個屬性。
 
-漏單的補救方式見最後的〈[對帳](#對帳service-accountd9)〉。
+漏單的補救方式見最後的〈[對帳](#對帳service-account)〉。
 
 ## 新盃賽的設定流程
 
@@ -160,7 +160,7 @@ VolleyPal 依**題目標題**找答案：只要標題**包含**某個關鍵字�
 
 每個腳本的 `removeExistingFormTriggers_()` 只會移除**同一份表單**的舊 trigger。所以報名表和 waiver 表可以放在不同的 Apps Script 專案（甚至同一個專案），不會互相刪掉對方的 trigger。
 
-## 對帳：service account（D9）
+## 對帳：service account
 
 trigger 可能在沒有任何提示的情況下停止運作。2026 年報名表的 trigger 停了大約六週才被發現。VolleyPal 的「對帳與補件」頁（`/admin/reconcile`，從 `/admin/teams` 進入）會讀取每份表單的回應試算表，和 webhook 實際收到的資料比對：
 
@@ -169,18 +169,18 @@ trigger 可能在沒有任何提示的情況下停止運作。2026 年報名表�
 
 比對方式：用試算表的「時間戳記」欄和 Apps Script 送出的 `submitted_at`（同一筆回應在 Google 的時間）比對，相差 2 秒內算同一筆；同一秒有好幾筆時，再用 email 區分。`testOnFormSubmit` 送出的是當下時間，對不到任何一列，會被算成「系統多」，不影響結果。
 
-讀取試算表需要一個 Google **service account**，可以把它想成 App 專用的 Google 帳號，主辦把回應試算表以「檢視者」權限分享給它。**每個盃賽各建一個**，萬一金鑰外洩，也只能讀到那個盃賽的試算表，而且可以單獨撤銷。
+讀取試算表需要一個 Google **service account**，可以把它想成 App 專用的 Google 帳號，主辦把回應試算表以「檢視者」權限分享給它。VolleyPal 只有一個網站，各盃賽輪流使用，所以**只需要建立一個**；換盃賽時，把新盃賽的回應試算表分享給同一個 service account 即可。
 
-### 建立 service account（每個盃賽一次）
+### 建立 service account（只需一次）
 
-1. 到 <https://console.cloud.google.com>，上方的專案選單 →「新增專案」，例如命名為 `volleypal`。不需要設定帳單。兩個盃賽的 service account 可以放在同一個專案。
+1. 到 <https://console.cloud.google.com>，上方的專案選單 →「新增專案」，例如命名為 `volleypal`。不需要設定帳單。
 2. 「API 和服務」→「程式庫」→ 搜尋 **Google Sheets API** →「啟用」。只需要這一個 API。
-3. 「IAM 與管理」→「服務帳戶」→「建立服務帳戶」，用盃賽命名，例如 `volleypal-socal`。授予角色的步驟直接略過，不需要任何角色。
+3. 「IAM 與管理」→「服務帳戶」→「建立服務帳戶」，例如命名為 `volleypal-sheets`。授予角色的步驟直接略過，不需要任何角色。
 4. 打開剛建立的服務帳戶 →「金鑰」→「新增金鑰」→「建立新的金鑰」→ 選 **JSON**。檔案只會下載這一次，它等同密碼。
-5. 記下服務帳戶的 email（`volleypal-socal@<專案>.iam.gserviceaccount.com`）。對帳頁面上也會顯示。
+5. 記下服務帳戶的 email（`volleypal-sheets@<專案>.iam.gserviceaccount.com`）。對帳頁面上也會顯示。
 6. 在終端機把金鑰轉成一行並複製：
    `base64 -i <下載的金鑰>.json | tr -d '\n' | pbcopy`
-7. Vercel → 該盃賽的專案 → Settings → Environment Variables → 新增 `GOOGLE_SERVICE_ACCOUNT_KEY`，值貼上剛才複製的內容（只勾 Production），然後重新部署。完成後刪除下載的檔案，或只存在密碼管理工具裡。**絕對不要 commit，也不要放進 repo 裡的任何檔案。**
+7. Vercel → VolleyPal 的專案 → Settings → Environment Variables → 新增 `GOOGLE_SERVICE_ACCOUNT_KEY`，值貼上剛才複製的內容（只勾 Production），然後重新部署。完成後刪除下載的檔案，或只存在密碼管理工具裡。**絕對不要 commit，也不要放進 repo 裡的任何檔案。**
 
 ### 每一屆要做的事
 
