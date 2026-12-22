@@ -1,27 +1,13 @@
-import type {
-  GroupingStrategy,
-  Registration,
-  Team,
-  ElementType,
-  MbtiTemperament,
-} from "@/lib/db/types";
+import type { GroupingStrategy, Registration, Team } from "@/lib/db/types";
 import { displayName } from "@/lib/format/name";
-import { elementFromBirthday, ELEMENT_LABELS_ZH } from "@/lib/zodiac";
-import { MBTI_TO_TEMPERAMENT, TEMPERAMENT_LABELS_ZH } from "@/lib/mbti";
+import {
+  categoryIndex,
+  classifiableFromRegistration,
+  strategyParts,
+} from "@/lib/classifiers";
 
-const ELEMENT_DOT: Record<ElementType, string> = {
-  fire: "bg-red-500",
-  earth: "bg-amber-600",
-  air: "bg-violet-400",
-  water: "bg-cyan-500",
-};
-
-const TEMPERAMENT_DOT: Record<MbtiTemperament, string> = {
-  NF: "bg-purple-500",
-  NT: "bg-sky-500",
-  SJ: "bg-emerald-500",
-  SP: "bg-amber-500",
-};
+// Dot colour by category position (every classifier has four categories).
+const CATEGORY_DOT = ["bg-red-500", "bg-amber-500", "bg-violet-400", "bg-cyan-500"];
 
 interface Member {
   team_id: string;
@@ -29,8 +15,9 @@ interface Member {
 }
 
 // Public-safe view — shows name, setter marker, and the per-strategy attribute
-// tag (element for zodiac_*, temperament for mbti_*). Deliberately hides skill,
-// gender, birthday, email, phone, and the raw MBTI type — those stay admin-only.
+// tag (the strategy's category: 火象, NF, 水局; none for 均衡分隊 or the 血型
+// strategies). Deliberately hides skill, gender, birthday, email, phone, the
+// raw MBTI type and blood type — those stay admin-only.
 export function PublicTeamRoster({
   teams,
   members,
@@ -42,7 +29,11 @@ export function PublicTeamRoster({
   registrations: Registration[];
   strategy: GroupingStrategy;
 }) {
-  const isMbti = strategy.startsWith("mbti_");
+  // Blood type stays admin-only (2026-12 decision): unlike 星座 / MBTI / 生肖
+  // it reads as health data, so under the 血型 strategies players get no tag
+  // here at all.
+  const { classifier: strategyClassifier } = strategyParts(strategy);
+  const classifier = strategyClassifier?.key === "blood_type" ? null : strategyClassifier;
   const regById = new Map(registrations.map((r) => [r.id, r]));
   const membersByTeam = new Map<string, Registration[]>();
   for (const m of members) {
@@ -83,8 +74,12 @@ export function PublicTeamRoster({
                 </li>
               ) : (
                 roster.map((r) => {
-                  const attrLabel = attributeLabel(r, isMbti);
-                  const attrDotClass = attributeDotClass(r, isMbti);
+                  const i = classifier
+                    ? categoryIndex(classifier, classifiableFromRegistration(r))
+                    : -1;
+                  const attrLabel =
+                    classifier && i >= 0 ? classifier.label(classifier.categories[i]) : null;
+                  const attrDotClass = i >= 0 ? CATEGORY_DOT[i % CATEGORY_DOT.length] : null;
                   return (
                     <li
                       key={r.id}
@@ -115,34 +110,4 @@ export function PublicTeamRoster({
       })}
     </div>
   );
-}
-
-function attributeLabel(r: Registration, isMbti: boolean): string | null {
-  if (isMbti) {
-    if (!r.mbti) return null;
-    const tmp = MBTI_TO_TEMPERAMENT[r.mbti];
-    return tmp ? TEMPERAMENT_LABELS_ZH[tmp] : null;
-  }
-  if (!r.birthday) return null;
-  try {
-    const el = elementFromBirthday(new Date(r.birthday + "T12:00:00"));
-    return ELEMENT_LABELS_ZH[el];
-  } catch {
-    return null;
-  }
-}
-
-function attributeDotClass(r: Registration, isMbti: boolean): string | null {
-  if (isMbti) {
-    if (!r.mbti) return null;
-    const tmp = MBTI_TO_TEMPERAMENT[r.mbti];
-    return tmp ? TEMPERAMENT_DOT[tmp] : null;
-  }
-  if (!r.birthday) return null;
-  try {
-    const el = elementFromBirthday(new Date(r.birthday + "T12:00:00"));
-    return ELEMENT_DOT[el];
-  } catch {
-    return null;
-  }
 }

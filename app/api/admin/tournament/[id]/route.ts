@@ -3,12 +3,14 @@ import { z } from "zod";
 import { getAdminSession } from "@/lib/auth/getSession";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { MAX_TEAMS, MIN_TEAMS, TierOptionsSchema, isValidTeamCount } from "@/lib/tournamentFormat";
+import { GROUPING_STRATEGIES } from "@/lib/classifiers";
+import type { GroupingStrategy } from "@/lib/db/types";
 
 const Body = z.object({
   name: z.string().min(1).max(120).optional(),
   year: z.number().int().min(2000).max(2100).optional(),
   grouping_strategy: z
-    .enum(["zodiac_together", "zodiac_mixed", "mbti_together", "mbti_mixed"])
+    .enum(GROUPING_STRATEGIES as [GroupingStrategy, ...GroupingStrategy[]])
     .optional(),
   // Whether the count splits into the groups is checked below against the
   // group count, sent or stored (the column CHECK says the same).
@@ -47,6 +49,9 @@ const Body = z.object({
   group_stage_time_limit_min: z.number().int().nullable().optional(),
   max_active_participants: z.number().int().min(8).max(200).optional(),
   max_non_taiwanese: z.number().int().min(0).max(200).optional(),
+  // D8: what max_non_taiwanese caps — nothing, the whole roster (checked on
+  // confirm), or each team (a hard limit for 一鍵分隊).
+  non_taiwanese_scope: z.enum(["none", "tournament", "team"]).optional(),
   allow_player_broadcast: z.boolean().optional(),
   rules_doc_url: z.string().url().nullable().optional().or(z.literal("")),
   registration_form_url: z

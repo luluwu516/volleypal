@@ -147,6 +147,7 @@ async function processRegistration(
       birthday: f.birthday,
       position: f.position,
       mbti: f.mbti,
+      blood_type: f.blood_type,
       email: f.email,
       phone: f.phone,
       is_taiwanese: f.is_taiwanese,

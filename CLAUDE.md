@@ -292,7 +292,6 @@ export default {
 
 - 測試資料的 UUID 要符合 v4 格式（第 3 段以 `4` 開頭，第 4 段以 `8`–`b` 開頭），例如 `11111111-1111-4111-8111-111111111111`。zod 4 的 uuid 驗證很嚴，其他格式會被當成不合法
 - admin 管理、PIN 登入、新一屆等 API 每分鐘限 5 次。測試之間先執行 `delete from rate_limits`
-- 測試資料的 `grouping_strategy` 設成 `zodiac_mixed`。新 schema 的預設值 `balanced` 在 D14 修好之前會讓 `/admin/teams` 出錯
 - 想讓每個情境都從同一份資料開始：先 `pg_dump -Fc` 存一份種子，每個情境前用 `pg_restore --clean --if-exists` 還原，再 `notify pgrst, 'reload schema'`
 
 **8. 拆掉**
@@ -340,7 +339,9 @@ v1 推導：爭冠組 = 各組前 2 名交叉準決賽（A1–B2、B1–A2）→
 
 ### 分隊：[lib/teamBalancer.ts](lib/teamBalancer.ts)
 
-- `zodiac_together` / `mbti_together`：同類（火土風水 / NF NT SJ SP）分在一起，每類拆兩隊，**只能 8 隊**（v2 D15 會移除這個限制）
+（`v2` 分支已改成「分類方式 × 分法」，見〈D14、D15、D8、D23 已實作〉。以下是 v1。）
+
+- `zodiac_together` / `mbti_together`：同類（火土風水 / NF NT SJ SP）分在一起，每類拆兩隊，**只能 8 隊**
 - `zodiac_mixed` / `mbti_mixed`：每隊混合各類，貪婪分配後做交換最佳化（技術分數、性別、位置）
 - 技術分數 `skill_level` 為 1–10。球員在報名表以 D–S 自評，主辦再逐一換算成分數。
 
@@ -508,7 +509,6 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 ## 分隊（個人模式）
 
 **D14. 新增 `balanced` 策略。** 只看技術分數、性別、位置，任意隊數都能用，新盃賽預設使用。報名表的生日和 MBTI 改為選填；設定頁選擇策略時，提示該策略需要哪個欄位，並顯示目前名單中缺少該資料的人數。
-- 待修：新 schema 的預設策略是 `balanced`，但 `GenerateTeamsButton` 的文案表裡沒有它，所以在 `v2` 分支上 `/admin/teams` 打開就會出錯。實作 D14 時一併處理
 
 **D15. `*_together` 支援任意隊數。**
 - 依各類人數**按比例**分配隊數（最大餘數法）。例如 100 人分 10 隊，各類 32 / 28 / 22 / 18 人 → 分到 3 / 3 / 2 / 2 隊
@@ -517,6 +517,32 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 - 移除 `FIXED_EIGHT_STRATEGIES` 限制，以及改隊伍數時自動切換策略的邏輯
 
 **D16. 技術分數維持現狀**：球員以 D–S 自評，主辦換算成 1–10 分，不另加自評欄位。
+
+**D23. 新增生肖三合與血型兩種分類方式。**（2026-12 決定）
+- 分類方式從兩種（星座象、MBTI 氣質）增加為四種，新增：
+  - **十二生肖三合**：申子辰水局、亥卯未木局、寅午戌火局、巳酉丑金局。同一局的生肖相差 4 歲
+  - **血型**：A、B、O、AB
+- 和星座、MBTI 一樣，各有 `*_together`（同類同隊）和 `*_mixed`（每隊混合各類）兩種策略。`grouping_strategy` 新增 `chinese_zodiac_together`、`chinese_zodiac_mixed`、`blood_type_together`、`blood_type_mixed` 四個值。生肖不用 `zodiac_*`，因為那已經是星座象
+- **生肖從生日推算**，以農曆新年換年：程式內建歷年農曆新年日期表（1930–2050），生日超出表的範圍時視為缺資料。報名表不新增生肖題目
+- **血型是報名表新增的選填題目**。`registrations` 新增 `blood_type`（`A` / `B` / `O` / `AB`，null = 不知道或沒填）。webhook 解析要接受「A型」「a」「AB 型」「不知道」等寫法
+- **所有分類策略遇到缺資料的人**（沒填生日、MBTI、血型，或生日超出農曆表）：當作補位，最後分配，補到人數較少的隊伍，並在分隊結果上標示（例如「水局隊含 1 位未填生日」）。不阻擋分隊
+- 某一類人數太少、不夠一隊時（例如 AB 型），直接適用 D15 的比例分配和「隊伍人數最多相差 2 人」規則
+- 生日超出農曆表的人標示為「無法判斷生肖」，不標「未填生日」（2026-12 決定）
+- 血型不在公開頁面顯示（2026-12 決定）。後台照常顯示；星座、MBTI、生肖在公開名單維持顯示
+- schema 變更（`grouping_strategy` 新增四個值、`registrations.blood_type`）直接寫進 `0001`（新基準尚未上線），並同步 `lib/db/types.ts`、備份、匯入 RPC
+
+**D14、D15、D8、D23 已實作**（`v2` 分支）：
+- **分類方式**在 [lib/classifiers.ts](lib/classifiers.ts)：每種是一個純函式「球員 → 類別或 null」加上顯示文字和所需欄位。策略 = 分類方式 × 分法（`strategyParts()`），`balanced` 沒有分類方式。新增分類方式只要在這裡加一項、enum 加兩個值，`teamBalancer` 不用改。生肖在 [lib/chineseZodiac.ts](lib/chineseZodiac.ts)（農曆新年表用 ICU 的農曆產生，並和已知日期核對過），血型解析在 [lib/bloodType.ts](lib/bloodType.ts)
+- **分隊引擎** `buildTeams(strategy, players, { teamCount, maxForeignPerTeam })`：洗牌 → together 依 `allocateTeams()`（最大餘數法）分配各類隊數、類內蛇行；mixed / balanced 每類輪流分到該類最少的隊 → 分不到隊的類別、再來是缺資料的人，補到人數少的隊 → 拉平人數（together 差 ≤ 2，其他 ≤ 1，先移缺資料的人）→ 同類交換最佳化 → 外籍上限
+- **together 的技術分數取捨**：同類同隊時，某一類整體偏強，那幾隊就會偏強（例如測試資料裡生肖金局 9 人平均 7.6 分、只分到一隊）。這是「同類同隊」本身的結果，演算法只在類內平衡。測試要求每隊落在「該類平均」到「全體平均」之間 ±1.0
+- **標示**（「A 型隊含 2 位 O 型、1 位未填血型」「含 1 位未填 MBTI」）由 `teamNote()` 從**目前的成員**算出，不存進資料庫。所以分隊看板手動移人後立刻更新；產生後才換策略的話，標示會依新策略計算。產生分隊的回應和 toast 也會列出
+- 設定頁：9 種策略都能選（任意隊數），下方顯示需要的欄位和正式名單中缺資料的人數（`missingDataCounts()`，生日超出農曆表算在生肖的缺資料裡；標示是「無法判斷生肖」，`missingLabel` 依每位球員判斷）。改隊伍數不再自動切換策略
+- **D8 的欄位名稱**：沿用 `max_non_taiwanese`，範圍欄位叫 `non_taiwanese_scope`（不是設計裡寫的 `foreign_quota_scope`）。預設 `none`
+  - `team`：所有策略都把每隊上限當硬限制。外籍人數 > 上限 × 隊數時直接回 400 並說明；否則先同類交換、再跨類交換、最後在人數限制內移人，還是排不出來就回錯誤，不會產生超過上限的隊伍
+  - 確認報名（[lib/foreignQuota.ts](lib/foreignQuota.ts)）：只有 `tournament` 會擋；`team` 和 `none` 不擋。v1 不看範圍，新預設（`none`、上限 0）會擋下所有外籍球員，所以一定要經過這個函式
+  - `/admin/teams` 上方的「非台灣」計數：`tournament` 顯示 現在/上限 並變色；`team` 顯示人數和「每隊 ≤ N」；`none` 只顯示人數
+- 分隊看板和公開隊伍名單的球員標籤依策略的分類方式顯示（火象、NF、水局、A 型），`balanced` 不顯示；看板上缺資料的人顯示「缺」。公開名單在血型策略時不顯示標籤（[PublicTeamRoster.tsx](app/teams/_components/PublicTeamRoster.tsx)）。人數差異的警告：together 超過 2 才顯示
+- 測試：`tests/teamBalancer.test.ts` 跑 9 種策略 × 4–16 隊 × 有無外籍上限 × 有無缺資料，檢查人數差、技術分數、外籍上限、比例分配和標示；`tests/classifiers.test.ts` 檢查農曆新年前後一天
 
 ## 後台管理
 
@@ -626,14 +652,14 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
   - 新增 `registration_mode`、`num_groups`、`min_team_size`、`max_team_size`、`foreign_quota_scope`、`tier_options`、對帳用的回應 Sheet ID（報名表、waiver 各一）、開打時間 `day_starts_at`（D11 的預估結束時間）
   - 外籍上限沿用 `max_non_taiwanese`，或改名為較中性的名稱（實作時決定）
   - 移除 `skip_third_place`、`skip_silver_bracket`、`skip_silver_third_place`（D19）
-- `grouping_strategy` enum 加入 `balanced`
+- `grouping_strategy` enum 加入 `balanced`，以及 D23 的生肖三合、血型各兩個值
 - `matches`：
   - `group_label` 改為文字（A–D）
   - 以 `stage` / `tier` / `round` / `slot` 取代 `phase`
   - 以 `team_a_from` / `team_b_from` / `referee_from` 取代 `team_a_source` / `team_b_source`（D20）
 - 新增 `form_submissions`（D21）
 - 新增 `waivers`（含 `submission_id`、配對方式、封存狀態）；移除 `pending_waivers` 和 `registrations.waiver_signed_at`（D10）
-- `registrations`：新增 `submission_id`，移除 `raw_form_payload`。生日、MBTI 在 v1 已可為 null，不需要改；「選填」只牽涉報名表和分隊策略的檢查
+- `registrations`：新增 `submission_id` 和 `blood_type`（D23），移除 `raw_form_payload`。生日、MBTI 在 v1 已可為 null，不需要改；「選填」只牽涉報名表和分隊策略的檢查
 - `admins` 新增 `disabled_at`（D18）
 - 新增 `schema_migrations`（D3）
 - 整併 0002–0006：RLS（新表的政策要一併補上）、rate limit、`bump_match_score`、`import_backups`、匯入 RPC（D22，配合新 schema 改寫）

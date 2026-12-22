@@ -1,4 +1,5 @@
-import { getCurrentTournament } from "@/lib/db/repository";
+import { getCurrentTournament, listRegistrations } from "@/lib/db/repository";
+import { missingDataCounts } from "@/lib/classifiers";
 import { TournamentSettingsForm } from "../_components/TournamentSettingsForm";
 import { LockedBanner } from "@/components/LockedBanner";
 import { EmptyState } from "@/components/EmptyState";
@@ -16,6 +17,9 @@ export default async function SettingsPage() {
   const tournament = await getCurrentTournament();
   const sess = await requireAdminPage();
   const locked = Boolean(sess.locked);
+  const active = tournament
+    ? (await listRegistrations(tournament.id)).filter((r) => r.is_active)
+    : [];
   return (
     <div className="flex flex-col gap-4">
       {locked && <LockedBanner />}
@@ -41,7 +45,12 @@ export default async function SettingsPage() {
             matchDay={tournament.match_day_date}
             disabled={locked}
           />
-          <TournamentSettingsForm tournament={tournament} disabled={locked} />
+          <TournamentSettingsForm
+            tournament={tournament}
+            missingCounts={missingDataCounts(active)}
+            activeCount={active.length}
+            disabled={locked}
+          />
           <section className="mt-2">
             <h2 className="text-xs font-semibold mb-2 text-muted-foreground uppercase tracking-wider">
               資料備份

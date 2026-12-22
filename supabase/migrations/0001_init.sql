@@ -79,15 +79,23 @@ create type registration_mode as enum ('individual', 'team');
 --                mode, a confirm-time check in team mode
 create type non_taiwanese_scope as enum ('none', 'tournament', 'team');
 
--- Individual mode only. `balanced` (D14) ignores zodiac/MBTI entirely and is
--- the default for new tournaments; the themed strategies are opt-in.
+-- Individual mode only. A classification × a mode (lib/classifiers):
+-- `balanced` (D14) ignores every classification and is the default for new
+-- tournaments; the themed strategies are opt-in. D23 adds 生肖三合
+-- (chinese_zodiac, from the birthday) and blood type.
 create type grouping_strategy as enum (
   'balanced',
   'zodiac_together',
   'zodiac_mixed',
   'mbti_together',
-  'mbti_mixed'
+  'mbti_mixed',
+  'chinese_zodiac_together',
+  'chinese_zodiac_mixed',
+  'blood_type_together',
+  'blood_type_mixed'
 );
+
+create type blood_type as enum ('A', 'B', 'O', 'AB');
 
 create type element_type     as enum ('fire', 'earth', 'air', 'water');
 create type mbti_temperament as enum ('NF', 'NT', 'SJ', 'SP');
@@ -328,7 +336,7 @@ create table registrations (
   -- Day-to-day nickname. UIs display `preferred_name || name`.
   preferred_name text,
   gender gender_type,
-  -- Optional (D14): only the zodiac strategies need it.
+  -- Optional (D14): only the zodiac and 生肖 strategies need it.
   birthday date,
   position position_type not null default 'any',
   -- 1–10, assigned by an admin from the player's D–S self-rating (D16).
@@ -336,6 +344,9 @@ create table registrations (
   skill_level smallint check (skill_level between 1 and 10),
   -- Optional (D14): only the MBTI strategies need it.
   mbti mbti_type,
+  -- Optional (D23): only the blood-type strategies need it. Null = didn't
+  -- know or didn't answer; those players are fill-ins when teams are built.
+  blood_type blood_type,
   phone text,
   email text,
   -- Default true is deliberate: an unknown nationality under-counts against

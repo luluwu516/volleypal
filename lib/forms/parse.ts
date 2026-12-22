@@ -6,6 +6,7 @@
  */
 
 import { normalizeMbti } from "@/lib/mbti";
+import { normalizeBloodType } from "@/lib/bloodType";
 
 /** Apps Script `namedValues` is `{ [question title]: string[] }`. */
 export type ResponseMap = Record<string, string[]>;
@@ -47,6 +48,8 @@ export function pick(responses: ResponseMap, keys: string[]): string | null {
 export const NAME_ALIASES = ["name", "姓名"];
 export const EMAIL_ALIASES = ["email", "e-mail", "電子郵件", "電子信箱"];
 export const NATIONALITY_ALIASES = ["國籍", "nationality", "country"];
+// D23. Not a bare "type": pick() matches on substring.
+export const BLOOD_TYPE_ALIASES = ["血型", "blood"];
 
 /**
  * Question titles that map to `preferred_name`. DELIBERATELY specific: the
@@ -174,6 +177,8 @@ export interface RegistrationFields {
    *  only overwrites is_taiwanese when it did, since the field has a
    *  default rather than a null. */
   asked_nationality: boolean;
+  /** D23, optional; null for 「不知道」 or no answer. */
+  blood_type: string | null;
 }
 
 export type Extracted<T> =
@@ -203,6 +208,7 @@ export function extractRegistration(r: ResponseMap): Extracted<RegistrationField
       phone: pick(r, ["phone", "電話"]),
       is_taiwanese: normalizeNationality(nationalityRaw),
       asked_nationality: nationalityRaw != null,
+      blood_type: normalizeBloodType(pick(r, BLOOD_TYPE_ALIASES)),
     },
   };
 }
@@ -223,6 +229,7 @@ export function registrationUpdatePatch(
   if (f.birthday != null) patch.birthday = f.birthday;
   if (f.position !== "any") patch.position = f.position;
   if (f.mbti != null) patch.mbti = f.mbti;
+  if (f.blood_type != null) patch.blood_type = f.blood_type;
   if (f.phone != null) patch.phone = f.phone;
   if (f.asked_nationality) patch.is_taiwanese = f.is_taiwanese;
   return patch;

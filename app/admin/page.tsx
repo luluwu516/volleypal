@@ -2,19 +2,12 @@ import Link from "next/link";
 import { Settings } from "lucide-react";
 import { requireAdminPage } from "@/lib/auth/getSession";
 import { getCurrentTournament } from "@/lib/db/repository";
-import type { GroupingStrategy } from "@/lib/db/types";
+import { strategyLabel } from "@/lib/classifiers";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { LogoutButton } from "./_components/LogoutButton";
 import { LockButton } from "./_components/LockButton";
 import { LockedBanner } from "@/components/LockedBanner";
-
-const STRATEGY_SUBTITLE: Record<GroupingStrategy, string> = {
-  zodiac_together: "同星座象",
-  zodiac_mixed: "打散星座象",
-  mbti_together: "同 MBTI 氣質",
-  mbti_mixed: "打散 MBTI 氣質",
-};
 
 export const dynamic = "force-dynamic";
 
@@ -73,7 +66,7 @@ export default async function AdminHome() {
           title="分隊"
           subtitle={
             tournament
-              ? STRATEGY_SUBTITLE[tournament.grouping_strategy]
+              ? strategyLabel(tournament.grouping_strategy)
               : "尚未設定"
           }
           disabled={locked}

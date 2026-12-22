@@ -1,3 +1,4 @@
+import { strategyLabel } from "@/lib/classifiers";
 import {
   getCurrentTournament,
   listTeams,
@@ -98,14 +99,7 @@ export default async function TeamsPage() {
   const unassigned = registrations.filter(
     (r) => r.is_active && !assignedIds.has(r.id),
   );
-  const STRATEGY_LABEL: Record<string, string> = {
-    zodiac_together: "同星座象",
-    zodiac_mixed: "打散星座象",
-    mbti_together: "同 MBTI 氣質",
-    mbti_mixed: "打散 MBTI 氣質",
-  };
-  const strategyLabel =
-    STRATEGY_LABEL[tournament.grouping_strategy] ?? tournament.grouping_strategy;
+  const strategyName = strategyLabel(tournament.grouping_strategy);
 
   return (
     <div className="flex flex-col gap-4">
@@ -113,7 +107,7 @@ export default async function TeamsPage() {
       <header>
         <h1 className="text-xl font-bold">分隊</h1>
         <p className="text-xs text-muted-foreground">
-          已確認 {activeCount} · 隊伍 {teams.length} · 策略 {strategyLabel} ·
+          已確認 {activeCount} · 隊伍 {teams.length} · 策略 {strategyName} ·
           設定 {numTeams} 隊
         </p>
       </header>

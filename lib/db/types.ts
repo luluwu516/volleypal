@@ -7,11 +7,20 @@
 import type { KnockoutRound, Source, Tier, TierOption } from "../tournamentFormat";
 
 export type TournamentMode = "classic" | "zodiac";
+/** Classification × mode (D14, D15, D23); lib/classifiers decomposes it. */
 export type GroupingStrategy =
+  | "balanced"
   | "zodiac_together"
   | "zodiac_mixed"
   | "mbti_together"
-  | "mbti_mixed";
+  | "mbti_mixed"
+  | "chinese_zodiac_together"
+  | "chinese_zodiac_mixed"
+  | "blood_type_together"
+  | "blood_type_mixed";
+export type BloodType = "A" | "B" | "O" | "AB";
+/** D8: who max_non_taiwanese applies to. */
+export type NonTaiwaneseScope = "none" | "tournament" | "team";
 export type ElementType = "fire" | "earth" | "air" | "water";
 export type MbtiTemperament = "NF" | "NT" | "SJ" | "SP";
 export type MbtiTypeCode =
@@ -104,6 +113,7 @@ export interface Tournament {
   group_stage_time_limit_min: number | null;
   max_active_participants: number;
   max_non_taiwanese: number;
+  non_taiwanese_scope: NonTaiwaneseScope;
   allow_player_broadcast: boolean;
   /** 2 or 4 (D11). */
   num_groups: number;
@@ -132,6 +142,8 @@ export interface Registration {
   position: PositionType;
   skill_level: number | null;
   mbti: MbtiTypeCode | null;
+  /** D23, optional on the form; null = didn't know or didn't answer. */
+  blood_type: BloodType | null;
   phone: string | null;
   email: string | null;
   is_taiwanese: boolean;

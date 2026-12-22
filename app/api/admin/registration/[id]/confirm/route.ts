@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { confirmBlockedByForeignQuota } from "@/lib/foreignQuota";
 import { getAdminSession } from "@/lib/auth/getSession";
 import { supabaseAdmin } from "@/lib/supabase/server";
 
@@ -59,7 +60,7 @@ export async function POST(
 
   const { data: tournament, error: tErr } = await db
     .from("tournaments")
-    .select("max_active_participants, max_non_taiwanese")
+    .select("max_active_participants, max_non_taiwanese, non_taiwanese_scope")
     .eq("id", reg.tournament_id)
     .maybeSingle();
   if (tErr || !tournament) {
@@ -94,7 +95,16 @@ export async function POST(
       { status: 400 },
     );
   }
-  if (!reg.is_taiwanese && nonTwCount >= tournament.max_non_taiwanese) {
+  // D8: only the tournament scope caps confirmation; a team-scope cap is
+  // enforced when teams are built, and "none" has no cap.
+  if (
+    confirmBlockedByForeignQuota(
+      tournament.non_taiwanese_scope,
+      tournament.max_non_taiwanese,
+      nonTwCount,
+      { isTaiwanese: reg.is_taiwanese },
+    )
+  ) {
     return NextResponse.json(
       {
         reason: "non_tw_quota_full",

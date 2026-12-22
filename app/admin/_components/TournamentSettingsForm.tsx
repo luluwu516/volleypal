@@ -3,10 +3,16 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import type { GroupingStrategy, Tournament } from "@/lib/db/types";
+import type { GroupingStrategy, NonTaiwaneseScope, Tournament } from "@/lib/db/types";
+import {
+  GROUPING_STRATEGIES,
+  strategyDescription,
+  strategyLabel,
+  strategyParts,
+  type ClassifierKey,
+} from "@/lib/classifiers";
 import {
   LATE_FINISH_MIN,
-  MIXED_COUNTERPART,
   TIERS,
   TierOptionsSchema,
   clampGroupRounds,
@@ -15,7 +21,6 @@ import {
   estimateDayEnd,
   refereeCoverage,
   teamCountOptions,
-  teamCountSupported,
   type Tier,
   type TierOption,
 } from "@/lib/tournamentFormat";
@@ -26,26 +31,20 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { OptionListEditor } from "@/components/admin/OptionListEditor";
 
-// Hints take the configured team count rather than spelling 8, which is the
-// whole point of the size setting. The two 同* strategies don't: they really
-// are 4 attributes × 2 halves and can't be anything else.
-const STRATEGY_OPTIONS: {
-  value: GroupingStrategy;
-  label: string;
-  hint: (numTeams: number) => string;
-}[] = [
-  { value: "zodiac_together", label: "同星座象", hint: () => "火/土/風/水 各成兩隊,固定 8 隊" },
-  { value: "zodiac_mixed", label: "打散各星座象", hint: (n) => `${n} 隊各自混合星座` },
-  { value: "mbti_together", label: "同 MBTI 氣質", hint: () => "NF/NT/SJ/SP 各成兩隊,固定 8 隊" },
-  { value: "mbti_mixed", label: "打散各 MBTI 氣質", hint: (n) => `${n} 隊各自混合氣質` },
-];
-
 interface Props {
   tournament: Tournament;
+  /** Active players lacking each classifier's data, for the strategy hint (D14). */
+  missingCounts: Record<ClassifierKey, number>;
+  activeCount: number;
   disabled?: boolean;
 }
 
-export function TournamentSettingsForm({ tournament, disabled = false }: Props) {
+export function TournamentSettingsForm({
+  tournament,
+  missingCounts,
+  activeCount,
+  disabled = false,
+}: Props) {
   const router = useRouter();
   const [name, setName] = useState(tournament.name);
   const [year, setYear] = useState(tournament.year);
@@ -76,6 +75,9 @@ export function TournamentSettingsForm({ tournament, disabled = false }: Props) 
   );
   const [maxActive, setMaxActive] = useState(tournament.max_active_participants);
   const [maxNonTw, setMaxNonTw] = useState(tournament.max_non_taiwanese);
+  const [nonTwScope, setNonTwScope] = useState<NonTaiwaneseScope>(
+    tournament.non_taiwanese_scope ?? "none",
+  );
   const [allowBroadcast, setAllowBroadcast] = useState(
     tournament.allow_player_broadcast,
   );
@@ -112,6 +114,7 @@ export function TournamentSettingsForm({ tournament, disabled = false }: Props) 
     groupTimeLimit !== (tournament.group_stage_time_limit_min ?? 0) ||
     maxActive !== tournament.max_active_participants ||
     maxNonTw !== tournament.max_non_taiwanese ||
+    nonTwScope !== (tournament.non_taiwanese_scope ?? "none") ||
     allowBroadcast !== tournament.allow_player_broadcast ||
     rulesUrl !== (tournament.rules_doc_url ?? "") ||
     regUrl !== (tournament.registration_form_url ?? "") ||
@@ -124,38 +127,19 @@ export function TournamentSettingsForm({ tournament, disabled = false }: Props) 
     dinnerAddress !== (tournament.dinner_venue_address ?? "") ||
     nearby !== (tournament.venue_nearby ?? "");
 
-  // Resizing can rule the current strategy out: 同星座象 is 4 attributes × 2
-  // halves, so it only ever makes 8 teams. Switch to its mixed counterpart
-  // rather than leaving a combination that would fail at 一鍵分隊 — same
-  // attribute, spread across the teams instead of shared within them. Toasted
-  // because silently changing a setting the admin chose is worse than the
-  // combination it prevents.
-  function changeNumTeams(n: number) {
-    setNumTeams(n);
-    if (!teamCountSupported(strategy, n)) {
-      const next = MIXED_COUNTERPART[strategy];
-      setStrategy(next);
-      const label =
-        STRATEGY_OPTIONS.find((o) => o.value === next)?.label ?? next;
-      toast.info(`分隊策略已改為「${label}」`, {
-        description: `原本的策略固定產生 8 隊,做不出 ${n} 隊。`,
-      });
-    }
-  }
-
   // The team-count options are multiples of the group count, so switching
   // groups snaps the count to the nearest one that splits evenly.
   function changeNumGroups(g: 2 | 4) {
     setNumGroups(g);
     const n = clampTeamCount(numTeams, g);
     if (n !== numTeams) {
-      changeNumTeams(n);
+      setNumTeams(n);
       toast.info(`隊伍數已改為 ${n} 隊`, { description: `${numTeams} 隊無法平均分成 ${g} 組。` });
     }
   }
 
   async function save() {
-    if (maxNonTw > maxActive) {
+    if (nonTwScope === "tournament" && maxNonTw > maxActive) {
       toast.error("非台灣配額不能超過總人數上限");
       return;
     }
@@ -178,6 +162,7 @@ export function TournamentSettingsForm({ tournament, disabled = false }: Props) 
           group_stage_time_limit_min: groupTimeLimit || null,
           max_active_participants: maxActive,
           max_non_taiwanese: maxNonTw,
+          non_taiwanese_scope: nonTwScope,
           allow_player_broadcast: allowBroadcast,
           rules_doc_url: rulesUrl || null,
           registration_form_url: regUrl || null,
@@ -247,7 +232,7 @@ export function TournamentSettingsForm({ tournament, disabled = false }: Props) 
         </div>
         <TournamentSizeSection
           numTeams={numTeams}
-          onNumTeams={changeNumTeams}
+          onNumTeams={setNumTeams}
           numGroups={numGroups}
           onNumGroups={changeNumGroups}
           groupRounds={groupRounds}
@@ -255,34 +240,15 @@ export function TournamentSettingsForm({ tournament, disabled = false }: Props) 
           tierSwitches={tierSwitches}
           onTierSwitches={setTierSwitches}
           tierOptionsInvalid={!tierOptionsParsed.success}
-          strategy={strategy}
         />
 
-        {/* After 賽事規模, not before: the strategy is constrained by the
-            team count, so the number it depends on should already be on
-            screen and the two should sit together. */}
-        <div>
-          <Label htmlFor="strategy">分隊策略</Label>
-          <select
-            id="strategy"
-            className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-            value={strategy}
-            onChange={(e) => setStrategy(e.target.value as GroupingStrategy)}
-          >
-            {STRATEGY_OPTIONS.map((o) => {
-              const usable = teamCountSupported(o.value, numTeams);
-              return (
-                <option key={o.value} value={o.value} disabled={!usable}>
-                  {o.label} · {o.hint(numTeams)}
-                  {usable ? "" : `（做不出 ${numTeams} 隊）`}
-                </option>
-              );
-            })}
-          </select>
-          <p className="text-[11px] text-muted-foreground mt-1">
-            決定「產生隊伍」按鈕背後的分組演算法。改動後下次生成才會套用。
-          </p>
-        </div>
+        <StrategyField
+          strategy={strategy}
+          onStrategy={setStrategy}
+          numTeams={numTeams}
+          missingCounts={missingCounts}
+          activeCount={activeCount}
+        />
 
         <div>
           <Label htmlFor="courts">場地數</Label>
@@ -348,19 +314,38 @@ export function TournamentSettingsForm({ tournament, disabled = false }: Props) 
               />
             </div>
             <div>
-              <Label htmlFor="maxNonTw">非台灣人上限</Label>
-              <Input
-                id="maxNonTw"
-                type="number"
-                min={0}
-                max={maxActive}
-                value={maxNonTw}
-                onChange={(e) => setMaxNonTw(Number(e.target.value))}
-              />
-              <p className="text-xs text-muted-foreground mt-1">
-                硬上限 — 超過就進候補,不管台灣人有沒有滿。台灣人補足剩下的名額。
-              </p>
+              <Label htmlFor="nonTwScope">非台灣人名額</Label>
+              <select
+                id="nonTwScope"
+                className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                value={nonTwScope}
+                onChange={(e) => setNonTwScope(e.target.value as NonTaiwaneseScope)}
+              >
+                <option value="none">不限</option>
+                <option value="tournament">整個賽事的上限</option>
+                <option value="team">每隊的上限</option>
+              </select>
             </div>
+            {nonTwScope !== "none" && (
+              <div>
+                <Label htmlFor="maxNonTw">
+                  {nonTwScope === "team" ? "每隊非台灣人上限" : "非台灣人上限"}
+                </Label>
+                <Input
+                  id="maxNonTw"
+                  type="number"
+                  min={0}
+                  max={maxActive}
+                  value={maxNonTw}
+                  onChange={(e) => setMaxNonTw(Number(e.target.value))}
+                />
+                <p className="text-xs text-muted-foreground mt-1">
+                  {nonTwScope === "team"
+                    ? "一鍵分隊時每隊最多排這麼多人，排不出來會告訴你原因。確認報名時不檢查。"
+                    : "硬上限 — 超過就進候補,不管台灣人有沒有滿。台灣人補足剩下的名額。"}
+                </p>
+              </div>
+            )}
           </div>
         </div>
 
@@ -595,7 +580,6 @@ function TournamentSizeSection({
   tierSwitches,
   onTierSwitches,
   tierOptionsInvalid,
-  strategy,
 }: {
   numTeams: number;
   onNumTeams: (n: number) => void;
@@ -606,7 +590,6 @@ function TournamentSizeSection({
   tierSwitches: TierSwitches;
   onTierSwitches: (s: TierSwitches) => void;
   tierOptionsInvalid: boolean;
-  strategy: GroupingStrategy;
 }) {
   // numTeams comes from teamCountOptions(numGroups), so this can't throw.
   const format = deriveFormat({
@@ -615,13 +598,6 @@ function TournamentSizeSection({
     groupRounds,
     tierOptions: fromTierSwitches(tierSwitches),
   });
-  // The *_together strategies bucket by 4 attributes and halve each bucket,
-  // so they're structurally 8 teams. Flag it here rather than letting 一鍵分隊
-  // fail later — that failure would land on match day.
-  const strategyClashes =
-    numTeams !== 8 &&
-    (strategy === "zodiac_together" || strategy === "mbti_together");
-
   const setTier = (tier: Tier, patch: Partial<TierSwitches[Tier]>) =>
     onTierSwitches({ ...tierSwitches, [tier]: { ...tierSwitches[tier], ...patch } });
 
@@ -733,13 +709,6 @@ function TournamentSizeSection({
         {tierOptionsInvalid && (
           <p className="text-xs text-amber-400">
             資料庫裡的分級選項格式不正確，目前以預設值（各級都打、都打季軍戰）顯示；儲存後會改正。
-          </p>
-        )}
-
-        {strategyClashes && (
-          <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
-            ⚠ 目前的分隊策略固定產生 8 隊,無法分成 {numTeams} 隊。
-            請把分隊策略改成「打散各星座象」或「打散各 MBTI 氣質」,否則一鍵分隊會失敗。
           </p>
         )}
 
@@ -856,4 +825,63 @@ function formatSpan(minutes: number): string {
   const m = minutes % 60;
   if (h === 0) return `${m} 分`;
   return m === 0 ? `${h} 小時` : `${h} 小時 ${m} 分`;
+}
+
+/**
+ * 分隊策略 (D14): every strategy works with any team count, so nothing is
+ * disabled. What the organizer needs to see instead is which field the
+ * strategy reads and how many confirmed players lack it — they become
+ * fill-ins (D23), which is fine for one or two and a reason to pick another
+ * strategy for a dozen.
+ */
+function StrategyField({
+  strategy,
+  onStrategy,
+  numTeams,
+  missingCounts,
+  activeCount,
+}: {
+  strategy: GroupingStrategy;
+  onStrategy: (s: GroupingStrategy) => void;
+  numTeams: number;
+  missingCounts: Record<ClassifierKey, number>;
+  activeCount: number;
+}) {
+  const { classifier } = strategyParts(strategy);
+  const missing = classifier ? missingCounts[classifier.key] : 0;
+  return (
+    <div>
+      <Label htmlFor="strategy">分隊策略</Label>
+      <select
+        id="strategy"
+        className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        value={strategy}
+        onChange={(e) => onStrategy(e.target.value as GroupingStrategy)}
+      >
+        {GROUPING_STRATEGIES.map((s) => (
+          <option key={s} value={s}>
+            {strategyLabel(s)}
+          </option>
+        ))}
+      </select>
+      <p className="text-[11px] text-muted-foreground mt-1">
+        {strategyDescription(strategy)}，分成 {numTeams} 隊。
+      </p>
+      {classifier ? (
+        <p
+          className={`text-[11px] mt-0.5 ${missing > 0 ? "text-amber-400" : "text-muted-foreground"}`}
+        >
+          需要：{classifier.fieldLabel}。正式名單 {activeCount} 人中
+          {missing > 0
+            ? ` ${missing} 人缺資料，會排在最後補到人數少的隊伍，並在分隊結果上標示。`
+            : "沒有人缺資料。"}
+        </p>
+      ) : (
+        <p className="text-[11px] text-muted-foreground mt-0.5">不需要生日、MBTI 或血型。</p>
+      )}
+      <p className="text-[11px] text-muted-foreground mt-0.5">
+        改動後下次「一鍵分隊」才會套用。
+      </p>
+    </div>
+  );
 }

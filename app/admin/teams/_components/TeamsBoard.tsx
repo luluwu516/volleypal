@@ -14,8 +14,13 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { elementFromBirthday } from "@/lib/zodiac";
-import { MBTI_TO_TEMPERAMENT } from "@/lib/mbti";
+import {
+  categoryIndex,
+  classifiableFromRegistration,
+  strategyParts,
+  type Classifier,
+} from "@/lib/classifiers";
+import { teamNote } from "@/lib/teamBalancer";
 import { useSkillStore } from "./SkillStore";
 
 const ELEMENT_DOT: Record<string, string> = {
@@ -45,27 +50,30 @@ interface Props {
   disabled?: boolean;
 }
 
-// Whether the strategy uses zodiac elements or MBTI temperaments to label
-// individual players (regardless of together/mixed).
-function attributeKind(strategy: GroupingStrategy): "element" | "temperament" {
-  return strategy === "mbti_together" || strategy === "mbti_mixed"
-    ? "temperament"
-    : "element";
-}
+// Chip colours by category position — every classifier has four categories
+// (火土風水, NF NT SJ SP, 水木火金局, A B O AB).
+const CATEGORY_CHIP = [
+  "bg-red-500/20 text-red-200",
+  "bg-amber-500/20 text-amber-200",
+  "bg-violet-500/20 text-violet-200",
+  "bg-cyan-500/20 text-cyan-200",
+];
 
-function playerAttribute(
+/** The player's category chip for the strategy's classifier; null for 均衡分隊. */
+function playerChip(
   reg: Registration,
-  kind: "element" | "temperament",
-): string | null {
-  if (kind === "element") {
-    if (!reg.birthday) return null;
-    try {
-      return elementFromBirthday(new Date(reg.birthday + "T12:00:00"));
-    } catch {
-      return null;
-    }
+  classifier: Classifier | null,
+): { label: string; className: string } | null {
+  if (!classifier) return null;
+  const p = classifiableFromRegistration(reg);
+  const i = categoryIndex(classifier, p);
+  if (i < 0) {
+    return { label: "缺", className: "bg-muted text-muted-foreground" };
   }
-  return reg.mbti ? MBTI_TO_TEMPERAMENT[reg.mbti] : null;
+  return {
+    label: classifier.label(classifier.categories[i]),
+    className: CATEGORY_CHIP[i % CATEGORY_CHIP.length],
+  };
 }
 
 function computeMetrics(members: Registration[]) {
@@ -85,7 +93,7 @@ export function TeamsBoard({
   disabled = false,
 }: Props) {
   const router = useRouter();
-  const kind = attributeKind(strategy);
+  const { classifier, mode } = strategyParts(strategy);
   // Ratings come through the shared store so re-rating a player in the roster
   // below moves this board's per-player Lv and team average on the same tap,
   // instead of waiting for a server round trip to carry the number up here.
@@ -118,7 +126,9 @@ export function TeamsBoard({
   const maxSize = teamSizes.length > 0 ? Math.max(...teamSizes) : 0;
   const minSize = teamSizes.length > 0 ? Math.min(...teamSizes) : 0;
   const diff = maxSize - minSize;
-  const imbalanced = teams.length > 0 && diff > 1;
+  // *_together may leave sizes 2 apart on purpose (D15) to keep categories
+  // whole; everything else evens out to within 1.
+  const imbalanced = teams.length > 0 && diff > (mode === "together" ? 2 : 1);
 
   async function move(registrationId: string, targetTeamId: string) {
     const prev = assignment.get(registrationId);
@@ -164,6 +174,12 @@ export function TeamsBoard({
       {teams.map((t) => {
         const teamMembers = membersByTeam.get(t.id) ?? [];
         const metrics = computeMetrics(teamMembers);
+        // Computed from who is on the team now, so a manual move shows up
+        // here at once (and nothing needs storing).
+        const note = teamNote(
+          strategy,
+          teamMembers.map(classifiableFromRegistration),
+        );
         return (
           <Card key={t.id}>
             <CardHeader>
@@ -207,6 +223,9 @@ export function TeamsBoard({
                   <span title="舉球員">🙌🏻 {metrics.setters}</span>
                 )}
               </div>
+              {note && (
+                <p className="text-xs text-amber-300/90">{note}</p>
+              )}
             </CardHeader>
             <CardContent className="pt-0">
               {teamMembers.length === 0 ? (
@@ -214,31 +233,20 @@ export function TeamsBoard({
               ) : (
                 <ul className="flex flex-col gap-1">
                   {teamMembers.map((m) => {
-                    const attr = playerAttribute(m, kind);
+                    const chip = playerChip(m, classifier);
                     return (
                       <li
                         key={m.id}
                         className="flex items-center justify-between text-sm border-t border-border/40 first:border-t-0 py-1.5"
                       >
                         <div className="flex items-center gap-2 min-w-0">
-                          {kind === "element" && attr && (
+                          {chip && (
                             <span
-                              className={`size-2 rounded-full shrink-0 ${ELEMENT_DOT[attr] ?? "bg-muted"}`}
-                              aria-label={attr}
-                              title={attr}
-                            />
+                              className={`shrink-0 rounded px-1 py-0.5 text-[10px] font-semibold ${chip.className}`}
+                            >
+                              {chip.label}
+                            </span>
                           )}
-                          {kind === "temperament" &&
-                            attr &&
-                            TEMPERAMENT_STYLE[attr] && (
-                              <span
-                                className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-semibold tracking-wider ${TEMPERAMENT_STYLE[attr].className}`}
-                                aria-label={attr}
-                                title={attr}
-                              >
-                                {TEMPERAMENT_STYLE[attr].label}
-                              </span>
-                            )}
                           <span className="font-medium truncate">{displayName(m)}</span>
                           {m.gender && (
                             <span className="text-xs text-muted-foreground shrink-0">

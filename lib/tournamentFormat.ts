@@ -14,42 +14,9 @@
  */
 
 import { z } from "zod";
-import type { GroupingStrategy } from "./db/types";
 
 export const MIN_TEAMS = 4;
 export const MAX_TEAMS = 16;
-
-/**
- * Grouping strategies that can only ever produce 8 teams.
- *
- * The `*_together` strategies bucket the roster into the 4 zodiac elements
- * (or 4 MBTI temperaments) and split each bucket in half, so the count is
- * 4 × 2 by construction. Asking one for 6 teams would mean abandoning the one
- * property it exists for — that teammates share an attribute — so there is no
- * sensible 6-team version of it, only a different strategy.
- */
-export const FIXED_EIGHT_STRATEGIES: readonly GroupingStrategy[] = [
-  "zodiac_together",
-  "mbti_together",
-];
-
-/** The strategy to fall back to when the team count rules one out. */
-export const MIXED_COUNTERPART: Record<GroupingStrategy, GroupingStrategy> = {
-  zodiac_together: "zodiac_mixed",
-  mbti_together: "mbti_mixed",
-  zodiac_mixed: "zodiac_mixed",
-  mbti_mixed: "mbti_mixed",
-};
-
-/** Whether a strategy can produce this many teams. */
-export function teamCountSupported(
-  strategy: GroupingStrategy,
-  teamCount: number,
-): boolean {
-  return FIXED_EIGHT_STRATEGIES.includes(strategy)
-    ? teamCount === 8
-    : teamCount >= 2;
-}
 
 /** Smallest team count for G groups: groups of at least 2, and MIN_TEAMS. */
 function minTeamsFor(numGroups: number): number {

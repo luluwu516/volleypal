@@ -11,9 +11,6 @@ import {
   maxConcurrentMatches,
   MIN_TEAMS,
   MAX_TEAMS,
-  teamCountSupported,
-  MIXED_COUNTERPART,
-  FIXED_EIGHT_STRATEGIES,
   deriveFormat,
   TierOptionsSchema,
   SourceSchema,
@@ -23,7 +20,6 @@ import {
   type Source,
 } from "../lib/tournamentFormat";
 import { buildFullSchedule, seedIntoGroups } from "../lib/scheduler";
-import type { GroupingStrategy } from "../lib/db/types";
 
 function scheduleFor(format: Format, numCourts: number) {
   return buildFullSchedule({
@@ -136,57 +132,6 @@ describe("refereeCoverage", () => {
     expect(refereeCoverage(6, 9).ok).toBe(true);
     // Groups of 4 genuinely can run three at once, hence the shortfall.
     expect(maxConcurrentMatches(8, 3)).toBe(3);
-  });
-});
-
-describe("grouping strategy vs team count", () => {
-  const ALL: GroupingStrategy[] = [
-    "zodiac_together",
-    "zodiac_mixed",
-    "mbti_together",
-    "mbti_mixed",
-  ];
-
-  it("只有 *_together 被綁在 8 隊", () => {
-    for (const n of teamCountOptions()) {
-      expect(teamCountSupported("zodiac_together", n)).toBe(n === 8);
-      expect(teamCountSupported("mbti_together", n)).toBe(n === 8);
-      expect(teamCountSupported("zodiac_mixed", n)).toBe(true);
-      expect(teamCountSupported("mbti_mixed", n)).toBe(true);
-    }
-  });
-
-  it("the fallback a resize picks always supports that size", () => {
-    // The settings screen switches strategy automatically when a resize rules
-    // the current one out. If a counterpart could itself be unsupported the
-    // switch would just move the failure, so this is the invariant that makes
-    // the auto-switch safe rather than merely convenient.
-    for (const strategy of ALL) {
-      for (const n of teamCountOptions()) {
-        expect(
-          teamCountSupported(MIXED_COUNTERPART[strategy], n),
-          `${strategy} → ${MIXED_COUNTERPART[strategy]} at ${n} teams`,
-        ).toBe(true);
-      }
-    }
-  });
-
-  it("the fallback keeps the attribute and is a no-op for mixed", () => {
-    // Switching 同星座象 → 打散各星座象 keeps grouping by zodiac and only
-    // changes whether teammates share an element; jumping to MBTI would
-    // silently discard what the admin actually chose.
-    expect(MIXED_COUNTERPART.zodiac_together).toBe("zodiac_mixed");
-    expect(MIXED_COUNTERPART.mbti_together).toBe("mbti_mixed");
-    expect(MIXED_COUNTERPART.zodiac_mixed).toBe("zodiac_mixed");
-    expect(MIXED_COUNTERPART.mbti_mixed).toBe("mbti_mixed");
-  });
-
-  it("FIXED_EIGHT_STRATEGIES and teamCountSupported agree", () => {
-    for (const strategy of ALL) {
-      expect(teamCountSupported(strategy, 6)).toBe(
-        !FIXED_EIGHT_STRATEGIES.includes(strategy),
-      );
-    }
   });
 });
 

@@ -53,7 +53,15 @@ describe("extractRegistration", () => {
       phone: "0900000000",
       is_taiwanese: true,
       asked_nationality: true,
+      blood_type: null,
     });
+  });
+
+  it("reads the optional blood type question (D23)", () => {
+    const r = extractRegistration({ ...fullForm, "血型 Blood type": ["AB 型"] });
+    expect(r.ok && r.fields.blood_type).toBe("AB");
+    const unsure = extractRegistration({ ...fullForm, 血型: ["不知道"] });
+    expect(unsure.ok && unsure.fields.blood_type).toBeNull();
   });
 
   it("turns a missing name into a review reason that lists the fields it saw", () => {
@@ -77,6 +85,12 @@ describe("registrationUpdatePatch", () => {
     const r = extractRegistration({ 姓名: ["王小明"], Email: ["a@b.c"] });
     if (!r.ok) throw new Error("expected ok");
     expect(registrationUpdatePatch(r.fields)).toEqual({ name: "王小明" });
+  });
+
+  it("carries a blood type only when one was given", () => {
+    const r = extractRegistration({ 姓名: ["A"], 血型: ["O"] });
+    if (!r.ok) throw new Error("expected ok");
+    expect(registrationUpdatePatch(r.fields).blood_type).toBe("O");
   });
 
   it("overwrites nationality only when the form asked", () => {

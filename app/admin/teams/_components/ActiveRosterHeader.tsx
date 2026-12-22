@@ -8,12 +8,20 @@ import type { Registration, Tournament } from "@/lib/db/types";
  * Colors ramp: neutral → amber at ≥80% → red at cap. Feedback happens purely
  * through the color; text stays static so admin doesn't have to hunt for a
  * changing badge to see saturation.
+ *
+ * The non-Taiwanese figure depends on what the cap applies to (D8): against
+ * the whole roster it's a fill gauge like the total; per team it's a limit
+ * on 一鍵分隊, not on signups, so the count stays neutral and the cap is
+ * shown as 每隊; with no cap it's just a count.
  */
 export function ActiveRosterHeader({
   tournament,
   registrations,
 }: {
-  tournament: Pick<Tournament, "max_active_participants" | "max_non_taiwanese">;
+  tournament: Pick<
+    Tournament,
+    "max_active_participants" | "max_non_taiwanese" | "non_taiwanese_scope"
+  >;
   registrations: Pick<Registration, "is_active" | "is_taiwanese">[];
 }) {
   const active = registrations.filter((r) => r.is_active);
@@ -41,9 +49,20 @@ export function ActiveRosterHeader({
         <span className="text-xs text-muted-foreground uppercase tracking-wider">
           非台灣
         </span>
-        <span className={`font-semibold tabular-nums ${capColor(nonTw, nonTwCap)}`}>
-          {nonTw}/{nonTwCap}
-        </span>
+        {tournament.non_taiwanese_scope === "tournament" ? (
+          <span className={`font-semibold tabular-nums ${capColor(nonTw, nonTwCap)}`}>
+            {nonTw}/{nonTwCap}
+          </span>
+        ) : (
+          <span className="font-semibold tabular-nums">
+            {nonTw}
+            {tournament.non_taiwanese_scope === "team" && (
+              <span className="ml-1 text-xs font-normal text-muted-foreground">
+                每隊 ≤ {nonTwCap}
+              </span>
+            )}
+          </span>
+        )}
       </div>
     </section>
   );

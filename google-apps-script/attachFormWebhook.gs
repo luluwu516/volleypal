@@ -22,6 +22,8 @@
  *   - 性別 / Gender
  *   - 國籍 / Nationality    (needed for the non-TW quota; missing → default TW)
  *   - 場上位置 / Position
+ *   - 血型 / Blood type     (optional, for the 血型 strategies; 「A型」「AB 型」
+ *                           「不知道」 all parse — anything else is stored as null)
  *   - MBTI, 電話, etc. (optional; the full response is kept in form_submissions)
  *
  * Setup on the existing form:
