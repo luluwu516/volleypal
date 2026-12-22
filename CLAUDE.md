@@ -130,11 +130,10 @@ public/sw.js, manifest.webmanifest, offline.html   PWA
 ## 權限與安全
 
 - **`proxy.ts`**：每個 request 產生 CSP nonce（`strict-dynamic`）；沒有 `volleypal_admin` cookie 的 `/admin/*` 直接導去登入。這裡只檢查 cookie 是否存在，真正的驗證在 Node runtime。
-- **後台 API 一律呼叫** [lib/auth/getSession.ts](lib/auth/getSession.ts) 的守門函式：
-  - `requireUnlockedAdmin()`：一般後台寫入，裁判模式（locked）時回 403
-  - `requireMatchScoringSession(matchId)`：計分，鎖定時只能操作被鎖定的那場
-  - `requireAdminSession()`：只要登入即可
-- **PIN 二次確認**（`PinConfirmDialog` + 後端再驗 PIN + rate limit）用在不可逆或影響大的操作：重新分隊（已有隊伍時）、重新產生賽程（已有賽程時）、刪除未配對 waiver、匯入備份，以及 v2 的隊伍報名「以新名單取代」（會刪除被移除隊員的報名）。新增這類操作時沿用同樣模式。**可以復原的操作不需要 PIN。**
+- **後台 API 都要經過** [lib/auth/getSession.ts](lib/auth/getSession.ts) 的 `getAdminSession()`（它也負責 D18 的「停用立即失效」）：
+  - **既有的 route** 都直接呼叫 `getAdminSession()`，自己檢查：沒有 `adminId` 回 401；一般後台寫入在 `sess.locked`（裁判模式）時回 403；計分 route 在鎖定時只允許被鎖定的那場（`sess.lockedMatchId`），其他場回 403
+  - 同一個檔案裡的 `requireUnlockedAdmin()`（一般寫入）、`requireMatchScoringSession(matchId)`（計分）、`requireAdminSession()`（只要登入）把上面的檢查包成函式，失敗時**拋出** `Response`（401 / 403）。Route handler 不會自動處理拋出的 `Response`，所以新 route 使用時要接住並回傳它：`try { sess = await requireUnlockedAdmin(); } catch (e) { if (e instanceof Response) return e; throw e; }`。目前只有隊伍審核的 route 這樣用（[roster/route.ts](app/api/admin/teams/[id]/roster/route.ts)）
+- **PIN 二次確認**（`PinConfirmDialog` + 後端再驗 PIN + rate limit）用在不可逆或影響大的操作：重新分隊（已有隊伍時）、重新產生賽程（已有賽程時）、刪除未配對 waiver、匯入備份，以及 v2 的隊伍報名「以新名單取代」（會刪除被移除隊員的報名）和「刪除隊伍」（會刪除全隊的報名）。新增這類操作時沿用同樣模式。**可以復原的操作不需要 PIN。**
 - **登入只輸入 PIN，沒有帳號名稱**：[lib/auth/pin.ts](lib/auth/pin.ts) 拿 PIN 逐一和每位 admin 的 hash 比對，第一個相符的就是登入者。所以 PIN 本身就是身分，**PIN 不得重複**。
 - **RLS**：anon key 只能讀 tournaments / matches / match_sets / announcements；teams / team_members 要到 `teams_public_at` 才能讀；registrations（個資）、admins、score_edits 完全不開放。所有寫入都走 API route + service role。
 - Session 24 小時過期（一個比賽日）。v1 的 session 只看 cookie，admin 被刪除後的 24 小時內仍可操作，v2 會修正。
@@ -442,7 +441,7 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 - 同一個 email 出現在兩隊：後送出的那筆被拒絕，列入待處理（`email_in_other_team`），不會悄悄移動
 - 技術分數、分隊策略、分隊看板的 UI 全部隱藏；`/admin/teams` 換成「隊伍審核」
 
-**D6、D7 報名表進件已實作**（`v2` 分支；確認隊伍、編輯名單、waiver 統計是下一步）：
+**D6、D7 報名表進件已實作**（`v2` 分支；隊伍審核見下一段）：
 - **隊伍報名表**：[google-apps-script/createCaptainTeamForm.gs](google-apps-script/createCaptainTeamForm.gs)。標題、說明、欄位組數（`MAX_PLAYERS`）都從 Script Properties 讀，檔案裡沒有任何盃賽專屬內容（D2）。每次送出 POST 一次，`form_type: "team_registration"`，附 `form_response_id` / `submitted_at`
 - **欄位**（2026-12 決定）：隊伍名稱；隊長姓名 / Email / 電話 / 性別 / 國籍；隊員 N 姓名 / Email / 性別 / 國籍。**隊長也算隊員**，計入人數。**每位隊員都要 email**。解析在 [lib/forms/teamForm.ts](lib/forms/teamForm.ts)，用「隊長」「隊員 N」前綴比對題目（不能用 `pick()` 的子字串比對，因為每位隊員都有姓名和 Email 題）
 - **寫入**：RPC `apply_team_submission()` 在一個交易內建立 `teams`、所有隊員的 `registrations`（`is_active = false`，確認隊伍時才改）和 `team_members`，並自動配對 email 相同、先簽的 waiver。檢查和寫入都在鎖住 tournament 列之後進行，兩筆同時送出也不會都通過。已撤銷 anon 的執行權限
@@ -456,9 +455,25 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
   - `missing_member_email`、`duplicate_email_in_roster`、`missing_name`（缺隊名、隊長姓名，或某格有資料但沒填姓名）、`wrong_form_for_mode`：都不寫入、不可套用
   - 檢查順序：表單格式 → 同一隊 → email 在別隊 → 寫入 → 人數
 - **模式不符**：個人模式的部署收到隊伍報名、或反過來，都列為 `wrong_form_for_mode`，不寫入
-- **個人模式的流程不碰隊伍模式**：一鍵分隊、取消分隊、個人確認、退回候補、在隊伍間移動球員，這些 API 在隊伍模式回 409（[lib/auth/individualModeOnly.ts](lib/auth/individualModeOnly.ts)）。`/admin/teams` 在隊伍模式只顯示：公開時間、待處理表單、未配對 waiver，以及唯讀的隊伍名單（人數不符的隊伍以琥珀色標示）
+- **個人模式的流程不碰隊伍模式**：一鍵分隊、取消分隊、個人確認、退回候補、在隊伍間移動球員，這些 API 在隊伍模式回 409（[lib/auth/individualModeOnly.ts](lib/auth/individualModeOnly.ts)）。`/admin/teams` 在隊伍模式是「隊伍審核」，見下一段
 - **設定頁**：報名方式、每隊人數上下限（隊伍模式才顯示），隊伍模式下隱藏分隊策略。報名方式的鎖定看 `registration_opens_at`（[lib/registrationMode.ts](lib/registrationMode.ts)；沒設定或還沒到就能切換，開始新一屆會清掉這個時間）。PATCH route 用資料庫裡的開始時間再擋一次，而且只擋「真的改變」（表單每次儲存都會送目前的模式）。下限大於上限時回 400
-- **隊伍模式的外籍名額**：確認隊伍時檢查，規則是 [lib/foreignQuota.ts](lib/foreignQuota.ts) 的 `teamConfirmForeignIssue()`（確認 UI 下一步做）：`tournament` 範圍 = 已確認隊伍的非台灣人 + 這隊的非台灣人 ≤ 上限，這隊沒有非台灣人時一律不擋；`team` 範圍 = 這隊的非台灣人 ≤ 上限
+- **隊伍模式的外籍名額**：確認隊伍時檢查，規則是 [lib/foreignQuota.ts](lib/foreignQuota.ts) 的 `teamConfirmForeignIssue()`：`tournament` 範圍 = 已確認隊伍的非台灣人 + 這隊的非台灣人 ≤ 上限，這隊沒有非台灣人時一律不擋；`team` 範圍 = 這隊的非台灣人 ≤ 上限
+
+**D7 隊伍審核已實作**（`v2` 分支）：
+- **畫面**（[TeamReviewBoard.tsx](app/admin/teams/_components/TeamReviewBoard.tsx)、[TeamReviewCard.tsx](app/admin/teams/_components/TeamReviewCard.tsx)）：每隊一張卡片，顯示隊名、隊長、人數（上下限之外標琥珀色）、非台灣人數、waiver 已簽 / 總人數（點開看誰沒簽）、是否已確認。未確認的在上、已確認的在下。waiver 未簽齊的隊伍另外列在琥珀色區塊，只提醒。未配對 waiver 的「配對到…」候選名單顯示隊名，也能用隊名搜尋
+- **規則**都在 [lib/teamReview.ts](lib/teamReview.ts)（純函式，`tests/teamReview.test.ts`）：
+  - 確認付款：人數在上下限之內 + 外籍名額（`teamConfirmForeignIssue()`）。確認後全隊 `is_active = true`，隊伍記錄 `confirmed_at` / `confirmed_by`
+  - 取消確認：不需要 PIN。已在賽程裡（未取消的比賽或裁判）的隊伍不能取消確認
+  - 新增隊員：不能超過上限；email 已在別隊（或沒有隊伍的報名）就擋下；同 email 的未配對 waiver 自動配對；已確認的隊伍新增的人直接是正式名單。**外籍名額不擋**，team 範圍超過時卡片琥珀色提醒（2026-12 決定）
+  - 移除隊員：一般確認對話框，不需要 PIN。刪除他的報名，waiver 改回未配對。可以低於下限（卡片標琥珀色）。**隊長不能移除，要先換隊長**（2026-12 決定）
+  - 改隊名：和其他隊同名（忽略大小寫和空白）就擋下，因為報名表的「同一隊」判斷靠隊名
+  - 刪除隊伍（退賽）：要 PIN + rate limit（`team-withdraw:<ip>`），刪除全隊報名，waiver 改回未配對。已在賽程裡的隊伍不能刪，要先把它的比賽改成取消、裁判換掉（2026-12 決定）
+- **防止同時操作**：API 是 `POST /api/admin/teams/[id]/roster`（`requireUnlockedAdmin()`）。請求帶畫面上看到的狀態（是否確認、隊員 id、隊名、隊長），和 `team_review_snapshot()` 讀到的不同就回 409。規則用這份 snapshot 判斷，再交給 RPC `edit_team()`：鎖住 tournament 列、重算 snapshot，一樣才寫入，否則回 409。所以兩支手機同時新增最後一個名額，只有一支成功。三個 RPC 都已撤銷 anon 的執行權限
+- 個人模式的舊 route（刪除報名、改隊名）在隊伍模式回 409，名單只能從這裡改
+- **賽程**（2026-12 決定）：
+  - 隊伍模式產生賽程只用已確認的隊伍，並把 `num_teams` 寫成已確認隊數；隊數不能平均分組時擋下並說明（`scheduleTeamCountIssue()`）。設定頁的隊伍數在隊伍模式改叫「預計隊數」，只用來估算結束時間
+  - 分組依「分組順序」蛇行：主辦在 `/admin/teams` 上下調整，或按「隨機抽籤」（伺服器端洗牌），存在 `teams.seed`（`POST /api/admin/teams/seeds`、RPC `set_team_seeds()`，已確認的隊伍集合變了就回 409）。確認時排到最後，取消確認時清空
+- **公開 `/teams`**：隊伍模式只顯示已確認的隊伍，不顯示分類標籤
 
 **D8. 外籍名額**：`foreign_quota_scope` 值為 `none`、`tournament` 或 `team`，搭配一個上限數字。
 - `tournament`：同 v1，確認個人時檢查整個賽事的人數

@@ -33,11 +33,14 @@ export function PendingWaiverList({
   open,
   archived,
   registrations,
+  teamNameOf = {},
   disabled = false,
 }: {
   open: Waiver[];
   archived: Waiver[];
   registrations: Registration[];
+  /** Team mode: registration id → team name, shown with each candidate. */
+  teamNameOf?: Record<string, string>;
   disabled?: boolean;
 }) {
   if (open.length === 0 && archived.length === 0) return null;
@@ -55,6 +58,7 @@ export function PendingWaiverList({
                 key={w.id}
                 waiver={w}
                 registrations={registrations}
+                teamNameOf={teamNameOf}
                 disabled={disabled}
               />
             ))}
@@ -75,6 +79,7 @@ export function PendingWaiverList({
                 key={w.id}
                 waiver={w}
                 registrations={registrations}
+                teamNameOf={teamNameOf}
                 disabled={disabled}
               />
             ))}
@@ -88,10 +93,12 @@ export function PendingWaiverList({
 function WaiverRow({
   waiver,
   registrations,
+  teamNameOf,
   disabled,
 }: {
   waiver: Waiver;
   registrations: Registration[];
+  teamNameOf: Record<string, string>;
   disabled: boolean;
 }) {
   const router = useRouter();
@@ -113,12 +120,14 @@ function WaiverRow({
         const email = (r.email ?? "").toLowerCase();
         const name = r.name.toLowerCase();
         const preferred = (r.preferred_name ?? "").toLowerCase();
+        const team = (teamNameOf[r.id] ?? "").toLowerCase();
         // Match against legal name, nickname, and email — admin might type
-        // "Alex" (nickname) or "Wang" (legal) for the same person.
-        return email.includes(q) || name.includes(q) || preferred.includes(q);
+        // "Alex" (nickname) or "Wang" (legal) for the same person — and, in
+        // team mode, the team name.
+        return email.includes(q) || name.includes(q) || preferred.includes(q) || team.includes(q);
       })
       .slice(0, 20);
-  }, [query, registrations, signedAt]);
+  }, [query, registrations, signedAt, teamNameOf]);
 
   async function act(body: WaiverAction, done: string) {
     setBusy(true);
@@ -219,6 +228,7 @@ function WaiverRow({
                             </p>
                             <p className="text-xs text-muted-foreground truncate">
                               {c.email ?? "(無 email)"}
+                              {teamNameOf[c.id] && ` · ${teamNameOf[c.id]}`}
                             </p>
                           </button>
                         </li>

@@ -19,7 +19,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { requireAdminPage } from "@/lib/auth/getSession";
 import { SubmissionReviewList } from "./_components/SubmissionReviewList";
-import { TeamModeRoster } from "./_components/TeamModeRoster";
+import { TeamReviewBoard } from "./_components/TeamReviewBoard";
 import { stuckCutoff } from "@/lib/forms/review";
 import { WaiverStoreProvider } from "./_components/WaiverStore";
 import { splitUnmatched } from "@/lib/waivers";
@@ -90,15 +90,19 @@ export default async function TeamsPage() {
       teams.map((t) => t.id),
     );
 
-  // Team mode (D6, D7): teams come from captains' forms. None of the
-  // individual flow applies — no skill ratings, no 一鍵分隊, no board — and
-  // the API refuses those actions too (refuseInTeamMode).
+  // Team mode (D6, D7): teams come from captains' forms and are reviewed as
+  // teams. None of the individual flow applies — no skill ratings, no 一鍵分隊,
+  // no board — and the API refuses those actions too (refuseInTeamMode).
   if (tournament.registration_mode === "team") {
+    const teamNameById = new Map(teams.map((t) => [t.id, t.name]));
+    const teamNameOf = Object.fromEntries(
+      (members ?? []).map((m) => [m.registration_id, teamNameById.get(m.team_id) ?? ""]),
+    );
     return (
       <div className="flex flex-col gap-4">
         {locked && <LockedBanner />}
         <header>
-          <h1 className="text-xl font-bold">隊伍</h1>
+          <h1 className="text-xl font-bold">隊伍審核</h1>
           <p className="text-xs text-muted-foreground">
             隊伍報名 · {teams.length} 隊 · 每隊 {tournament.min_team_size}–
             {tournament.max_team_size} 人
@@ -116,21 +120,23 @@ export default async function TeamsPage() {
             open={unmatchedWaivers.open}
             archived={unmatchedWaivers.archived}
             registrations={registrations}
+            teamNameOf={teamNameOf}
             disabled={locked}
           />
-        </WaiverStoreProvider>
-        <section>
-          <h2 className="text-xs font-semibold mb-2 text-muted-foreground uppercase tracking-wider">
-            隊伍名單
-          </h2>
-          <TeamModeRoster
+          <TeamReviewBoard
             teams={teams}
             registrations={registrations}
             members={members ?? []}
-            minTeamSize={tournament.min_team_size}
-            maxTeamSize={tournament.max_team_size}
+            settings={{
+              min: tournament.min_team_size,
+              max: tournament.max_team_size,
+              scope: tournament.non_taiwanese_scope,
+              maxForeign: tournament.max_non_taiwanese,
+            }}
+            numGroups={tournament.num_groups}
+            disabled={locked}
           />
-        </section>
+        </WaiverStoreProvider>
       </div>
     );
   }

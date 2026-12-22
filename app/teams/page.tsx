@@ -50,10 +50,14 @@ export default async function PublicTeamsPage({
     redirect("/");
   }
 
-  const [teams, registrations] = await Promise.all([
+  const [allTeams, registrations] = await Promise.all([
     listTeams(tournament.id),
     listRegistrations(tournament.id),
   ]);
+  // Team mode (D7): only teams whose payment is confirmed — an unconfirmed
+  // team may never play (2026-12 decision).
+  const teamMode = tournament.registration_mode === "team";
+  const teams = teamMode ? allTeams.filter((t) => t.confirmed_at !== null) : allTeams;
 
   const teamIds = teams.map((t) => t.id);
   const { data: members } =
@@ -92,8 +96,8 @@ export default async function PublicTeamsPage({
       {teams.length === 0 ? (
         <EmptyState
           glyph="🗂"
-          title="尚未分隊"
-          body="主辦還沒完成分隊,請稍後再回來。"
+          title={teamMode ? "還沒有確認的隊伍" : "尚未分隊"}
+          body={teamMode ? "主辦確認隊伍後會出現在這裡,請稍後再回來。" : "主辦還沒完成分隊,請稍後再回來。"}
           cta={{ href: "/", label: "回首頁" }}
         />
       ) : (
@@ -101,7 +105,9 @@ export default async function PublicTeamsPage({
           teams={teams}
           members={members ?? []}
           registrations={registrations}
-          strategy={tournament.grouping_strategy}
+          // The strategy's tags (火象, NF…) describe how teams were built;
+          // in team mode captains built them, so there are none.
+          strategy={teamMode ? null : tournament.grouping_strategy}
         />
       )}
 

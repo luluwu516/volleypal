@@ -276,6 +276,7 @@ export function TournamentSettingsForm({
           tierSwitches={tierSwitches}
           onTierSwitches={setTierSwitches}
           tierOptionsInvalid={!tierOptionsParsed.success}
+          teamMode={teamMode}
         />
 
         {/* Team mode has no team building: captains bring their rosters (D7). */}
@@ -623,7 +624,9 @@ function TournamentSizeSection({
   tierSwitches,
   onTierSwitches,
   tierOptionsInvalid,
+  teamMode,
 }: {
+  teamMode: boolean;
   numTeams: number;
   onNumTeams: (n: number) => void;
   numGroups: 2 | 4;
@@ -664,7 +667,9 @@ function TournamentSizeSection({
             </select>
           </div>
           <div>
-            <Label htmlFor="numteams">隊伍數</Label>
+            {/* Team mode schedules the confirmed teams, however many there
+                are (2026-12 decision); this only drives the estimate. */}
+            <Label htmlFor="numteams">{teamMode ? "預計隊數" : "隊伍數"}</Label>
             <select
               id="numteams"
               className={SELECT_CLASS}
@@ -755,10 +760,17 @@ function TournamentSizeSection({
           </p>
         )}
 
-        <p className="text-[11px] text-muted-foreground">
-          改隊伍數或分組後要重新「一鍵分隊」再「產生賽程」才會套用；只改各級開關的話重新產生賽程即可。
-          兩者都會清掉現有的隊伍或未完成的賽程。
-        </p>
+        {teamMode ? (
+          <p className="text-[11px] text-muted-foreground">
+            隊伍報名的賽程只排已確認付款的隊伍，隊數以產生賽程時的已確認隊數為準；這裡的預計隊數只用來估算結束時間。
+            改分組或各級開關後重新產生賽程才會套用，會清掉未完成的賽程。
+          </p>
+        ) : (
+          <p className="text-[11px] text-muted-foreground">
+            改隊伍數或分組後要重新「一鍵分隊」再「產生賽程」才會套用；只改各級開關的話重新產生賽程即可。
+            兩者都會清掉現有的隊伍或未完成的賽程。
+          </p>
+        )}
       </div>
     </div>
   );

@@ -27,12 +27,13 @@ export function PublicTeamRoster({
   teams: Team[];
   members: Member[];
   registrations: Registration[];
-  strategy: GroupingStrategy;
+  /** null = no tags (team mode: captains built the teams). */
+  strategy: GroupingStrategy | null;
 }) {
   // Blood type stays admin-only (2026-12 decision): unlike 星座 / MBTI / 生肖
   // it reads as health data, so under the 血型 strategies players get no tag
   // here at all.
-  const { classifier: strategyClassifier } = strategyParts(strategy);
+  const strategyClassifier = strategy ? strategyParts(strategy).classifier : null;
   const classifier = strategyClassifier?.key === "blood_type" ? null : strategyClassifier;
   const regById = new Map(registrations.map((r) => [r.id, r]));
   const membersByTeam = new Map<string, Registration[]>();

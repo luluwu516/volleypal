@@ -23,6 +23,8 @@ interface Props {
   teamCount: number;
   /** From the derived format; null when the settings make no format. */
   numTeams: number | null;
+  /** Team mode: why the confirmed teams can't be scheduled yet, if so. */
+  blockedReason?: string | null;
   /** tournaments.match_day_date ("YYYY-MM-DD"), if set. */
   matchDayDate: string | null;
   /** tournaments.day_starts_at ("HH:MM[:SS]"); null = 09:00. */
@@ -49,6 +51,7 @@ export function GenerateScheduleForm({
   existingCount,
   teamCount,
   numTeams,
+  blockedReason = null,
   matchDayDate,
   dayStartsAt,
   disabled = false,
@@ -106,6 +109,10 @@ export function GenerateScheduleForm({
     // Required count comes from the format, not a constant: a 6-team format
     // needs 6, and hardcoding 8 here blocked the emergency downsize at the
     // last step even though everything behind it supported it.
+    if (blockedReason) {
+      toast.error(blockedReason);
+      return;
+    }
     if (numTeams === null) {
       toast.error("賽事設定無法組成賽制，請先到賽事設定修正。");
       return;

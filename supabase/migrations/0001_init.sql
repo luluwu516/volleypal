@@ -159,7 +159,8 @@ create table tournaments (
   registration_opens_at timestamptz,
   registration_closes_at timestamptz,
   -- Individual mode: the cap on the active (confirmed) roster.
-  -- Team mode: unused — the cap is num_teams.
+  -- Team mode: unused. There is no cap on confirmed teams; the schedule
+  -- takes the confirmed teams and num_teams follows their count.
   max_active_participants smallint not null default 80
     check (max_active_participants > 0),
   -- Team mode (D7): roster size bounds, checked on confirm and on every
@@ -1142,6 +1143,196 @@ begin
 end;
 $$;
 revoke execute on function apply_team_submission(uuid, jsonb, boolean, boolean) from public, anon, authenticated;
+
+-- ============================================================================
+-- RPCs: team review (D7) — team_review_snapshot, edit_team, set_team_seeds
+-- ============================================================================
+--
+-- Team mode's roster is edited by admins only: confirm / unconfirm payment,
+-- add / remove members, rename, change captain, withdraw the whole team.
+-- The rules (size bounds, foreign quota, "not while scheduled", captain
+-- can't be removed) are decided in the app (lib/teamReview, tested there)
+-- from team_review_snapshot(). edit_team() takes that same snapshot back as
+-- p_expect, locks the tournament row, recomputes it, and writes only if
+-- nothing moved: two phones adding the last seat, or one confirming while
+-- the other removes a player, get 'stale' (409) instead of a roster past its
+-- bounds. Nothing about the rules lives here except what needs the lock
+-- itself: an email already registered elsewhere, and a duplicate team name.
+
+create function team_review_snapshot(p_team uuid) returns jsonb
+language sql stable as $$
+  select jsonb_build_object(
+    'team_id', t.id,
+    'name', t.name,
+    'captain', t.captain_registration_id,
+    'confirmed', t.confirmed_at is not null,
+    'members', coalesce((
+      select jsonb_agg(jsonb_build_object('id', r.id, 'is_taiwanese', r.is_taiwanese) order by r.id)
+      from team_members tm join registrations r on r.id = tm.registration_id
+      where tm.team_id = t.id), '[]'::jsonb),
+    'confirmed_foreign_elsewhere', (
+      select count(*)
+      from teams o
+      join team_members tm on tm.team_id = o.id
+      join registrations r on r.id = tm.registration_id
+      where o.tournament_id = t.tournament_id and o.id <> t.id
+        and o.confirmed_at is not null and not r.is_taiwanese),
+    'min', tr.min_team_size,
+    'max', tr.max_team_size,
+    'scope', tr.non_taiwanese_scope,
+    'max_foreign', tr.max_non_taiwanese,
+    -- A canceled match no longer needs the team: canceling its matches is
+    -- how an admin takes a scheduled team out.
+    'scheduled', exists (
+      select 1 from matches m
+      where m.status <> 'canceled'
+        and t.id in (m.team_a_id, m.team_b_id, m.referee_team_id)))
+  from teams t join tournaments tr on tr.id = t.tournament_id
+  where t.id = p_team
+$$;
+revoke execute on function team_review_snapshot(uuid) from public, anon, authenticated;
+
+-- p_action / p_args:
+--   confirm                         team + every member active; appended to
+--                                   the seed order
+--   unconfirm                       back to unconfirmed, members inactive
+--   add_member {name, email (lower-cased), phone, gender, is_taiwanese}
+--                                   active at once on a confirmed team (as
+--                                   when replacing a roster); unmatched
+--                                   waivers with that email attach
+--   remove_member {registration_id} registration deleted; its waivers go
+--                                   back to unmatched (waivers_clear_match)
+--   rename {name}                   refused if another team has the same
+--                                   name ignoring case and whitespace — the
+--                                   team form's duplicate check relies on it
+--   set_captain {registration_id}
+--   withdraw                        every member's registration and the team
+--                                   deleted (waivers unmatched, not deleted)
+--
+-- Returns {"status": "ok" | "stale" | "refused", "message", "waivers_linked"}.
+create function edit_team(
+  p_team uuid,
+  p_action text,
+  p_args jsonb,
+  p_admin uuid,
+  p_expect jsonb
+) returns jsonb
+language plpgsql as $$
+declare
+  v_tournament uuid;
+  v_snap jsonb;
+  v_confirmed boolean;
+  v_reg uuid;
+  v_where text;
+  v_linked int := 0;
+begin
+  select tournament_id into v_tournament from teams where id = p_team;
+  if v_tournament is null then
+    return jsonb_build_object('status', 'stale');
+  end if;
+  perform 1 from tournaments where id = v_tournament for update;
+
+  v_snap := team_review_snapshot(p_team);
+  if v_snap is distinct from p_expect then
+    return jsonb_build_object('status', 'stale');
+  end if;
+  v_confirmed := (v_snap->>'confirmed')::boolean;
+
+  case p_action
+  when 'confirm' then
+    update teams
+       set confirmed_at = now(), confirmed_by = p_admin,
+           seed = coalesce((select max(seed) from teams
+                            where tournament_id = v_tournament and confirmed_at is not null), 0) + 1
+     where id = p_team;
+    update registrations set is_active = true
+     where id in (select registration_id from team_members where team_id = p_team);
+
+  when 'unconfirm' then
+    update teams set confirmed_at = null, confirmed_by = null, seed = null where id = p_team;
+    update registrations set is_active = false
+     where id in (select registration_id from team_members where team_id = p_team);
+
+  when 'add_member' then
+    select r.email || '（' || r.name || '）已經在'
+             || coalesce('「' || t.name || '」', '沒有隊伍的報名') || '裡'
+      into v_where
+    from registrations r
+    left join team_members tm on tm.registration_id = r.id
+    left join teams t on t.id = tm.team_id
+    where r.tournament_id = v_tournament and r.email = p_args->>'email'
+    limit 1;
+    if v_where is not null then
+      return jsonb_build_object('status', 'refused',
+        'message', v_where || '，要先從原本的隊伍移除');
+    end if;
+    insert into registrations (tournament_id, name, email, phone, gender, is_taiwanese, is_active)
+    values (v_tournament, btrim(p_args->>'name'), p_args->>'email', nullif(btrim(p_args->>'phone'), ''),
+            (p_args->>'gender')::gender_type, (p_args->>'is_taiwanese')::boolean, v_confirmed)
+    returning id into v_reg;
+    insert into team_members (team_id, registration_id) values (p_team, v_reg);
+    with linked as (
+      update waivers
+         set registration_id = v_reg, match_method = 'auto_email', matched_at = now()
+       where tournament_id = v_tournament and email = p_args->>'email'
+         and registration_id is null and archived_at is null
+      returning id
+    )
+    select count(*) into v_linked from linked;
+
+  when 'remove_member' then
+    delete from registrations
+     where id = (p_args->>'registration_id')::uuid
+       and id in (select registration_id from team_members where team_id = p_team);
+
+  when 'rename' then
+    if exists (
+      select 1 from teams
+      where tournament_id = v_tournament and id <> p_team
+        and lower(regexp_replace(name, '\s', '', 'g'))
+            = lower(regexp_replace(p_args->>'name', '\s', '', 'g'))) then
+      return jsonb_build_object('status', 'refused',
+        'message', '已經有同名的隊伍（不分大小寫和空白），請換一個隊名');
+    end if;
+    update teams set name = btrim(p_args->>'name') where id = p_team;
+
+  when 'set_captain' then
+    update teams set captain_registration_id = (p_args->>'registration_id')::uuid where id = p_team;
+
+  when 'withdraw' then
+    delete from registrations
+     where id in (select registration_id from team_members where team_id = p_team);
+    delete from teams where id = p_team;
+
+  else
+    raise exception 'unknown action %', p_action;
+  end case;
+
+  return jsonb_build_object('status', 'ok', 'waivers_linked', v_linked);
+end;
+$$;
+revoke execute on function edit_team(uuid, text, jsonb, uuid, jsonb) from public, anon, authenticated;
+
+-- The seed order the schedule snake-drafts confirmed teams by (team mode has
+-- no skill ratings; the admin orders teams or draws lots). p_ids must be
+-- exactly the confirmed teams, or another phone confirmed / unconfirmed one
+-- in between → 'stale'.
+create function set_team_seeds(p_tournament uuid, p_ids uuid[]) returns jsonb
+language plpgsql as $$
+begin
+  perform 1 from tournaments where id = p_tournament for update;
+  if (select array_agg(id order by id) from teams
+      where tournament_id = p_tournament and confirmed_at is not null)
+     is distinct from (select array_agg(x order by x) from unnest(p_ids) x) then
+    return jsonb_build_object('status', 'stale');
+  end if;
+  update teams t set seed = o.ord
+    from unnest(p_ids) with ordinality as o(id, ord)
+   where t.id = o.id;
+  return jsonb_build_object('status', 'ok');
+end;
+$$;
+revoke execute on function set_team_seeds(uuid, uuid[]) from public, anon, authenticated;
 
 -- ============================================================================
 -- RPC: bump_match_score

@@ -139,7 +139,7 @@ export function RegistrationNameCell({
  * registration's, since that mismatch is exactly what an admin checks when
  * a match looks wrong.
  */
-function WaiverDetail({
+export function WaiverDetail({
   waiver: w,
   registration: r,
   disabled,

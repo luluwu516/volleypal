@@ -6,6 +6,7 @@ import { buildFullSchedule, seedIntoGroups } from "@/lib/scheduler";
 import { deriveFormat, TierOptionsSchema } from "@/lib/tournamentFormat";
 import { findAdminByPin } from "@/lib/auth/pin";
 import { tryRateLimit, clientIp } from "@/lib/rateLimit";
+import { confirmedSeedOrder, scheduleTeamCountIssue } from "@/lib/teamReview";
 
 const Body = z.object({
   tournamentId: z.string().uuid(),
@@ -56,13 +57,34 @@ export async function POST(req: Request) {
   // choices persist across regens; the bracket is derived from them.
   const { data: tournamentRow, error: trErr } = await db
     .from("tournaments")
-    .select("num_teams, num_groups, group_rounds, tier_options")
+    .select("num_teams, num_groups, group_rounds, tier_options, registration_mode")
     .eq("id", body.tournamentId)
     .maybeSingle();
   if (trErr) throw trErr;
   if (!tournamentRow) {
     return NextResponse.json({ error: "找不到賽事" }, { status: 404 });
   }
+  // Team mode (D7): the schedule is the confirmed teams, in the admin's
+  // seed order, and the team count follows them (2026-12 decision) — the
+  // settings' count is only an estimate there. Unconfirmed teams may never
+  // pay, so they stay out.
+  const teamMode = tournamentRow.registration_mode === "team";
+  let teamIdsBySeed: string[] | null = null;
+  if (teamMode) {
+    const { data: teamRows, error: tmErr } = await db
+      .from("teams")
+      .select("id, name, seed, confirmed_at, created_at")
+      .eq("tournament_id", body.tournamentId);
+    if (tmErr) throw tmErr;
+    const confirmed = confirmedSeedOrder(teamRows ?? []);
+    const issue = scheduleTeamCountIssue(confirmed.length, tournamentRow.num_groups);
+    if (issue) {
+      return NextResponse.json({ error: issue }, { status: 400 });
+    }
+    teamIdsBySeed = confirmed.map((t) => t.id);
+    tournamentRow.num_teams = confirmed.length;
+  }
+
   const tierOptions = TierOptionsSchema.safeParse(tournamentRow.tier_options ?? []);
   if (!tierOptions.success) {
     return NextResponse.json(
@@ -85,11 +107,13 @@ export async function POST(req: Request) {
     );
   }
 
-  const { data: teams, error: tErr } = await db
-    .from("teams")
-    .select("id, seed")
-    .eq("tournament_id", body.tournamentId)
-    .order("seed", { ascending: true, nullsFirst: false });
+  const { data: teams, error: tErr } = teamIdsBySeed
+    ? { data: teamIdsBySeed.map((id) => ({ id })), error: null }
+    : await db
+        .from("teams")
+        .select("id, seed")
+        .eq("tournament_id", body.tournamentId)
+        .order("seed", { ascending: true, nullsFirst: false });
   if (tErr) throw tErr;
   if (!teams || teams.length !== format.numTeams) {
     return NextResponse.json(
@@ -146,6 +170,7 @@ export async function POST(req: Request) {
     .update({
       num_courts: body.numCourts,
       match_duration_min: body.matchDurationMin,
+      ...(teamMode ? { num_teams: format.numTeams } : {}),
     })
     .eq("id", body.tournamentId);
 

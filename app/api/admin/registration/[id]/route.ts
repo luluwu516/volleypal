@@ -4,6 +4,7 @@ import { getAdminSession } from "@/lib/auth/getSession";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { findAdminByPin } from "@/lib/auth/pin";
 import { tryRateLimit, clientIp } from "@/lib/rateLimit";
+import { refuseInTeamMode } from "@/lib/auth/individualModeOnly";
 
 const PatchBody = z.object({
   skill_level: z.number().int().min(1).max(10).nullable(),
@@ -49,6 +50,10 @@ export async function DELETE(
   if (sess.locked) {
     return NextResponse.json({ error: "locked" }, { status: 403 });
   }
+  // Team mode removes members through the team review route, which keeps
+  // the captain and checks the team as a whole.
+  const teamMode = await refuseInTeamMode();
+  if (teamMode) return teamMode;
   const { id } = await params;
   const body = DeleteBody.parse(await req.json());
   if (!(await tryRateLimit(`reg-delete:${clientIp(req)}`, 5, 60))) {
