@@ -1,233 +1,197 @@
-# VolleyPal — Google Apps Script helpers
+# VolleyPal：Google 表單串接說明
 
-Every submission from a Google Form reaches VolleyPal via `/api/form-webhook`.
-Apps Script is the glue: an `onFormSubmit` trigger POSTs each response as
-JSON with a bearer secret.
+Google 表單每收到一筆回應，就由 Apps Script 的 `onFormSubmit` trigger 把內容以 JSON 送到 VolleyPal 的 `/api/form-webhook`，並附上共用密鑰。這個資料夾裡的腳本就是負責這件事。
 
-## Files
+主辦可以用這裡的腳本**建立新表單**，也可以把腳本**接到自己原本就有的表單**上。使用自己的表單時，請先看〈[使用自己的表單](#使用自己的表單必要條件)〉，確認表單符合必要條件。
 
-| File | Purpose |
-|------|---------|
-| [createForm.gs](createForm.gs) | Builds the canonical individual-registration form + attaches the webhook. Run once per tournament. Sends `form_type: "registration"` (default). |
-| [createCaptainTeamForm.gs](createCaptainTeamForm.gs) | Builds the **team** registration form (隊伍報名, the captain registers the whole team) + attaches the webhook. One POST per submission with `form_type: "team_registration"`. For tournaments whose 報名方式 is 隊伍報名. |
-| [attachFormWebhook.gs](attachFormWebhook.gs) | Drop-in for attaching the registration webhook to a form that already exists (imported from last year, built by a co-organizer, etc.). Sends `form_type: "registration"`. |
-| [createWaiverForm.gs](createWaiverForm.gs) | Builds a canonical waiver form when the venue does NOT supply one. Sends `form_type: "waiver"`. |
-| [attachWaiverWebhook.gs](attachWaiverWebhook.gs) | Drop-in for attaching the waiver webhook to a form the venue supplied. **Most common waiver-side flow.** |
+## 檔案
 
-All five are self-contained — paste one into a new Apps Script project (or
-into a form's bound script), set Script Properties, run the installer.
+| 檔案 | 用途 |
+|------|------|
+| [createForm.gs](createForm.gs) | 建立**個人報名**表單並接上 webhook。送出 `form_type: "registration"`。**注意：題目和說明目前是 2026 南加盃賽的內容，也沒有 MBTI、血型題目，使用前要先修改檔案開頭的 `FORM_TITLE`、`FORM_DESCRIPTION` 和題目。** |
+| [createCaptainTeamForm.gs](createCaptainTeamForm.gs) | 建立**隊伍報名**表單（隊長代表整隊填寫）並接上 webhook。送出 `form_type: "team_registration"`。檔案裡沒有任何盃賽專屬內容，標題和說明都從 Script Properties 讀取。 |
+| [attachFormWebhook.gs](attachFormWebhook.gs) | 把 webhook 接到**已經存在的個人報名表單**（去年的表單、協辦人做的表單等）。送出 `form_type: "registration"`。 |
+| [createWaiverForm.gs](createWaiverForm.gs) | 場地沒有提供 waiver 時，建立一份 waiver 表單。送出 `form_type: "waiver"`。 |
+| [attachWaiverWebhook.gs](attachWaiverWebhook.gs) | 把 webhook 接到**場地提供的 waiver 表單**。這是最常見的 waiver 做法。 |
 
-Which registration script to use follows the tournament's 報名方式 (VolleyPal
-→ 賽事設定). A form of the wrong kind still reaches the server, but the
-submission is not applied — it waits in 「待處理表單」 as 表單類型與賽事不符.
+每個腳本都是獨立的：貼進一個新的 Apps Script 專案（或表單內建的腳本編輯器），設定 Script Properties，再執行安裝函式即可。
 
-## Script Properties (every script needs these)
+要用哪一種報名表，取決於 VolleyPal「賽事設定 → 報名方式」。表單類型和報名方式不符時，資料仍會送到伺服器，但不會寫入名單，而是留在「待處理表單」，原因是「表單類型與賽事不符」。
 
-Set these once per Apps Script project via `File → Project properties → Script properties`:
+## Script Properties（每個腳本都需要）
+
+在 Apps Script 編輯器左側的「專案設定」（齒輪圖示）→「指令碼屬性」新增：
 
 ```
-SUPABASE_WEBHOOK_URL = https://<your-app>.vercel.app/api/form-webhook
-SHARED_SECRET        = <matches FORM_WEBHOOK_SHARED_SECRET in Vercel env>
-TOURNAMENT_ID        = <uuid of the current tournaments row in Supabase>
+SUPABASE_WEBHOOK_URL = https://<網站網址>/api/form-webhook
+SHARED_SECRET        = <和 Vercel 環境變數 FORM_WEBHOOK_SHARED_SECRET 相同的值>
+TOURNAMENT_ID        = <賽事 id，見下方說明>
 ```
 
-`SHARED_SECRET` must exactly match the `FORM_WEBHOOK_SHARED_SECRET` env var
-in Vercel — the webhook rejects any bearer that doesn't `timingSafeEqual`.
-The webhook now uses two form types multiplexed onto one endpoint, so the
-URL and secret are the same for the registration form and the waiver form.
+- `SHARED_SECRET` 必須和 Vercel 的 `FORM_WEBHOOK_SHARED_SECRET` **完全相同**，否則 webhook 會拒絕。
+- 報名表和 waiver 表用**同一個網址和同一個密鑰**，伺服器靠 `form_type` 分辨。
+- `TOURNAMENT_ID`：v2 的伺服器**不使用**這個值，一律使用該網站唯一的賽事（每個盃賽各自一個網站，見 CLAUDE.md D1、D2）。但舊的腳本仍要求它有值，可以填 Supabase `tournaments` 表那一筆的 `id`。填錯不會影響進件，只會在伺服器記錄留下一行警告。`createCaptainTeamForm.gs` 不需要這個屬性。
 
-For catching submissions a trigger missed, see
-[Reconciliation](#reconciliation-the-service-account-d9) at the end.
+漏單的補救方式見最後的〈[對帳](#對帳service-accountd9)〉。
 
-## Typical setup for a new tournament
+## 新盃賽的設定流程
 
-**Team registration (報名方式 = 隊伍報名)** — instead of step 1 or 2 below:
+### 隊伍報名（報名方式 = 隊伍報名）
 
-- Copy `createCaptainTeamForm.gs` into a new standalone Apps Script project.
-- Set the three Script Properties above, plus:
-  ```
-  FORM_TITLE       = the form's title (the tournament's name and year)
-  FORM_DESCRIPTION = optional: rules, fees, deadline — shown at the top
-  MAX_PLAYERS      = member slots including the captain; use the
-                     每隊人數上限 from VolleyPal's settings (default 12)
-  ```
-  Nothing about a particular tournament is written in the script itself.
-- Run `createCaptainTeamForm`. The Execution log prints the form URL.
-- The captain counts as a member, and every member needs an email (it's what
-  waivers are matched on). Each submission creates the team and all its
-  members at once, or nothing. Every player still signs the waiver form
-  (step 3 or 4) with the same email.
-- What lands in 「待處理表單」 instead of creating a team:
-  - 同一隊重複送出 — same team name (ignoring case and spaces) or same captain
-    email as an existing team. 「以新名單取代」 replaces that team's roster:
-    players on both lists keep their registration and waiver; new players are
-    added; players no longer listed are removed, and their waivers go back to
-    「未配對 waiver」 rather than being deleted.
-  - 隊員已在別隊 — a member's email is already registered on another team.
-    Take them off that team first, then ask the captain to submit again.
-  - 隊員缺少 email / 名單內 email 重複 / 缺少姓名 — fix with the captain and
-    have them resubmit.
-  - 隊伍人數不符 — the team IS created; the roster is outside the 每隊人數
-    bounds. Fix the roster, then mark the item done.
+1. 把 `createCaptainTeamForm.gs` 貼進一個新的 Apps Script 專案。
+2. 設定上面的 `SUPABASE_WEBHOOK_URL`、`SHARED_SECRET`，再加上：
+   ```
+   FORM_TITLE       = 表單標題（盃賽名稱和年份）
+   FORM_DESCRIPTION = 選填：規則、費用、截止日，顯示在表單最上方
+   MAX_PLAYERS      = 隊員欄位組數（含隊長），填 VolleyPal 設定頁的「每隊人數上限」（預設 12）
+   ```
+3. 執行 `createCaptainTeamForm`。執行記錄會印出表單網址、編輯網址和回應試算表網址。
+4. 隊長也算一位隊員。**每位隊員都要填 email**，waiver 靠 email 配對。每筆送出會一次建立整隊和所有隊員；只要有一處不對，就整筆都不寫入。
+5. 每位隊員仍要用**同一個 email** 填 waiver 表單（見下面的 waiver 段落）。
 
-1. **Registration form — you're creating one (VolleyPal-authored)**:
-   - Copy `createForm.gs` into a new standalone Apps Script project.
-   - Set the three Script Properties above.
-   - Run `createVolleyPalForm`. The Execution log prints the public URL to
-     share with participants and installs the trigger.
+以下情況不會建立隊伍，而是列進「待處理表單」：
 
-2. **Registration form — you already have one**:
-   - Open the existing form.
-   - `擴充功能 → Apps Script`.
-   - Paste `attachFormWebhook.gs`.
-   - Set the three Script Properties.
-   - Run `installTrigger`. Approve the permission prompt on first run.
-   - Verify field titles include `email` (any language) so the waiver-match
-     key exists; also `國籍 / nationality` if you want the 10 non-TW quota
-     to work — missing nationality defaults everyone to TW.
+- **同一隊重複送出**：隊名（不分大小寫和空白）或隊長 email 和現有隊伍相同。按「以新名單取代」並輸入 PIN，會用新名單取代原本的名單：兩份名單都有的人保留報名和 waiver；新名單才有的人新增；舊名單才有的人移除，他們的 waiver 改回「未配對 waiver」，不會被刪除。
+- **隊員已在別隊**：某位隊員的 email 已經在另一隊。先把他從原本的隊伍移除，再請隊長重新送出。
+- **隊員缺少 email／名單內 email 重複／缺少姓名**：和隊長確認後請他重新送出。
+- **隊伍人數不符**：這種情況**會**建立隊伍，只是人數超出設定的上下限。在隊伍審核畫面調整名單後，把這筆標成「已手動處理」。
 
-3. **Waiver form — venue supplies it (common case)**:
-   - Open the venue's Google Form.
-   - `擴充功能 → Apps Script` (opens a script bound to that form).
-   - Paste `attachWaiverWebhook.gs`.
-   - Set the three Script Properties.
-   - Run `installTrigger`. Approve the permission prompt on first run.
-   - Confirm the form asks for **email** — the webhook matches waivers to
-     registrations by email. If the form only asks for a name, ask the venue
-     to add an email question (or every waiver lands unmatched in 「未配對
-     waiver」 for admin to match by hand).
+### 個人報名（報名方式 = 個人報名）
 
-4. **Waiver form — you're creating one**:
-   - Copy `createWaiverForm.gs` into a new standalone Apps Script project.
-   - Set the three Script Properties.
-   - Edit `WAIVER_TEXT` at the top of the file to reflect the actual waiver.
-   - Run `createVolleyPalWaiverForm`. Share the public URL alongside the
-     registration form URL.
+**用腳本建立新表單：**
+1. 修改 `createForm.gs` 開頭的標題、說明和題目（見上方表格的注意事項）。
+2. 貼進新的 Apps Script 專案，設定三個 Script Properties。
+3. 執行 `createVolleyPalForm`。執行記錄會印出公開網址，trigger 也會自動安裝。
 
-## Name convention (important)
+**使用自己的表單：**
+1. 先確認表單符合〈[使用自己的表單](#使用自己的表單必要條件)〉的條件。
+2. 打開表單 →「擴充功能」→「Apps Script」。
+3. 貼上 `attachFormWebhook.gs`，設定三個 Script Properties。
+4. 執行 `installTrigger`，第一次執行時同意授權。
+5. 執行 `testOnFormSubmit` 試送一筆，確認後台「待處理表單」或報名名單有收到（見〈[不實際填表的測試](#不實際填表的測試)〉）。
 
-Southern California players routinely go by an English nickname (e.g. Wang
-Xiaoming → "Alex") that a venue-supplied waiver form has no chance of
-matching. To keep waiver ↔ registration matching reliable:
+### Waiver
 
-- **姓名 / Legal Name** — the passport English romanisation, or the Chinese
-  full name. Ask players to write the SAME name on the waiver form. This is
-  the fallback matching key when email is missing / mistyped.
-- **暱稱 / Preferred Name** — optional. What admins and other players call
-  them day-to-day. Shown everywhere in the admin/public UIs; the legal name
-  is one tap away in the details popover.
+**場地提供的表單（最常見）：**
+1. 打開場地的 Google 表單 →「擴充功能」→「Apps Script」。
+2. 貼上 `attachWaiverWebhook.gs`，設定三個 Script Properties。
+3. 執行 `installTrigger`，第一次執行時同意授權。
+4. 確認表單**有問 email**。webhook 靠 email 把 waiver 配對到報名者。只問姓名的話，每一筆 waiver 都會進「未配對 waiver」，要主辦逐筆手動配對；可以請場地加一題 email。
 
-The webhook accepts `preferred_name`, `preferred name`, `暱稱`, `常用稱呼`,
-`nickname`, or `英文名` as the question title for the nickname column
-(case-insensitive substring match), so existing forms just need to add an
-optional question with any of those titles.
+**自己建立：**
+1. 把 `createWaiverForm.gs` 貼進新的 Apps Script 專案，設定三個 Script Properties。
+2. 修改檔案開頭的 `WAIVER_TEXT`，改成實際的 waiver 內容。
+3. 執行 `createVolleyPalWaiverForm`，把公開網址和報名表網址一起發給球員。
 
-## How form matching works
+## 使用自己的表單：必要條件
 
-- Every POST is first stored as-is in `form_submissions`, then processed.
-  Anything the webhook can't apply on its own (missing name, a possible
-  duplicate, an unparseable body) stays there as a review item in
-  `/admin/teams` → 「待處理表單」 — nothing is dropped. Retries of the same
-  Google response (`form_response_id`) are recognised and ignored.
-- Registration → inserts / updates a `registrations` row keyed by
-  `(tournament_id, email)`, email lower-cased.
-- Team registration → creates `teams`, a `registrations` row per member and
-  the `team_members` rows in one transaction (see the team section above).
-- Waiver → always creates a `waivers` row. If a registration has the same
-  email it's matched to it; otherwise it shows in 「未配對 waiver」 for admin
-  to match by hand. A waiver that arrives before its registration is
-  matched automatically when the registration comes in.
-- Admin confirms payment (`/admin/teams` → 候補 tab → 確認 button) →
-  registrant moves onto the active roster, subject to the total cap and
-  the non-Taiwanese sub-cap.
+VolleyPal 依**題目標題**找答案：只要標題**包含**某個關鍵字（不分大小寫），就當成那個欄位。所以題目可以用中文或英文，也可以有補充文字，例如「國籍 (非台灣人僅接受前十位)」。
 
-## Smoke testing without a live submission
+### 個人報名表
 
-Each script includes a `testOnFormSubmit` function that POSTs a mocked
-event. Select it in the Apps Script editor and click Run. Check:
+| 欄位 | 必要性 | 標題要包含（任一） | 答案格式 |
+|------|------|------|------|
+| 姓名 | **必要**，沒有會進「待處理表單」 | `姓名`、`name` | 請球員填和 waiver 上**相同**的名字 |
+| Email | **必要**（waiver 配對、重複報名判斷都靠它） | `email`、`e-mail`、`電子郵件`、`電子信箱` | 也可以改用 Google 表單內建的「收集電子郵件地址」 |
+| 國籍 | 有外籍名額時**必要** | `國籍`、`nationality`、`country` | 見下方說明 |
+| 性別 | 建議 | `性別`、`gender`、`sex` | 答案含「男／女」或 male／female |
+| 場上位置 | 建議 | `位置`、`position` | 答案含「舉球」「二傳」「setter」視為舉球員；含「不要」「非舉」等否定詞則不算 |
+| 電話 | 選填 | `電話`、`phone` | |
+| 暱稱 | 選填 | `暱稱`、`常用稱呼`、`英文名`、`nickname`、`preferred name` | |
+| 生日 | 用星座或生肖分隊時**必要** | `生日`、`birthday`、`dob` | 建議用 Google 表單的「日期」題型 |
+| MBTI | 用 MBTI 分隊時**必要** | `mbti`、`人格`、`性格` | 四個字母，例如 INFP |
+| 血型 | 用血型分隊時**必要** | `血型`、`blood` | A／B／O／AB；「不知道」視為未填 |
 
-- Executions log for `2XX` response.
-- Supabase `registrations` table (for registration tests) or
-  `waivers` (for waiver tests — `registration_id` set means it matched),
-  and `form_submissions` for the stored submission and its status.
+缺少分隊策略需要的欄位時不會擋下報名。賽事設定頁選擇策略時，會顯示名單中缺資料的人數，那些人分隊時會當作補位。
 
-## Trigger scope
+**容易出錯的地方：**
 
-`removeExistingFormTriggers_()` in each script only removes triggers
-pointing at the SAME form as the one being installed. This means the
-registration and waiver forms can safely live under separate Apps Script
-projects (or even the same project) without wiping each other's triggers.
+- **國籍的選項**：答案含「非台」「外籍」「外國」「海外」「其他」「foreign」「other」等字，才會算成非台灣人。**沒填或認不出來的答案一律算台灣人。** 例如選項寫成「美國」「日本」，就會全部被算成台灣人，外籍名額會失效。建議選項直接寫「台灣」和「非台灣」。
+- **題目順序**：VolleyPal 取**第一個**標題符合、而且有作答的題目。所以「姓名」題要排在任何標題也含「姓名」或「name」的題目**之前**，例如「暱稱 / Preferred Name」「緊急聯絡人姓名」。email、電話也一樣：「緊急聯絡人 email」不能排在本人 email 之前。
+- **其他題目的標題**：不要讓無關的題目標題含有上表的關鍵字。曾經發生過「場上偏好位置 (Preferred Position)」被當成暱稱的情況。
+- **允許編輯回應**：球員修改回應時，會再送出一次。個人報名會更新同一位報名者的資料（以 email 判斷）；隊伍報名會列為「同一隊重複送出」。
 
-## Reconciliation: the service account (D9)
+### 隊伍報名表
 
-A trigger can die silently — in 2026 the registration form's trigger was
-dead for about six weeks before anyone noticed. VolleyPal → 對帳與補件
-(`/admin/reconcile`, linked from `/admin/teams`) reads each form's response
-spreadsheet and compares it with what the webhook actually stored:
+隊伍報名表的題目標題要照固定的格式，因為每位隊員都有「姓名」「Email」，只靠關鍵字分不出是誰的：
 
-- **Sheet 有、系統沒收到** — rows the trigger never delivered. 「補入」 sends
-  them through the webhook's own path (stored first, then processed), so
-  they end up exactly as if the trigger had worked.
-- **收到了但還沒處理好** — stored but not applied; handle them in
-  「待處理表單」.
+```
+隊伍名稱（或「隊名」「Team Name」）
+隊長姓名、隊長 Email、隊長電話、隊長性別、隊長國籍
+隊員 2 姓名、隊員 2 Email、隊員 2 性別、隊員 2 國籍
+隊員 3 姓名 …（依此類推到人數上限）
+```
 
-Rows are matched by the response timestamp (the sheet's 時間戳記 column vs
-the `submitted_at` Apps Script sends — Google's timestamp for the same
-response), within 2 seconds, with email deciding between rows submitted in
-the same second. The sheet has no response id to match on. The mocked
-`testOnFormSubmit` sends the current time, so test runs never match a row;
-they're counted as 「系統多」, which is harmless.
+- 標題必須以「隊長」或「隊員 N」**開頭**，後面接「姓名／Email／電話／性別／國籍」（英文 name／email／phone／gender／nationality 也可以）。空格多寡不影響。
+- 隊伍名稱、隊長姓名必填；每位有填資料的隊員都要有姓名和 email。
+- 國籍的選項規則同上。
+- **沒有現成的「接到既有隊伍表單」腳本。** 建議直接用 `createCaptainTeamForm.gs` 建立新表單。一定要用自己的表單的話，可以使用 `attachFormWebhook.gs`，把裡面的 `form_type: 'registration'` 改成 `form_type: 'team_registration'`，並確認題目標題符合上面的格式。
 
-Reading the sheets takes a Google **service account** — a robot Google
-account that the organizer shares the response sheets with, read-only. Make
-**one per cup** (one per deployment), so a leaked key only reads that cup's
-sheets and each can be revoked on its own.
+### Waiver 表
 
-### Creating it (once per cup)
+| 欄位 | 必要性 | 標題要包含（任一） |
+|------|------|------|
+| Email | **強烈建議**，自動配對只靠 email | `email`、`e-mail`、`電子郵件`、`電子信箱` |
+| 姓名 | 建議，方便主辦手動配對 | `姓名`、`name` |
 
-1. Go to <https://console.cloud.google.com>. Project menu at the top →
-   「新增專案」(New project), e.g. `volleypal`. No billing needed. Both cups'
-   service accounts can live in this one project.
-2. 「API 和服務」(APIs & Services) → 「程式庫」(Library) → search
-   **Google Sheets API** → 「啟用」(Enable). Only this API is needed.
-3. 「IAM 與管理」(IAM & Admin) → 「服務帳戶」(Service accounts) →
-   「建立服務帳戶」(Create), named after the cup, e.g. `volleypal-socal`.
-   Skip the step that grants roles — it needs none.
-4. Open the new service account → 「金鑰」(Keys) → 「新增金鑰」(Add key) →
-   「建立新的金鑰」(Create new key) → **JSON**. The file downloads once; it
-   is a password.
-5. Note the service account's email
-   (`volleypal-socal@<project>.iam.gserviceaccount.com`). The reconcile page
-   shows it too.
-6. Turn the key into one line and copy it:
-   `base64 -i <downloaded-key>.json | tr -d '\n' | pbcopy`
-7. Vercel → this cup's project → Settings → Environment Variables → add
-   `GOOGLE_SERVICE_ACCOUNT_KEY` with that value (Production), and redeploy.
-   Then delete the downloaded file (or keep it only in a password manager).
-   Never commit it or put it in any file in the repo.
+缺少 email 的 waiver 也會被記錄下來，只是會進「未配對 waiver」，要主辦手動配對。
 
-### Each season
+### 回應試算表
 
-1. Open the registration form's response spreadsheet (the team form's, for
-   隊伍報名) and the waiver form's → 「共用」(Share) → add the service
-   account's email as **檢視者 (Viewer)**, untick 「通知」.
-2. VolleyPal → 賽事設定 → 規則與表單連結 → paste each spreadsheet's URL into
-   「回應試算表（對帳用）」. The id is taken out of the URL.
-3. 對帳與補件 → 開始對帳. If something is wrong it says what — not shared
-   (and with which email), wrong id, Sheets API not enabled, key missing or
-   revoked.
+對帳功能（見最後一段）會讀取表單的回應試算表，所以表單要**連結到一份 Google 試算表**（表單編輯畫面 →「回覆」→「連結至試算表」）。Google 自動產生的「時間戳記」欄不要刪除或改名。
 
-### Without the service account: 手動補件
+## 表單資料的處理方式
 
-On the same page, an admin can copy one whole row from the response sheet
-(click the row number, copy) and paste it. VolleyPal shows how it read the
-row before anything is saved, then sends it through the same path. Column
-titles come from the sheet when the service account can read it; otherwise
-copy the sheet's first row (the header) into the header box too. The same
-row can't be brought in twice.
+- 每一筆送出都會**先原樣存進** `form_submissions`，再處理。webhook 無法自動處理的（缺姓名、可能重複、格式錯誤）會留在 `/admin/teams` 的「待處理表單」，不會遺失。同一筆 Google 回應重送（`form_response_id` 相同）會被認出並略過。
+- **個人報名**：以 `(賽事, email)` 新增或更新報名者，email 一律轉成小寫。
+- **隊伍報名**：在同一個交易裡建立隊伍、每位隊員的報名和隊伍成員（見上面的隊伍報名段落）。
+- **Waiver**：一律新增一筆 waiver。有相同 email 的報名者就自動配對，沒有就進「未配對 waiver」讓主辦手動配對。waiver 比報名先到的話，報名進來時會自動配對。
+- **確認付款**：個人模式在 `/admin/teams` →「候補」分頁按「確認」；隊伍模式在「隊伍審核」以隊伍為單位確認。確認時會檢查總人數上限和外籍名額。
 
-### Rotating or revoking a key
+## 不實際填表的測試
 
-Google Cloud → the service account → 金鑰 → delete the old key, create a
-new one, and replace `GOOGLE_SERVICE_ACCOUNT_KEY` in Vercel. Removing the
-account from a sheet's 共用 list cuts its access to that sheet at once.
+每個腳本都有 `testOnFormSubmit` 函式，會送出一筆模擬資料。在 Apps Script 編輯器選擇這個函式並執行，然後確認：
+
+- 執行記錄顯示 `2XX` 回應。
+- 後台的報名名單、「待處理表單」或「未配對 waiver」出現這筆資料。
+- 測試完記得刪除這筆測試資料。
+
+## Trigger 的範圍
+
+每個腳本的 `removeExistingFormTriggers_()` 只會移除**同一份表單**的舊 trigger。所以報名表和 waiver 表可以放在不同的 Apps Script 專案（甚至同一個專案），不會互相刪掉對方的 trigger。
+
+## 對帳：service account（D9）
+
+trigger 可能在沒有任何提示的情況下停止運作。2026 年報名表的 trigger 停了大約六週才被發現。VolleyPal 的「對帳與補件」頁（`/admin/reconcile`，從 `/admin/teams` 進入）會讀取每份表單的回應試算表，和 webhook 實際收到的資料比對：
+
+- **Sheet 有、系統沒收到**：trigger 沒送到的回應。按「補入」會走和 webhook 完全相同的流程（先存再處理），結果就像 trigger 當時正常運作一樣。
+- **收到了但還沒處理好**：已存入但還沒套用，到「待處理表單」處理。
+
+比對方式：用試算表的「時間戳記」欄和 Apps Script 送出的 `submitted_at`（同一筆回應在 Google 的時間）比對，相差 2 秒內算同一筆；同一秒有好幾筆時，再用 email 區分。`testOnFormSubmit` 送出的是當下時間，對不到任何一列，會被算成「系統多」，不影響結果。
+
+讀取試算表需要一個 Google **service account**，可以把它想成 App 專用的 Google 帳號，主辦把回應試算表以「檢視者」權限分享給它。**每個盃賽各建一個**，萬一金鑰外洩，也只能讀到那個盃賽的試算表，而且可以單獨撤銷。
+
+### 建立 service account（每個盃賽一次）
+
+1. 到 <https://console.cloud.google.com>，上方的專案選單 →「新增專案」，例如命名為 `volleypal`。不需要設定帳單。兩個盃賽的 service account 可以放在同一個專案。
+2. 「API 和服務」→「程式庫」→ 搜尋 **Google Sheets API** →「啟用」。只需要這一個 API。
+3. 「IAM 與管理」→「服務帳戶」→「建立服務帳戶」，用盃賽命名，例如 `volleypal-socal`。授予角色的步驟直接略過，不需要任何角色。
+4. 打開剛建立的服務帳戶 →「金鑰」→「新增金鑰」→「建立新的金鑰」→ 選 **JSON**。檔案只會下載這一次，它等同密碼。
+5. 記下服務帳戶的 email（`volleypal-socal@<專案>.iam.gserviceaccount.com`）。對帳頁面上也會顯示。
+6. 在終端機把金鑰轉成一行並複製：
+   `base64 -i <下載的金鑰>.json | tr -d '\n' | pbcopy`
+7. Vercel → 該盃賽的專案 → Settings → Environment Variables → 新增 `GOOGLE_SERVICE_ACCOUNT_KEY`，值貼上剛才複製的內容（只勾 Production），然後重新部署。完成後刪除下載的檔案，或只存在密碼管理工具裡。**絕對不要 commit，也不要放進 repo 裡的任何檔案。**
+
+### 每一屆要做的事
+
+1. 打開報名表的回應試算表（隊伍報名的話是隊伍報名表的）和 waiver 表的回應試算表 →「共用」→ 加入 service account 的 email，權限選**檢視者**，取消勾選「通知」。
+2. VolleyPal →「賽事設定」→「規則與表單連結」→ 把兩份試算表的網址貼進「回應試算表（對帳用）」。系統會從網址取出 ID。
+3. 「對帳與補件」→「開始對帳」。有問題時會直接說明原因，例如沒有分享（以及要分享給哪個 email）、ID 錯誤、Sheets API 沒有啟用、金鑰沒設定或已撤銷。
+
+### 沒有 service account 時：手動補件
+
+在同一頁，主辦可以從回應試算表複製一整列（點左邊的列號再複製）貼上。VolleyPal 會先顯示讀到的內容，確認後才送出，走的也是同一套流程。service account 讀得到試算表時，標題列會自動取得；讀不到時，請把試算表第一列（標題列）一起貼進標題欄。同一列不會被補入兩次。
+
+### 更換或撤銷金鑰
+
+Google Cloud → 該服務帳戶 →「金鑰」→ 刪除舊金鑰、建立新金鑰，再更新 Vercel 的 `GOOGLE_SERVICE_ACCOUNT_KEY`。把 service account 從試算表的「共用」名單移除，它就立刻無法讀取那份試算表。
