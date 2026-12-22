@@ -139,6 +139,7 @@ export async function POST(req: Request) {
     try {
       outcome = await processSubmission(db, stored, {
         registrationMode: tournament.registration_mode,
+        teamSize: { min: tournament.min_team_size, max: tournament.max_team_size },
       });
     } catch (e) {
       console.error("form-webhook: processing failed", e);

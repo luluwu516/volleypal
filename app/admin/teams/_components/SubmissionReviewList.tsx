@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { formatInTimeZone } from "date-fns-tz";
 import type { FormSubmission } from "@/lib/db/types";
 import { Button } from "@/components/ui/button";
+import { ReplaceRosterDialog, type ReplacePreview } from "./ReplaceRosterDialog";
 import {
   EMAIL_ALIASES,
   NAME_ALIASES,
@@ -85,17 +86,69 @@ function SubmissionRow({
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState<ReviewAction | null>(null);
+  // 以新名單取代: the plan the PIN dialog shows; null = dialog closed.
+  const [replacePlan, setReplacePlan] = useState<ReplacePreview | null>(null);
   const [, startTransition] = useTransition();
 
   const responses =
     sub.responses && typeof sub.responses === "object" && !Array.isArray(sub.responses)
       ? normalizeResponses(sub.responses as Record<string, unknown>)
       : {};
-  const name = pick(responses, NAME_ALIASES);
-  const email = pick(responses, EMAIL_ALIASES);
+  // A team form has a 姓名 / Email per member; the captain's identify the row.
+  const isTeam = sub.form_type === "team_registration";
+  const teamName = isTeam ? pick(responses, ["隊伍名稱", "隊名"]) : null;
+  const captainName = isTeam ? pick(responses, ["隊長姓名"]) : null;
+  const name = isTeam
+    ? teamName && `${teamName}${captainName ? `（隊長 ${captainName}）` : ""}`
+    : pick(responses, NAME_ALIASES);
+  const email = isTeam ? pick(responses, ["隊長 email", "隊長email"]) : pick(responses, EMAIL_ALIASES);
   const reason = sub.review_reason ?? "stuck";
   const isIgnored = sub.status === "ignored";
   const canApply = !isIgnored && FORCEABLE_REASONS.has(reason);
+
+  // Fetch the plan first, then open the dialog with it — the admin types the
+  // PIN after reading who is kept, added and removed.
+  async function openReplace() {
+    setBusy("apply");
+    try {
+      const res = await fetch(`/api/admin/submissions/${sub.id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "preview" }),
+      });
+      const j = (await res.json().catch(() => ({}))) as ReplacePreview & { error?: string };
+      if (!res.ok) throw new Error(j.error ?? `HTTP ${res.status}`);
+      setReplacePlan(j);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+      startTransition(() => router.refresh());
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function confirmReplace(pin: string) {
+    const plan = replacePlan!;
+    const res = await fetch(`/api/admin/submissions/${sub.id}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "apply",
+        pin,
+        expected: {
+          kept: plan.kept.map((m) => m.email),
+          added: plan.added.map((m) => m.email),
+          removed: plan.removed.map((m) => m.email),
+        },
+      }),
+    });
+    const j = (await res.json().catch(() => ({}))) as { error?: string; message?: string; detail?: string };
+    // Thrown → shown in the dialog, which stays open for another try.
+    if (!res.ok) throw new Error(j.message ?? j.error ?? `HTTP ${res.status}`);
+    setReplacePlan(null);
+    toast.success(j.detail ?? "已取代名單");
+    startTransition(() => router.refresh());
+  }
 
   async function act(action: ReviewAction) {
     setBusy(action);
@@ -185,11 +238,15 @@ function SubmissionRow({
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => act("apply")}
+                onClick={() => (reason === "duplicate_team" ? openReplace() : act("apply"))}
                 disabled={disabled || busy !== null}
                 className="flex-1"
               >
-                {reason === "possible_duplicate" ? "仍要新增" : "重新套用"}
+                {reason === "possible_duplicate"
+                  ? "仍要新增"
+                  : reason === "duplicate_team"
+                    ? "以新名單取代"
+                    : "重新套用"}
               </Button>
             )}
             <Button
@@ -213,6 +270,11 @@ function SubmissionRow({
           </>
         )}
       </div>
+      <ReplaceRosterDialog
+        preview={replacePlan}
+        onConfirm={confirmReplace}
+        onClose={() => setReplacePlan(null)}
+      />
     </li>
   );
 }

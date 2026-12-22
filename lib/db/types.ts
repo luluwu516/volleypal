@@ -114,6 +114,9 @@ export interface Tournament {
   max_active_participants: number;
   max_non_taiwanese: number;
   non_taiwanese_scope: NonTaiwaneseScope;
+  /** Team mode (D7): roster bounds, checked on submit, confirm and admin edits. */
+  min_team_size: number;
+  max_team_size: number;
   allow_player_broadcast: boolean;
   /** 2 or 4 (D11). */
   num_groups: number;
@@ -163,6 +166,11 @@ export interface Team {
   temperament: MbtiTemperament | null;
   captain_registration_id: string | null;
   seed: number | null;
+  /** Team mode (D7): the team form submission that created it. */
+  submission_id: string | null;
+  /** Team mode (D7): payment confirmed for the whole team. */
+  confirmed_by: string | null;
+  confirmed_at: string | null;
   created_at: string;
 }
 

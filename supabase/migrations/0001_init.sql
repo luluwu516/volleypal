@@ -898,6 +898,252 @@ revoke execute on function start_new_season(
 ) from public, anon, authenticated;
 
 -- ============================================================================
+-- RPC: apply_team_submission (D7, D21)
+-- ============================================================================
+--
+-- Turns one team registration form submission into a team, its members'
+-- registrations and team_members — or, with p_replace, replaces the roster of
+-- the team it duplicates. One function call is one transaction: either the
+-- whole team is written or nothing is (a half-created team, some members in
+-- and some not, is the one outcome that can't be allowed).
+--
+-- The app has already parsed and validated the form (lib/forms/teamForm):
+-- p_team = {"name": text, "members": [{"name", "email" (lower-cased),
+-- "phone", "gender", "is_taiwanese", "is_captain"}, …]}, captain first. What
+-- needs the current data is decided here, under a lock on the tournament row,
+-- so two submissions arriving together can't both pass the checks:
+--
+--   same team already exists      → needs_review / duplicate_team
+--     "same" = same captain email, or the same team name ignoring case and
+--     whitespace (2026-12 decision)
+--   a member's email already registered elsewhere
+--                                 → needs_review / email_in_other_team
+--
+-- Replacing (p_replace, the admin's 套用 on a duplicate_team item) keeps the
+-- team row — its id, so its matches, and its payment confirmation — and
+-- matches old and new rosters by email (2026-12 decision):
+--   on both     → registration kept (so is its waiver match); name, gender,
+--                 nationality updated
+--   only new    → registration added; unmatched waivers with its email attach
+--   only old    → registration deleted; its waivers are NOT deleted, they go
+--                 back to unmatched (waivers_clear_match) for an admin to see
+-- New members of a confirmed team are active at once: payment is per team.
+--
+-- Re-running a submission that already created its team returns 'applied'
+-- without writing again.
+--
+-- p_dry_run (with p_replace) writes nothing and returns what the replace
+-- WOULD do — {"status": "preview", "kept": [{name, email, oldName}],
+-- "added": [{name, email}], "removed": [{name, email}], …}. Deleting the
+-- removed members' registrations can't be undone, so the admin confirms
+-- with their PIN after reading exactly this list, and the route runs the
+-- dry run again just before replacing to check nothing moved in between.
+-- Same function, so the list can't drift from what the replace does.
+--
+-- Returns {"status": "applied" | "needs_review" | "preview", "reason",
+--          "detail", "team_id", "created" | "replaced", counts…}.
+
+create function apply_team_submission(
+  p_submission_id uuid,
+  p_team jsonb,
+  p_replace boolean default false,
+  p_dry_run boolean default false
+) returns jsonb
+language plpgsql as $$
+declare
+  v_tournament uuid;
+  v_name text := btrim(p_team->>'name');
+  v_key text := lower(regexp_replace(p_team->>'name', '\s', '', 'g'));
+  v_captain_email text := (
+    select m->>'email' from jsonb_array_elements(p_team->'members') m
+    where (m->>'is_captain')::boolean limit 1
+  );
+  v_emails text[] := array(select m->>'email' from jsonb_array_elements(p_team->'members') m);
+  v_matches uuid[];
+  v_team uuid;
+  v_confirmed boolean := false;
+  v_conflicts text;
+  v_member jsonb;
+  v_reg uuid;
+  v_captain uuid;
+  v_linked int := 0;
+  v_n int;
+  v_kept int := 0;
+  v_added int := 0;
+  v_removed int := 0;
+  v_unmatched int := 0;
+begin
+  select tournament_id into v_tournament from form_submissions where id = p_submission_id;
+  if v_tournament is null then
+    raise exception 'submission % not found', p_submission_id;
+  end if;
+  -- Serialises team submissions for this tournament: the checks below and
+  -- the writes after them see the same data.
+  perform 1 from tournaments where id = v_tournament for update;
+
+  select id into v_team from teams where submission_id = p_submission_id;
+  if v_team is not null then
+    return jsonb_build_object('status', 'applied', 'team_id', v_team, 'already', true,
+      'detail', '這筆送出已經建立過隊伍');
+  end if;
+
+  select array_agg(distinct t.id) into v_matches
+  from teams t
+  left join registrations c on c.id = t.captain_registration_id
+  where t.tournament_id = v_tournament
+    and (lower(regexp_replace(t.name, '\s', '', 'g')) = v_key
+         or (v_captain_email is not null and c.email = v_captain_email));
+
+  if coalesce(array_length(v_matches, 1), 0) > 1 then
+    return jsonb_build_object('status', 'needs_review', 'reason', 'duplicate_team',
+      'detail', '隊名或隊長 email 同時符合多支隊伍（'
+        || (select string_agg('「' || name || '」', '、' order by name) from teams where id = any(v_matches))
+        || '），無法判斷要取代哪一隊，請手動處理。');
+  end if;
+
+  if array_length(v_matches, 1) = 1 then
+    if not p_replace then
+      return jsonb_build_object('status', 'needs_review', 'reason', 'duplicate_team',
+        'team_id', v_matches[1],
+        'detail', '已有隊伍「' || (select name from teams where id = v_matches[1])
+          || '」（隊名或隊長 email 相同），這筆可能是同一隊重新送出。'
+          || '按「以新名單取代」會用這份名單取代原本的名單；也可以忽略。');
+    end if;
+    v_team := v_matches[1];
+    select confirmed_at is not null into v_confirmed from teams where id = v_team;
+  elsif p_replace then
+    -- The team it duplicated is gone (deleted or renamed since): nothing to
+    -- replace, so it becomes an ordinary new team below.
+    v_team := null;
+  end if;
+
+  -- Emails already registered anywhere but on the team being replaced.
+  select string_agg(
+           r.email || '（' || r.name || '）在'
+             || coalesce('「' || t.name || '」', '沒有隊伍的報名'),
+           '、' order by r.email)
+    into v_conflicts
+  from registrations r
+  left join team_members tm on tm.registration_id = r.id
+  left join teams t on t.id = tm.team_id
+  where r.tournament_id = v_tournament
+    and r.email = any(v_emails)
+    and (v_team is null or tm.team_id is distinct from v_team);
+  if v_conflicts is not null then
+    return jsonb_build_object('status', 'needs_review', 'reason', 'email_in_other_team',
+      'detail', '已經報名過：' || v_conflicts || '。要先把他們從原本的隊伍移除，再請隊長重新送出。');
+  end if;
+
+  if v_team is not null then
+    -- Waivers that are about to lose their registration, for the report.
+    select count(*) into v_unmatched
+    from waivers w
+    join team_members tm on tm.registration_id = w.registration_id and tm.team_id = v_team
+    join registrations r on r.id = w.registration_id
+    where r.email is null or r.email <> all(v_emails);
+  end if;
+
+  if p_dry_run then
+    return jsonb_build_object(
+      'status', 'preview',
+      'team_id', v_team,
+      'team_name', (select name from teams where id = v_team),
+      'confirmed', v_confirmed,
+      'waivers_unmatched', v_unmatched,
+      'kept', coalesce((
+        select jsonb_agg(jsonb_build_object('name', m->>'name', 'email', m->>'email', 'oldName', r.name) order by o)
+        from jsonb_array_elements(p_team->'members') with ordinality as x(m, o)
+        join team_members tm on tm.team_id = v_team
+        join registrations r on r.id = tm.registration_id and r.email = m->>'email'
+      ), '[]'::jsonb),
+      'added', coalesce((
+        select jsonb_agg(jsonb_build_object('name', m->>'name', 'email', m->>'email') order by o)
+        from jsonb_array_elements(p_team->'members') with ordinality as x(m, o)
+        where v_team is null or not exists (
+          select 1 from team_members tm join registrations r on r.id = tm.registration_id
+          where tm.team_id = v_team and r.email = m->>'email')
+      ), '[]'::jsonb),
+      'removed', coalesce((
+        select jsonb_agg(jsonb_build_object('name', r.name, 'email', coalesce(r.email, '')) order by r.name)
+        from team_members tm join registrations r on r.id = tm.registration_id
+        where tm.team_id = v_team and (r.email is null or r.email <> all(v_emails))
+      ), '[]'::jsonb));
+  end if;
+
+  if v_team is null then
+    insert into teams (tournament_id, name, submission_id)
+    values (v_tournament, v_name, p_submission_id)
+    returning id into v_team;
+  else
+    with gone as (
+      delete from registrations r
+      using team_members tm
+      where tm.registration_id = r.id and tm.team_id = v_team
+        and (r.email is null or r.email <> all(v_emails))
+      returning r.id
+    )
+    select count(*) into v_removed from gone;
+  end if;
+
+  for v_member in select * from jsonb_array_elements(p_team->'members') loop
+    v_reg := null;
+    if v_matches is not null then
+      update registrations r
+         set name = v_member->>'name',
+             gender = (v_member->>'gender')::gender_type,
+             is_taiwanese = (v_member->>'is_taiwanese')::boolean,
+             phone = coalesce(v_member->>'phone', r.phone),
+             submission_id = p_submission_id
+        from team_members tm
+       where tm.registration_id = r.id and tm.team_id = v_team
+         and r.email = v_member->>'email'
+      returning r.id into v_reg;
+      if v_reg is not null then v_kept := v_kept + 1; end if;
+    end if;
+
+    if v_reg is null then
+      insert into registrations (tournament_id, submission_id, name, email, phone,
+                                 gender, is_taiwanese, is_active)
+      values (v_tournament, p_submission_id, v_member->>'name', v_member->>'email',
+              v_member->>'phone', (v_member->>'gender')::gender_type,
+              (v_member->>'is_taiwanese')::boolean, v_confirmed)
+      returning id into v_reg;
+      insert into team_members (team_id, registration_id) values (v_team, v_reg);
+      v_added := v_added + 1;
+
+      -- Waivers signed before the team registered (D10).
+      with linked as (
+        update waivers
+           set registration_id = v_reg, match_method = 'auto_email', matched_at = now()
+         where tournament_id = v_tournament and email = v_member->>'email'
+           and registration_id is null and archived_at is null
+        returning id
+      )
+      select count(*) into v_n from linked;
+      v_linked := v_linked + v_n;
+    end if;
+
+    if (v_member->>'is_captain')::boolean then
+      v_captain := v_reg;
+    end if;
+  end loop;
+
+  update teams
+     set name = v_name, captain_registration_id = v_captain, submission_id = p_submission_id
+   where id = v_team;
+
+  if v_matches is null then
+    return jsonb_build_object('status', 'applied', 'created', true, 'team_id', v_team,
+      'members', v_added, 'waivers_linked', v_linked);
+  end if;
+  return jsonb_build_object('status', 'applied', 'replaced', true, 'team_id', v_team,
+    'kept', v_kept, 'added', v_added, 'removed', v_removed,
+    'waivers_linked', v_linked, 'waivers_unmatched', v_unmatched, 'confirmed', v_confirmed);
+end;
+$$;
+revoke execute on function apply_team_submission(uuid, jsonb, boolean, boolean) from public, anon, authenticated;
+
+-- ============================================================================
 -- RPC: bump_match_score
 -- ============================================================================
 --

@@ -1,5 +1,6 @@
 import { getCurrentTournament, listRegistrations } from "@/lib/db/repository";
 import { missingDataCounts } from "@/lib/classifiers";
+import { registrationModeLocked } from "@/lib/registrationMode";
 import { TournamentSettingsForm } from "../_components/TournamentSettingsForm";
 import { LockedBanner } from "@/components/LockedBanner";
 import { EmptyState } from "@/components/EmptyState";
@@ -49,6 +50,7 @@ export default async function SettingsPage() {
             tournament={tournament}
             missingCounts={missingDataCounts(active)}
             activeCount={active.length}
+            modeLocked={registrationModeLocked(tournament.registration_opens_at)}
             disabled={locked}
           />
           <section className="mt-2">

@@ -4,6 +4,7 @@ import { getAdminSession } from "@/lib/auth/getSession";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { MAX_TEAMS, MIN_TEAMS, TierOptionsSchema, isValidTeamCount } from "@/lib/tournamentFormat";
 import { GROUPING_STRATEGIES } from "@/lib/classifiers";
+import { registrationModeLocked } from "@/lib/registrationMode";
 import type { GroupingStrategy } from "@/lib/db/types";
 
 const Body = z.object({
@@ -52,6 +53,12 @@ const Body = z.object({
   // D8: what max_non_taiwanese caps — nothing, the whole roster (checked on
   // confirm), or each team (a hard limit for 一鍵分隊).
   non_taiwanese_scope: z.enum(["none", "tournament", "team"]).optional(),
+  // D6. Frozen once registration opens (checked below against the stored
+  // registration_opens_at).
+  registration_mode: z.enum(["individual", "team"]).optional(),
+  // D7. min ≤ max is checked below against the stored half if only one is sent.
+  min_team_size: z.number().int().min(1).max(30).optional(),
+  max_team_size: z.number().int().min(1).max(30).optional(),
   allow_player_broadcast: z.boolean().optional(),
   rules_doc_url: z.string().url().nullable().optional().or(z.literal("")),
   registration_form_url: z
@@ -90,6 +97,36 @@ export async function PATCH(
     );
   }
   const body = parsed.data;
+  // D6: the settings form sends the mode on every save, so only an actual
+  // change is refused — and only by the server's clock and stored opening
+  // time, not by whatever the page believed when it rendered.
+  if (body.registration_mode !== undefined || body.min_team_size !== undefined || body.max_team_size !== undefined) {
+    const { data: current, error: curErr } = await supabaseAdmin()
+      .from("tournaments")
+      .select("registration_mode, registration_opens_at, min_team_size, max_team_size")
+      .eq("id", id)
+      .maybeSingle();
+    if (curErr) throw curErr;
+    if (
+      body.registration_mode !== undefined &&
+      current &&
+      body.registration_mode !== current.registration_mode &&
+      registrationModeLocked(current.registration_opens_at)
+    ) {
+      return NextResponse.json(
+        { error: "報名已經開始，不能切換個人 / 隊伍報名" },
+        { status: 409 },
+      );
+    }
+    const min = body.min_team_size ?? current?.min_team_size ?? 6;
+    const max = body.max_team_size ?? current?.max_team_size ?? 12;
+    if (min > max) {
+      return NextResponse.json(
+        { error: `每隊人數下限 ${min} 不能大於上限 ${max}` },
+        { status: 400 },
+      );
+    }
+  }
   // Cross-field: the teams must split evenly into the groups (D11). Same
   // read-the-other-half approach as the quota check below.
   if (body.num_teams !== undefined || body.num_groups !== undefined) {

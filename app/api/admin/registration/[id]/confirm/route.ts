@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { confirmBlockedByForeignQuota } from "@/lib/foreignQuota";
 import { getAdminSession } from "@/lib/auth/getSession";
+import { refuseInTeamMode } from "@/lib/auth/individualModeOnly";
 import { supabaseAdmin } from "@/lib/supabase/server";
 
 /**
@@ -24,6 +25,8 @@ export async function POST(
   if (sess.locked) {
     return NextResponse.json({ error: "locked" }, { status: 403 });
   }
+  const teamMode = await refuseInTeamMode();
+  if (teamMode) return teamMode;
   const { id } = await params;
   const db = supabaseAdmin();
 

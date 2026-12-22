@@ -21,6 +21,10 @@ import { Input } from "@/components/ui/input";
  * `onConfirm` should throw on failure; the message is rendered inline and the
  * dialog stays open so the admin can retry or back out. It only closes on
  * success, via the caller clearing `open`.
+ *
+ * `children` sits between the description and the PIN field, for detail the
+ * admin should read before typing — lists, which can't go inside the
+ * description (it renders as a <p>).
  */
 export function PinConfirmDialog({
   open,
@@ -30,6 +34,8 @@ export function PinConfirmDialog({
   busyLabel = "刪除中…",
   onConfirm,
   onClose,
+  children,
+  confirmDisabled = false,
 }: {
   open: boolean;
   title: string;
@@ -38,6 +44,9 @@ export function PinConfirmDialog({
   busyLabel?: string;
   onConfirm: (pin: string) => Promise<void>;
   onClose: () => void;
+  children?: React.ReactNode;
+  /** E.g. while the detail in `children` is still loading. */
+  confirmDisabled?: boolean;
 }) {
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
@@ -76,6 +85,7 @@ export function PinConfirmDialog({
         <form onSubmit={submit} className="flex flex-col gap-3">
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
+          {children}
           <Input
             type="password"
             inputMode="numeric"
@@ -99,7 +109,7 @@ export function PinConfirmDialog({
             <Button
               type="submit"
               variant="destructive"
-              disabled={busy || pin.length < 4}
+              disabled={busy || confirmDisabled || pin.length < 4}
               className="flex-1"
             >
               {busy ? busyLabel : confirmLabel}

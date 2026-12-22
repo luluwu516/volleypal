@@ -9,7 +9,7 @@ JSON with a bearer secret.
 | File | Purpose |
 |------|---------|
 | [createForm.gs](createForm.gs) | Builds the canonical individual-registration form + attaches the webhook. Run once per tournament. Sends `form_type: "registration"` (default). |
-| [createCaptainTeamForm.gs](createCaptainTeamForm.gs) | Alternative captain-fills-for-12-players variant. Sends 12 individual POSTs per submission. Same webhook. |
+| [createCaptainTeamForm.gs](createCaptainTeamForm.gs) | Builds the **team** registration form (隊伍報名, the captain registers the whole team) + attaches the webhook. One POST per submission with `form_type: "team_registration"`. For tournaments whose 報名方式 is 隊伍報名. |
 | [attachFormWebhook.gs](attachFormWebhook.gs) | Drop-in for attaching the registration webhook to a form that already exists (imported from last year, built by a co-organizer, etc.). Sends `form_type: "registration"`. |
 | [createWaiverForm.gs](createWaiverForm.gs) | Builds a canonical waiver form when the venue does NOT supply one. Sends `form_type: "waiver"`. |
 | [attachWaiverWebhook.gs](attachWaiverWebhook.gs) | Drop-in for attaching the waiver webhook to a form the venue supplied. **Most common waiver-side flow.** |
@@ -17,7 +17,11 @@ JSON with a bearer secret.
 All five are self-contained — paste one into a new Apps Script project (or
 into a form's bound script), set Script Properties, run the installer.
 
-## Script Properties (all four scripts need these)
+Which registration script to use follows the tournament's 報名方式 (VolleyPal
+→ 賽事設定). A form of the wrong kind still reaches the server, but the
+submission is not applied — it waits in 「待處理表單」 as 表單類型與賽事不符.
+
+## Script Properties (every script needs these)
 
 Set these once per Apps Script project via `File → Project properties → Script properties`:
 
@@ -33,6 +37,35 @@ The webhook now uses two form types multiplexed onto one endpoint, so the
 URL and secret are the same for the registration form and the waiver form.
 
 ## Typical setup for a new tournament
+
+**Team registration (報名方式 = 隊伍報名)** — instead of step 1 or 2 below:
+
+- Copy `createCaptainTeamForm.gs` into a new standalone Apps Script project.
+- Set the three Script Properties above, plus:
+  ```
+  FORM_TITLE       = the form's title (the tournament's name and year)
+  FORM_DESCRIPTION = optional: rules, fees, deadline — shown at the top
+  MAX_PLAYERS      = member slots including the captain; use the
+                     每隊人數上限 from VolleyPal's settings (default 12)
+  ```
+  Nothing about a particular tournament is written in the script itself.
+- Run `createCaptainTeamForm`. The Execution log prints the form URL.
+- The captain counts as a member, and every member needs an email (it's what
+  waivers are matched on). Each submission creates the team and all its
+  members at once, or nothing. Every player still signs the waiver form
+  (step 3 or 4) with the same email.
+- What lands in 「待處理表單」 instead of creating a team:
+  - 同一隊重複送出 — same team name (ignoring case and spaces) or same captain
+    email as an existing team. 「以新名單取代」 replaces that team's roster:
+    players on both lists keep their registration and waiver; new players are
+    added; players no longer listed are removed, and their waivers go back to
+    「未配對 waiver」 rather than being deleted.
+  - 隊員已在別隊 — a member's email is already registered on another team.
+    Take them off that team first, then ask the captain to submit again.
+  - 隊員缺少 email / 名單內 email 重複 / 缺少姓名 — fix with the captain and
+    have them resubmit.
+  - 隊伍人數不符 — the team IS created; the roster is outside the 每隊人數
+    bounds. Fix the roster, then mark the item done.
 
 1. **Registration form — you're creating one (VolleyPal-authored)**:
    - Copy `createForm.gs` into a new standalone Apps Script project.
@@ -95,6 +128,8 @@ optional question with any of those titles.
   Google response (`form_response_id`) are recognised and ignored.
 - Registration → inserts / updates a `registrations` row keyed by
   `(tournament_id, email)`, email lower-cased.
+- Team registration → creates `teams`, a `registrations` row per member and
+  the `team_members` rows in one transaction (see the team section above).
 - Waiver → always creates a `waivers` row. If a registration has the same
   email it's matched to it; otherwise it shows in 「未配對 waiver」 for admin
   to match by hand. A waiver that arrives before its registration is

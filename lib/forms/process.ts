@@ -19,6 +19,11 @@ import {
   normalizeResponses,
   registrationUpdatePatch,
 } from "./parse";
+import {
+  extractTeamRegistration,
+  teamSizeIssue,
+  type ReplacementPlan,
+} from "./teamForm";
 
 export type Outcome =
   | { status: "applied"; detail: string }
@@ -35,8 +40,16 @@ export interface SubmissionToProcess {
 
 export interface ProcessContext {
   registrationMode: RegistrationMode;
+  /** Roster bounds for team registrations (D7). */
+  teamSize: { min: number; max: number };
   /** Admin override from the review list. */
   force?: boolean;
+  /**
+   * The admin pressed 套用 on a duplicate_team item: replace that team's
+   * roster with this submission's (D7). Only then — a retry of a processing
+   * error that happens to find a duplicate must not replace anything.
+   */
+  replaceTeam?: boolean;
 }
 
 type DB = SupabaseClient;
@@ -64,12 +77,148 @@ export async function processSubmission(
     case "waiver":
       return processWaiver(db, sub, responses);
     case "team_registration":
-      return {
-        status: "needs_review",
-        reason: "not_supported_yet",
-        detail: "隊伍報名表還沒有實作，資料已保存，等功能完成後可以重新套用。",
-      };
+      return processTeamRegistration(db, sub, responses, ctx);
   }
+}
+
+/**
+ * Team registration form → team + members, in one transaction
+ * (apply_team_submission). Parsing and the roster-size check are here; the
+ * checks against existing teams run inside the RPC, under a lock.
+ */
+async function processTeamRegistration(
+  db: DB,
+  sub: SubmissionToProcess,
+  responses: ReturnType<typeof normalizeResponses>,
+  ctx: ProcessContext,
+): Promise<Outcome> {
+  if (ctx.registrationMode !== "team") {
+    return {
+      status: "needs_review",
+      reason: "wrong_form_for_mode",
+      detail: "這個賽事是個人報名，但收到的是隊伍報名表。",
+    };
+  }
+  const extracted = extractTeamRegistration(responses);
+  if (!extracted.ok) {
+    return { status: "needs_review", reason: extracted.reason, detail: extracted.detail };
+  }
+  const team = extracted.team;
+
+  const { data, error } = await db.rpc("apply_team_submission", {
+    p_submission_id: sub.id,
+    p_team: team,
+    p_replace: Boolean(ctx.replaceTeam),
+  });
+  if (error) throw error;
+  const r = data as TeamRpcResult;
+  if (r.status === "needs_review") {
+    return { status: "needs_review", reason: r.reason!, detail: r.detail! };
+  }
+  if (r.already) return { status: "applied", detail: r.detail ?? "這筆送出已經建立過隊伍" };
+
+  const sizeIssue = teamSizeIssue(team.members.length, ctx.teamSize.min, ctx.teamSize.max);
+  if (r.replaced) {
+    const parts = [
+      `已用新名單取代「${team.name}」：保留 ${r.kept} 人、新增 ${r.added} 人、移除 ${r.removed} 人`,
+      r.waivers_unmatched ? `被移除隊員的 ${r.waivers_unmatched} 份 waiver 已改回未配對` : null,
+      r.waivers_linked ? `配對 ${r.waivers_linked} 份先填的 waiver` : null,
+      r.confirmed ? "這隊已確認付款，確認狀態保留" : null,
+      sizeIssue ? `注意：${sizeIssue}` : null,
+    ];
+    return { status: "applied", detail: parts.filter(Boolean).join("；") };
+  }
+
+  const created = `建立隊伍「${team.name}」，${r.members} 位隊員${
+    r.waivers_linked ? `，配對 ${r.waivers_linked} 份先填的 waiver` : ""
+  }`;
+  if (sizeIssue) {
+    // Written anyway (2026-12 decision): the admin fixes the roster on the
+    // team, then marks this done. Not appliable — that would make a second team.
+    return {
+      status: "needs_review",
+      reason: "team_size_out_of_range",
+      detail: `${created}。但${sizeIssue}（${ctx.teamSize.min}–${ctx.teamSize.max} 人），請在後台補人或移除隊員後標記完成。`,
+    };
+  }
+  return { status: "applied", detail: created };
+}
+
+/**
+ * What 以新名單取代 would do for this duplicate_team submission, without
+ * writing anything (apply_team_submission's dry run, so it follows the same
+ * rules as the replace itself). `teamId` null means the team it duplicated
+ * is gone and a new team would be created instead.
+ */
+export type ReplacementPreview =
+  | ({ ok: true; teamId: string | null; teamName: string | null; confirmed: boolean; waiversUnmatched: number } & ReplacementPlan)
+  | { ok: false; outcome: Outcome };
+
+export async function previewTeamReplacement(
+  db: DB,
+  sub: SubmissionToProcess,
+): Promise<ReplacementPreview> {
+  const responses =
+    sub.responses && typeof sub.responses === "object" && !Array.isArray(sub.responses)
+      ? normalizeResponses(sub.responses as Record<string, unknown>)
+      : null;
+  if (!responses) {
+    return { ok: false, outcome: { status: "needs_review", reason: "parse_error", detail: "送出的內容不是表單回應格式。" } };
+  }
+  const extracted = extractTeamRegistration(responses);
+  if (!extracted.ok) {
+    return { ok: false, outcome: { status: "needs_review", reason: extracted.reason, detail: extracted.detail } };
+  }
+  const { data, error } = await db.rpc("apply_team_submission", {
+    p_submission_id: sub.id,
+    p_team: extracted.team,
+    p_replace: true,
+    p_dry_run: true,
+  });
+  if (error) throw error;
+  // Dry-run shape: the lists, not the counts a real replace returns.
+  const r = data as Omit<TeamRpcResult, "kept" | "added" | "removed"> & {
+    team_name?: string | null;
+    kept?: ReplacementPlan["kept"];
+    added?: ReplacementPlan["added"];
+    removed?: ReplacementPlan["removed"];
+  };
+  if (r.status !== "preview") {
+    return {
+      ok: false,
+      outcome:
+        r.status === "needs_review"
+          ? { status: "needs_review", reason: r.reason!, detail: r.detail! }
+          : { status: "applied", detail: r.detail ?? "這筆送出已經處理過" },
+    };
+  }
+  return {
+    ok: true,
+    teamId: r.team_id ?? null,
+    teamName: r.team_name ?? null,
+    confirmed: Boolean(r.confirmed),
+    waiversUnmatched: r.waivers_unmatched ?? 0,
+    kept: r.kept ?? [],
+    added: r.added ?? [],
+    removed: r.removed ?? [],
+  };
+}
+
+interface TeamRpcResult {
+  status: "applied" | "needs_review" | "preview";
+  reason?: string;
+  detail?: string;
+  team_id?: string;
+  already?: boolean;
+  created?: boolean;
+  replaced?: boolean;
+  members?: number;
+  kept?: number;
+  added?: number;
+  removed?: number;
+  waivers_linked?: number;
+  waivers_unmatched?: number;
+  confirmed?: boolean;
 }
 
 async function processRegistration(

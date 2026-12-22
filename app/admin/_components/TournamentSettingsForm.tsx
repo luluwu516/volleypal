@@ -3,7 +3,12 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import type { GroupingStrategy, NonTaiwaneseScope, Tournament } from "@/lib/db/types";
+import type {
+  GroupingStrategy,
+  NonTaiwaneseScope,
+  RegistrationMode,
+  Tournament,
+} from "@/lib/db/types";
 import {
   GROUPING_STRATEGIES,
   strategyDescription,
@@ -36,6 +41,11 @@ interface Props {
   /** Active players lacking each classifier's data, for the strategy hint (D14). */
   missingCounts: Record<ClassifierKey, number>;
   activeCount: number;
+  /**
+   * Registration has opened, so the mode can't change (D6). Worked out on
+   * the server — the PATCH route enforces the same rule.
+   */
+  modeLocked: boolean;
   disabled?: boolean;
 }
 
@@ -43,6 +53,7 @@ export function TournamentSettingsForm({
   tournament,
   missingCounts,
   activeCount,
+  modeLocked,
   disabled = false,
 }: Props) {
   const router = useRouter();
@@ -75,6 +86,10 @@ export function TournamentSettingsForm({
   );
   const [maxActive, setMaxActive] = useState(tournament.max_active_participants);
   const [maxNonTw, setMaxNonTw] = useState(tournament.max_non_taiwanese);
+  const [regMode, setRegMode] = useState<RegistrationMode>(tournament.registration_mode);
+  const [minTeamSize, setMinTeamSize] = useState(tournament.min_team_size);
+  const [maxTeamSize, setMaxTeamSize] = useState(tournament.max_team_size);
+  const teamMode = regMode === "team";
   const [nonTwScope, setNonTwScope] = useState<NonTaiwaneseScope>(
     tournament.non_taiwanese_scope ?? "none",
   );
@@ -115,6 +130,9 @@ export function TournamentSettingsForm({
     maxActive !== tournament.max_active_participants ||
     maxNonTw !== tournament.max_non_taiwanese ||
     nonTwScope !== (tournament.non_taiwanese_scope ?? "none") ||
+    regMode !== tournament.registration_mode ||
+    minTeamSize !== tournament.min_team_size ||
+    maxTeamSize !== tournament.max_team_size ||
     allowBroadcast !== tournament.allow_player_broadcast ||
     rulesUrl !== (tournament.rules_doc_url ?? "") ||
     regUrl !== (tournament.registration_form_url ?? "") ||
@@ -139,6 +157,10 @@ export function TournamentSettingsForm({
   }
 
   async function save() {
+    if (teamMode && minTeamSize > maxTeamSize) {
+      toast.error("每隊人數下限不能大於上限");
+      return;
+    }
     if (nonTwScope === "tournament" && maxNonTw > maxActive) {
       toast.error("非台灣配額不能超過總人數上限");
       return;
@@ -163,6 +185,11 @@ export function TournamentSettingsForm({
           max_active_participants: maxActive,
           max_non_taiwanese: maxNonTw,
           non_taiwanese_scope: nonTwScope,
+          // Unchanged values are re-sent; the route only refuses an actual
+          // mode change after registration opens.
+          registration_mode: regMode,
+          min_team_size: minTeamSize,
+          max_team_size: maxTeamSize,
           allow_player_broadcast: allowBroadcast,
           rules_doc_url: rulesUrl || null,
           registration_form_url: regUrl || null,
@@ -230,6 +257,15 @@ export function TournamentSettingsForm({
             onChange={(e) => setYear(Number(e.target.value))}
           />
         </div>
+        <RegistrationModeField
+          mode={regMode}
+          onMode={setRegMode}
+          locked={modeLocked}
+          minTeamSize={minTeamSize}
+          onMinTeamSize={setMinTeamSize}
+          maxTeamSize={maxTeamSize}
+          onMaxTeamSize={setMaxTeamSize}
+        />
         <TournamentSizeSection
           numTeams={numTeams}
           onNumTeams={setNumTeams}
@@ -242,13 +278,16 @@ export function TournamentSettingsForm({
           tierOptionsInvalid={!tierOptionsParsed.success}
         />
 
-        <StrategyField
-          strategy={strategy}
-          onStrategy={setStrategy}
-          numTeams={numTeams}
-          missingCounts={missingCounts}
-          activeCount={activeCount}
-        />
+        {/* Team mode has no team building: captains bring their rosters (D7). */}
+        {!teamMode && (
+          <StrategyField
+            strategy={strategy}
+            onStrategy={setStrategy}
+            numTeams={numTeams}
+            missingCounts={missingCounts}
+            activeCount={activeCount}
+          />
+        )}
 
         <div>
           <Label htmlFor="courts">場地數</Label>
@@ -340,9 +379,13 @@ export function TournamentSettingsForm({
                   onChange={(e) => setMaxNonTw(Number(e.target.value))}
                 />
                 <p className="text-xs text-muted-foreground mt-1">
-                  {nonTwScope === "team"
-                    ? "一鍵分隊時每隊最多排這麼多人，排不出來會告訴你原因。確認報名時不檢查。"
-                    : "硬上限 — 超過就進候補,不管台灣人有沒有滿。台灣人補足剩下的名額。"}
+                  {teamMode
+                    ? nonTwScope === "team"
+                      ? "確認隊伍時檢查該隊名單。"
+                      : "確認隊伍時檢查：已確認的隊伍加上這隊，全賽事非台灣人不能超過上限。"
+                    : nonTwScope === "team"
+                      ? "一鍵分隊時每隊最多排這麼多人，排不出來會告訴你原因。確認報名時不檢查。"
+                      : "硬上限 — 超過就進候補,不管台灣人有沒有滿。台灣人補足剩下的名額。"}
                 </p>
               </div>
             )}
@@ -882,6 +925,81 @@ function StrategyField({
       <p className="text-[11px] text-muted-foreground mt-0.5">
         改動後下次「一鍵分隊」才會套用。
       </p>
+    </div>
+  );
+}
+
+/**
+ * 報名方式 (D6). Fixed once registration opens: the forms already out there
+ * decide what each submission means. Team size bounds (D7) only matter in
+ * team mode, so they only show there.
+ */
+function RegistrationModeField({
+  mode,
+  onMode,
+  locked,
+  minTeamSize,
+  onMinTeamSize,
+  maxTeamSize,
+  onMaxTeamSize,
+}: {
+  mode: RegistrationMode;
+  onMode: (m: RegistrationMode) => void;
+  locked: boolean;
+  minTeamSize: number;
+  onMinTeamSize: (n: number) => void;
+  maxTeamSize: number;
+  onMaxTeamSize: (n: number) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <div>
+        <Label htmlFor="regMode">報名方式</Label>
+        <select
+          id="regMode"
+          className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-60"
+          value={mode}
+          disabled={locked}
+          onChange={(e) => onMode(e.target.value as RegistrationMode)}
+        >
+          <option value="individual">個人報名（主辦分隊）</option>
+          <option value="team">隊伍報名（隊長代報整隊）</option>
+        </select>
+        <p className="text-[11px] text-muted-foreground mt-1">
+          {locked
+            ? "報名已經開始，不能再切換。"
+            : "報名開始後就不能切換。"}
+        </p>
+      </div>
+      {mode === "team" && (
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <Label htmlFor="minTeamSize">每隊人數下限</Label>
+            <Input
+              id="minTeamSize"
+              type="number"
+              min={1}
+              max={30}
+              value={minTeamSize}
+              onChange={(e) => onMinTeamSize(Number(e.target.value))}
+            />
+          </div>
+          <div>
+            <Label htmlFor="maxTeamSize">每隊人數上限</Label>
+            <Input
+              id="maxTeamSize"
+              type="number"
+              min={1}
+              max={30}
+              value={maxTeamSize}
+              onChange={(e) => onMaxTeamSize(Number(e.target.value))}
+            />
+          </div>
+          <p className="col-span-2 text-[11px] text-muted-foreground -mt-1">
+            含隊長。報名表送出的人數不在範圍內時，隊伍照樣建立，但會列入待處理。
+          </p>
+        </div>
+      )}
     </div>
   );
 }

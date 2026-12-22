@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getAdminSession } from "@/lib/auth/getSession";
+import { refuseInTeamMode } from "@/lib/auth/individualModeOnly";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { findAdminByPin } from "@/lib/auth/pin";
 import { tryRateLimit, clientIp } from "@/lib/rateLimit";
@@ -84,6 +85,8 @@ async function handleGenerate(req: Request) {
   if (sess.locked) {
     return NextResponse.json({ error: "locked" }, { status: 403 });
   }
+  const teamMode = await refuseInTeamMode();
+  if (teamMode) return teamMode;
   const body = Body.parse(await req.json());
   const { tournamentId } = body;
   const db = supabaseAdmin();

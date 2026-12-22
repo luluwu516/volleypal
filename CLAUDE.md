@@ -134,7 +134,7 @@ public/sw.js, manifest.webmanifest, offline.html   PWA
   - `requireUnlockedAdmin()`：一般後台寫入，裁判模式（locked）時回 403
   - `requireMatchScoringSession(matchId)`：計分，鎖定時只能操作被鎖定的那場
   - `requireAdminSession()`：只要登入即可
-- **PIN 二次確認**（`PinConfirmDialog` + 後端再驗 PIN + rate limit）用在不可逆或影響大的操作：重新分隊（已有隊伍時）、重新產生賽程（已有賽程時）、刪除未配對 waiver、匯入備份。新增這類操作時沿用同樣模式。**可以復原的操作不需要 PIN。**
+- **PIN 二次確認**（`PinConfirmDialog` + 後端再驗 PIN + rate limit）用在不可逆或影響大的操作：重新分隊（已有隊伍時）、重新產生賽程（已有賽程時）、刪除未配對 waiver、匯入備份，以及 v2 的隊伍報名「以新名單取代」（會刪除被移除隊員的報名）。新增這類操作時沿用同樣模式。**可以復原的操作不需要 PIN。**
 - **登入只輸入 PIN，沒有帳號名稱**：[lib/auth/pin.ts](lib/auth/pin.ts) 拿 PIN 逐一和每位 admin 的 hash 比對，第一個相符的就是登入者。所以 PIN 本身就是身分，**PIN 不得重複**。
 - **RLS**：anon key 只能讀 tournaments / matches / match_sets / announcements；teams / team_members 要到 `teams_public_at` 才能讀；registrations（個資）、admins、score_edits 完全不開放。所有寫入都走 API route + service role。
 - Session 24 小時過期（一個比賽日）。v1 的 session 只看 cookie，admin 被刪除後的 24 小時內仍可操作，v2 會修正。
@@ -441,6 +441,24 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 - **名單只能由主辦在後台修改**（新增或移除隊員），每次修改都檢查人數上下限。報名表只用來建立隊伍；同一隊重複送出時不覆蓋，列入待處理（D21，`duplicate_team`）
 - 同一個 email 出現在兩隊：後送出的那筆被拒絕，列入待處理（`email_in_other_team`），不會悄悄移動
 - 技術分數、分隊策略、分隊看板的 UI 全部隱藏；`/admin/teams` 換成「隊伍審核」
+
+**D6、D7 報名表進件已實作**（`v2` 分支；確認隊伍、編輯名單、waiver 統計是下一步）：
+- **隊伍報名表**：[google-apps-script/createCaptainTeamForm.gs](google-apps-script/createCaptainTeamForm.gs)。標題、說明、欄位組數（`MAX_PLAYERS`）都從 Script Properties 讀，檔案裡沒有任何盃賽專屬內容（D2）。每次送出 POST 一次，`form_type: "team_registration"`，附 `form_response_id` / `submitted_at`
+- **欄位**（2026-12 決定）：隊伍名稱；隊長姓名 / Email / 電話 / 性別 / 國籍；隊員 N 姓名 / Email / 性別 / 國籍。**隊長也算隊員**，計入人數。**每位隊員都要 email**。解析在 [lib/forms/teamForm.ts](lib/forms/teamForm.ts)，用「隊長」「隊員 N」前綴比對題目（不能用 `pick()` 的子字串比對，因為每位隊員都有姓名和 Email 題）
+- **寫入**：RPC `apply_team_submission()` 在一個交易內建立 `teams`、所有隊員的 `registrations`（`is_active = false`，確認隊伍時才改）和 `team_members`，並自動配對 email 相同、先簽的 waiver。檢查和寫入都在鎖住 tournament 列之後進行，兩筆同時送出也不會都通過。已撤銷 anon 的執行權限
+- **同一隊**（2026-12 決定）：隊長 email 相同，**或**隊名相同（忽略大小寫和空白）→ `duplicate_team`，不寫入。同時符合兩支隊伍時無法判斷要取代哪一隊，只能手動處理
+- **取代名單**（`duplicate_team` 的「以新名單取代」，2026-12 決定）：保留同一支隊伍（id 不變，賽程不受影響），更新隊名、隊長、`submission_id`；依 email 比對新舊名單：兩邊都有 → 保留報名（waiver 配對不變），更新姓名、性別、國籍；只在新名單 → 新增報名，並配對未配對的 waiver；只在舊名單 → 刪除報名，他的 waiver **不刪**，改回未配對。已確認付款的隊伍保留確認狀態，新隊員直接是 active。只有原因是 `duplicate_team` 時才會取代（`ProcessContext.replaceTeam`），重試 `processing_error` 時即使碰到重複也不會取代
+- **取代要 PIN**（會刪除被移除隊員的報名，不可逆）：按「以新名單取代」先呼叫 `action: "preview"`，由同一個 RPC 的試跑模式（`p_dry_run`，不寫入）算出保留 / 新增 / 移除的名單，顯示在 `PinConfirmDialog` 裡（[ReplaceRosterDialog.tsx](app/admin/teams/_components/ReplaceRosterDialog.tsx)）。確認時送 PIN 和主辦看到的三份 email 清單；後端依序檢查：rate limit（`submission-replace:<ip>`，每分鐘 5 次）→ PIN 是本人 → 再試跑一次，和送來的清單比對（`sameReplacementPlan()`），不同就回 409，不取代
+- **原因代碼**（[lib/forms/review.ts](lib/forms/review.ts)，2026-12 決定）：
+  - `duplicate_team`：可套用（= 取代名單）
+  - `email_in_other_team`：不可套用，要先把人從原本的隊伍移除
+  - `team_size_out_of_range`：**隊伍照樣建立**，只是列入待處理；主辦修改名單後標記完成。不可套用（套用會建出第二支隊伍）
+  - `missing_member_email`、`duplicate_email_in_roster`、`missing_name`（缺隊名、隊長姓名，或某格有資料但沒填姓名）、`wrong_form_for_mode`：都不寫入、不可套用
+  - 檢查順序：表單格式 → 同一隊 → email 在別隊 → 寫入 → 人數
+- **模式不符**：個人模式的部署收到隊伍報名、或反過來，都列為 `wrong_form_for_mode`，不寫入
+- **個人模式的流程不碰隊伍模式**：一鍵分隊、取消分隊、個人確認、退回候補、在隊伍間移動球員，這些 API 在隊伍模式回 409（[lib/auth/individualModeOnly.ts](lib/auth/individualModeOnly.ts)）。`/admin/teams` 在隊伍模式只顯示：公開時間、待處理表單、未配對 waiver，以及唯讀的隊伍名單（人數不符的隊伍以琥珀色標示）
+- **設定頁**：報名方式、每隊人數上下限（隊伍模式才顯示），隊伍模式下隱藏分隊策略。報名方式的鎖定看 `registration_opens_at`（[lib/registrationMode.ts](lib/registrationMode.ts)；沒設定或還沒到就能切換，開始新一屆會清掉這個時間）。PATCH route 用資料庫裡的開始時間再擋一次，而且只擋「真的改變」（表單每次儲存都會送目前的模式）。下限大於上限時回 400
+- **隊伍模式的外籍名額**：確認隊伍時檢查，規則是 [lib/foreignQuota.ts](lib/foreignQuota.ts) 的 `teamConfirmForeignIssue()`（確認 UI 下一步做）：`tournament` 範圍 = 已確認隊伍的非台灣人 + 這隊的非台灣人 ≤ 上限，這隊沒有非台灣人時一律不擋；`team` 範圍 = 這隊的非台灣人 ≤ 上限
 
 **D8. 外籍名額**：`foreign_quota_scope` 值為 `none`、`tournament` 或 `team`，搭配一個上限數字。
 - `tournament`：同 v1，確認個人時檢查整個賽事的人數

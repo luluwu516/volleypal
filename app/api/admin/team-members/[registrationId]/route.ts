@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getAdminSession } from "@/lib/auth/getSession";
+import { refuseInTeamMode } from "@/lib/auth/individualModeOnly";
 import { supabaseAdmin } from "@/lib/supabase/server";
 
 const Body = z.object({ targetTeamId: z.string().uuid() });
@@ -27,6 +28,8 @@ export async function PATCH(
     return NextResponse.json({ error: "locked" }, { status: 403 });
   }
 
+  const teamMode = await refuseInTeamMode();
+  if (teamMode) return teamMode;
   const { registrationId } = await params;
   const { targetTeamId } = Body.parse(await req.json());
 
