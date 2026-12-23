@@ -20,12 +20,10 @@ export function BrandingForm({
   tournamentId,
   themeColor,
   logoSrc,
-  disabled,
 }: {
   tournamentId: string;
   themeColor: string;
   logoSrc: string | null;
-  disabled: boolean;
 }) {
   const router = useRouter();
   const current = themeOf(themeColor).key;
@@ -113,7 +111,7 @@ export function BrandingForm({
                 type="button"
                 role="radio"
                 aria-checked={selected}
-                disabled={disabled || busy !== null}
+                disabled={busy !== null}
                 onClick={() => pickColor(c.key)}
                 className={`flex flex-col items-center gap-1 rounded-md border px-1 py-2 text-xs transition disabled:opacity-60 ${
                   selected ? "border-foreground/70 bg-white/5" : "border-border/40 hover:bg-white/5"
@@ -164,7 +162,7 @@ export function BrandingForm({
             <Button
               type="button"
               size="sm"
-              disabled={disabled || busy !== null}
+              disabled={busy !== null}
               onClick={() => fileRef.current?.click()}
             >
               {busy === "logo" ? "處理中…" : logoSrc ? "更換 logo" : "上傳 logo"}
@@ -176,7 +174,7 @@ export function BrandingForm({
                     type="button"
                     size="sm"
                     variant="destructive"
-                    disabled={disabled || busy !== null}
+                    disabled={busy !== null}
                     onClick={remove}
                   >
                     確定移除
@@ -196,7 +194,7 @@ export function BrandingForm({
                   type="button"
                   size="sm"
                   variant="outline"
-                  disabled={disabled || busy !== null}
+                  disabled={busy !== null}
                   onClick={() => setConfirmRemove(true)}
                 >
                   移除 logo

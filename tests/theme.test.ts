@@ -1,3 +1,5 @@
+import { readFileSync, readdirSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_THEME,
@@ -69,14 +71,29 @@ describe("themeOf", () => {
 
 describe("themeStyle", () => {
   it("sets the variables the buttons, focus ring and accents read", () => {
-    const s = themeStyle("sky");
-    const c = themeOf("sky");
-    expect(s).toEqual({
-      "--primary": c.primary,
-      "--ring": c.primary,
-      "--brand-strong": c.strong,
-      "--brand-soft": c.soft,
-      "--brand-to": c.to,
+    // Written out, not taken from themeOf(): swapped shades must fail here.
+    expect(themeStyle("sky")).toEqual({
+      "--primary": "#38bdf8",
+      "--ring": "#38bdf8",
+      "--brand-strong": "#7dd3fc",
+      "--brand-soft": "#bae6fd",
+      "--brand-to": "#a5f3fc",
     });
+  });
+});
+
+describe("theme_color CHECK", () => {
+  it("the latest migration's list is exactly THEME_KEYS", () => {
+    // A color added to lib/theme.ts without a migration passes the PATCH
+    // route's zod check and then fails in the database with a 500.
+    const dir = path.join(__dirname, "../supabase/migrations");
+    let latest: string[] | null = null;
+    for (const f of readdirSync(dir).filter((f) => f.endsWith(".sql")).sort()) {
+      const sql = readFileSync(path.join(dir, f), "utf8");
+      for (const m of sql.matchAll(/theme_color\s+in\s*\(([^)]*)\)/gi)) {
+        latest = [...m[1].matchAll(/'([^']+)'/g)].map((q) => q[1]);
+      }
+    }
+    expect(latest?.slice().sort()).toEqual([...THEME_KEYS].sort());
   });
 });

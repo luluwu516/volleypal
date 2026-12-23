@@ -47,7 +47,6 @@ interface Props {
    * route enforces the same rule.
    */
   modeLock: string | null;
-  disabled?: boolean;
 }
 
 export function TournamentSettingsForm({
@@ -55,7 +54,6 @@ export function TournamentSettingsForm({
   missingCounts,
   activeCount,
   modeLock,
-  disabled = false,
 }: Props) {
   const router = useRouter();
   const [name, setName] = useState(tournament.name);
@@ -115,40 +113,54 @@ export function TournamentSettingsForm({
   const [nearby, setNearby] = useState(tournament.venue_nearby ?? "");
   const [busy, setBusy] = useState(false);
 
-  // Any field diverging from the row we rendered from is a dirty edit.
-  // Drives the badge next to the Save button plus the disabled state so
-  // admins can tell at a glance whether Save has anything to do.
-  const dirty =
-    name !== tournament.name ||
-    year !== tournament.year ||
-    strategy !== tournament.grouping_strategy ||
-    numTeams !== clampTeamCount(tournament.num_teams, savedGroups) ||
-    numGroups !== savedGroups ||
-    JSON.stringify(fromTierSwitches(tierSwitches)) !== JSON.stringify(fromTierSwitches(savedTiers)) ||
-    dayStartsAt !== savedStart ||
-    groupRounds !== clampGroupRounds(tournament.group_rounds) ||
-    numCourts !== tournament.num_courts ||
-    matchDuration !== tournament.match_duration_min ||
-    groupTimeLimit !== (tournament.group_stage_time_limit_min ?? 0) ||
-    maxActive !== tournament.max_active_participants ||
-    maxNonTw !== tournament.max_non_taiwanese ||
-    nonTwScope !== (tournament.non_taiwanese_scope ?? "none") ||
-    regMode !== tournament.registration_mode ||
-    minTeamSize !== tournament.min_team_size ||
-    maxTeamSize !== tournament.max_team_size ||
-    allowBroadcast !== tournament.allow_player_broadcast ||
-    rulesUrl !== (tournament.rules_doc_url ?? "") ||
-    regUrl !== (tournament.registration_form_url ?? "") ||
-    waiverUrl !== (tournament.waiver_url ?? "") ||
-    regSheet !== (tournament.registration_sheet_id ?? "") ||
-    waiverSheet !== (tournament.waiver_sheet_id ?? "") ||
-    address !== (tournament.venue_address ?? "") ||
-    transport !== (tournament.venue_transport ?? "") ||
-    lunch !== (tournament.venue_lunch_options ?? "") ||
-    drink !== (tournament.venue_drink_options ?? "") ||
-    dinnerName !== (tournament.dinner_venue_name ?? "") ||
-    dinnerAddress !== (tournament.dinner_venue_address ?? "") ||
-    nearby !== (tournament.venue_nearby ?? "");
+  // The PATCH body, in the shape the route takes. Only the fields that
+  // differ from `baseline` are sent: an admin saving the lunch list from a
+  // page opened hours ago must not send back the stale values of everything
+  // else (re-enabling the player broadcast someone just turned off, or
+  // undoing the team count the scheduler wrote).
+  const values = {
+    name,
+    year,
+    grouping_strategy: strategy,
+    num_teams: numTeams,
+    num_groups: numGroups,
+    group_rounds: groupRounds,
+    tier_options: fromTierSwitches(tierSwitches),
+    day_starts_at: dayStartsAt,
+    num_courts: numCourts,
+    match_duration_min: matchDuration,
+    group_stage_time_limit_min: groupTimeLimit || null,
+    max_active_participants: maxActive,
+    max_non_taiwanese: maxNonTw,
+    non_taiwanese_scope: nonTwScope,
+    registration_mode: regMode,
+    min_team_size: minTeamSize,
+    max_team_size: maxTeamSize,
+    allow_player_broadcast: allowBroadcast,
+    rules_doc_url: rulesUrl.trim() || null,
+    registration_form_url: regUrl.trim() || null,
+    waiver_url: waiverUrl.trim() || null,
+    registration_sheet_id: regSheet.trim() || null,
+    waiver_sheet_id: waiverSheet.trim() || null,
+    venue_address: address || null,
+    venue_transport: transport || null,
+    venue_lunch_options: lunch || null,
+    venue_drink_options: drink || null,
+    dinner_venue_name: dinnerName || null,
+    dinner_venue_address: dinnerAddress || null,
+    venue_nearby: nearby || null,
+  };
+  // What the inputs started from (the tournament prop at mount, run through
+  // the same shaping), moved forward on each save. Not the live prop: after
+  // router.refresh() it may carry another admin's change, and comparing
+  // against it would make this page's stale input look like an edit.
+  const [baseline, setBaseline] = useState(values);
+  const changes = Object.fromEntries(
+    Object.entries(values).filter(
+      ([k, v]) => JSON.stringify(v) !== JSON.stringify(baseline[k as keyof typeof values]),
+    ),
+  );
+  const dirty = Object.keys(changes).length > 0;
 
   // The team-count options are multiples of the group count, so switching
   // groups snaps the count to the nearest one that splits evenly.
@@ -162,6 +174,10 @@ export function TournamentSettingsForm({
   }
 
   async function save() {
+    if (!dirty) {
+      toast.info("沒有變更");
+      return;
+    }
     if (teamMode && minTeamSize > maxTeamSize) {
       toast.error("每隊人數下限不能大於上限");
       return;
@@ -170,51 +186,20 @@ export function TournamentSettingsForm({
       toast.error("非台灣配額不能超過總人數上限");
       return;
     }
+    const sent = values;
     setBusy(true);
     try {
       const res = await fetch(`/api/admin/tournament/${tournament.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name,
-          year,
-          grouping_strategy: strategy,
-          num_teams: numTeams,
-          num_groups: numGroups,
-          group_rounds: groupRounds,
-          tier_options: fromTierSwitches(tierSwitches),
-          day_starts_at: dayStartsAt,
-          num_courts: numCourts,
-          match_duration_min: matchDuration,
-          group_stage_time_limit_min: groupTimeLimit || null,
-          max_active_participants: maxActive,
-          max_non_taiwanese: maxNonTw,
-          non_taiwanese_scope: nonTwScope,
-          // Unchanged values are re-sent; the route only refuses an actual
-          // mode change after registration opens.
-          registration_mode: regMode,
-          min_team_size: minTeamSize,
-          max_team_size: maxTeamSize,
-          allow_player_broadcast: allowBroadcast,
-          rules_doc_url: rulesUrl || null,
-          registration_form_url: regUrl || null,
-          waiver_url: waiverUrl || null,
-          registration_sheet_id: regSheet.trim() || null,
-          waiver_sheet_id: waiverSheet.trim() || null,
-          venue_address: address || null,
-          venue_transport: transport || null,
-          venue_lunch_options: lunch || null,
-          venue_drink_options: drink || null,
-          dinner_venue_name: dinnerName || null,
-          dinner_venue_address: dinnerAddress || null,
-          venue_nearby: nearby || null,
-        }),
+        body: JSON.stringify(changes),
       });
       if (!res.ok) {
         const j = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(j.error ?? "Save failed");
+        throw new Error(j.error ?? "儲存失敗");
       }
       toast.success("已儲存");
+      setBaseline(sent);
       router.refresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -237,10 +222,7 @@ export function TournamentSettingsForm({
         </CardTitle>
       </CardHeader>
       <CardContent>
-        <fieldset
-          disabled={disabled}
-          className="flex flex-col gap-3 min-w-0 disabled:opacity-60 group"
-        >
+        <div className="flex flex-col gap-3 min-w-0">
         <div>
           <Label htmlFor="name">賽事名稱</Label>
           <Input
@@ -582,7 +564,7 @@ export function TournamentSettingsForm({
           </div>
         </div>
 
-        </fieldset>
+        </div>
       </CardContent>
     </Card>
 
@@ -593,7 +575,7 @@ export function TournamentSettingsForm({
     <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] bg-background/80 backdrop-blur-sm py-2 -mx-4 px-4 border-t border-border/30 flex items-center gap-2">
       <Button
         onClick={save}
-        disabled={busy || !dirty || disabled}
+        disabled={busy}
         className="flex-1"
       >
         {busy ? "儲存中…" : "儲存"}
