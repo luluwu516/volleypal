@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getAdminSession } from "@/lib/auth/getSession";
 import { supabaseAdmin } from "@/lib/supabase/server";
+import { refuseInTeamMode } from "@/lib/auth/individualModeOnly";
 
 const Body = z.object({
   name: z.string().min(1).max(60),
@@ -21,6 +22,10 @@ export async function PATCH(
   if (sess.locked) {
     return NextResponse.json({ error: "locked" }, { status: 403 });
   }
+  // Team mode renames through the team review route, which checks for a
+  // duplicate name (the team form's duplicate check relies on names).
+  const refused = await refuseInTeamMode();
+  if (refused) return refused;
   const { id } = await params;
   const { name } = Body.parse(await req.json());
   const { error } = await supabaseAdmin()

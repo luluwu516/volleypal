@@ -84,9 +84,12 @@ export async function PATCH(
     }
   }
 
+  // Dropping referee_from makes the choice stick: autoFill only fills a
+  // referee from a plan (D13), so neither a team picked here nor a clear to
+  // 現場協調 is ever replaced by the planned source later.
   const { error } = await db
     .from("matches")
-    .update({ referee_team_id: refereeTeamId })
+    .update({ referee_team_id: refereeTeamId, referee_from: null })
     .eq("id", matchId);
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 400 });

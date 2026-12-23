@@ -125,7 +125,8 @@ function onFormSubmit(e) {
   var responses = extractResponses_(e);
   var payload = {
     tournament_id: tournamentId,
-    submitted_at: new Date().toISOString(),
+    submitted_at: responseTimestamp_(e),
+    form_response_id: responseId_(e),
     form_type: 'waiver',
     responses: responses
   };
@@ -167,7 +168,7 @@ function testOnFormSubmit() {
     }
   };
   onFormSubmit(fakeEvent);
-  Logger.log('testOnFormSubmit done — inspect Supabase registrations.waiver_signed_at or pending_waivers.');
+  Logger.log('testOnFormSubmit done — check Supabase waivers.registration_id (set = matched).');
 }
 
 function logError_(payload, message) {
@@ -210,4 +211,25 @@ function getResponsesSheet_() {
     try { return SpreadsheetApp.openById(id); } catch (e) { Logger.log(e); }
   }
   return null;
+}
+
+// Google's ID for this response. The webhook stores every submission and
+// uses this to recognise a retry of one it already has, so the 3-attempt
+// retry loop above can never create duplicates. Null for the mocked
+// testOnFormSubmit event and for spreadsheet-bound triggers.
+function responseId_(e) {
+  if (e && e.response && typeof e.response.getId === 'function') {
+    return e.response.getId();
+  }
+  return null;
+}
+
+// When the respondent actually submitted, per Google. Falls back to now for
+// the mocked test event. Waivers record this as the signing time, so it
+// shouldn't drift with retries.
+function responseTimestamp_(e) {
+  if (e && e.response && typeof e.response.getTimestamp === 'function') {
+    return e.response.getTimestamp().toISOString();
+  }
+  return new Date().toISOString();
 }

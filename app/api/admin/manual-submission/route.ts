@@ -1,0 +1,134 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { unlockedAdminOr, errorText, jsonError } from "@/lib/auth/guard";
+import { supabaseAdmin } from "@/lib/supabase/server";
+import { getCurrentTournament } from "@/lib/db/repository";
+import { sheetsReaderFromEnv } from "@/lib/google/sheets";
+import { GoogleSetupError } from "@/lib/google/serviceAccount";
+import { ingestSubmission } from "@/lib/forms/ingest";
+import { REVIEW_REASON_LABEL } from "@/lib/forms/review";
+import { dbEntry, parseTsv, pastedEntry, reconcile } from "@/lib/reconcile";
+import { formLabel, formTypeFor } from "@/lib/reconcileRun";
+import type { SubmissionStatus } from "@/lib/db/types";
+
+/**
+ * 手動補件 (D9): an admin pastes one row copied from the response sheet,
+ * previews how it was read, then submits it through the webhook's own path
+ * (store first, then process — lib/forms/ingest). Covers the registration
+ * form (the team form in team mode) and the waiver form.
+ *
+ * Which column is which comes from the sheet's header row: read through the
+ * service account when that works, otherwise pasted by the admin too
+ * (2026-12 decision) — a broken sheet share is exactly when this is needed.
+ *
+ * Submit re-parses the same text rather than trusting the preview, and the
+ * row's content key is the form_response_id, so the same row can't go in
+ * twice (paste after a one-click import included).
+ */
+
+const Body = z.object({
+  action: z.enum(["preview", "submit"]),
+  kind: z.enum(["registration", "waiver"]),
+  header: z.string().max(20000).optional(),
+  row: z.string().min(1, "請貼上一列資料").max(50000),
+});
+
+export async function POST(req: Request) {
+  const guard = await unlockedAdminOr();
+  if ("response" in guard) return guard.response;
+  try {
+    const body = Body.parse(await req.json());
+    const tournament = await getCurrentTournament();
+    if (!tournament) return jsonError("尚未建立賽事", 404);
+    const formType = formTypeFor(body.kind, tournament.registration_mode);
+    let timeZone = process.env.NEXT_PUBLIC_APP_TZ || "America/Los_Angeles";
+
+    let headers: string[] | null = null;
+    let headerSource: "pasted" | "sheet" = "pasted";
+    if (body.header?.trim()) {
+      headers = (parseTsv(body.header.trim())[0] ?? []).map((h) => h.trim());
+    } else {
+      const sheetId = body.kind === "waiver" ? tournament.waiver_sheet_id : tournament.registration_sheet_id;
+      let reason = `還沒填「${formLabel(formType)}」的回應試算表`;
+      if (sheetId) {
+        try {
+          const data = await sheetsReaderFromEnv().read(sheetId);
+          headers = data.headers;
+          timeZone = data.timeZone;
+          headerSource = "sheet";
+        } catch (e) {
+          if (!(e instanceof GoogleSetupError)) throw e;
+          reason = e.message;
+        }
+      }
+      if (!headers) {
+        return NextResponse.json(
+          { needHeader: true, reason: `${reason}，所以讀不到標題列。請把試算表的第一列（標題列）也複製貼上。` },
+          { status: body.action === "preview" ? 200 : 400 },
+        );
+      }
+    }
+
+    const rows = parseTsv(body.row.replace(/\s+$/, "")).filter((r) => r.some((c) => c.trim()));
+    if (rows.length !== 1) {
+      return jsonError(rows.length === 0 ? "這一列是空的" : `一次只能貼一列（貼上的內容有 ${rows.length} 列）`, 400);
+    }
+    const parsed = pastedEntry(formType, headers, rows[0], timeZone);
+    if (!parsed.entry) return jsonError(parsed.error ?? "無法解析", 400);
+    const entry = parsed.entry;
+
+    const db = supabaseAdmin();
+    const { data: existing, error: exErr } = await db
+      .from("form_submissions")
+      .select("id, status, review_reason, submitted_at, responses, form_response_id")
+      .eq("tournament_id", tournament.id)
+      .eq("form_type", formType);
+    if (exErr) throw exErr;
+    const warnings = [...parsed.warnings];
+    const already = (existing ?? []).some((s) => s.form_response_id === entry.key);
+    if (already) warnings.push("這一列已經補入過，不會再建立一次");
+    const near = reconcile(
+      [entry],
+      (existing ?? []).map((s) =>
+        dbEntry(formType, s as { id: string; status: SubmissionStatus; review_reason: string | null; submitted_at: string | null; responses: unknown }),
+      ),
+    ).matched[0];
+    if (near && !already) {
+      warnings.push(`資料庫已經有同一時間送出的「${near.db.label}」，這一列可能已經收到了，送出前請先確認`);
+    }
+
+    if (body.action === "preview") {
+      return NextResponse.json({
+        formType,
+        formLabel: formLabel(formType),
+        headerSource,
+        label: entry.label,
+        email: entry.email,
+        submittedAt: entry.submittedAt,
+        fields: Object.entries(entry.responses).map(([title, v]) => ({ title, value: v.join(", ") })),
+        warnings,
+        alreadyImported: already,
+      });
+    }
+
+    if (already) return jsonError("這一列已經補入過", 409);
+    const r = await ingestSubmission(db, tournament, {
+      formType,
+      formResponseId: entry.key,
+      submittedAt: entry.submittedAt,
+      responses: entry.responses,
+    });
+    if (r.duplicate) return jsonError("這一列已經補入過", 409);
+    return NextResponse.json({
+      submissionId: r.submissionId,
+      status: r.outcome.status,
+      detail:
+        r.outcome.status === "needs_review"
+          ? `${REVIEW_REASON_LABEL[r.outcome.reason] ?? r.outcome.reason}：${r.outcome.detail}`
+          : r.outcome.detail,
+    });
+  } catch (e) {
+    console.error("manual submission failed", e);
+    return jsonError(e instanceof z.ZodError ? (e.issues[0]?.message ?? "請求格式不正確") : errorText(e), 400);
+  }
+}

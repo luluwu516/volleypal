@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
+import { confirmBlockedByForeignQuota } from "@/lib/foreignQuota";
 import { getAdminSession } from "@/lib/auth/getSession";
+import { refuseInTeamMode } from "@/lib/auth/individualModeOnly";
 import { supabaseAdmin } from "@/lib/supabase/server";
 
 /**
@@ -23,12 +25,14 @@ export async function POST(
   if (sess.locked) {
     return NextResponse.json({ error: "locked" }, { status: 403 });
   }
+  const teamMode = await refuseInTeamMode();
+  if (teamMode) return teamMode;
   const { id } = await params;
   const db = supabaseAdmin();
 
   const { data: reg, error: regErr } = await db
     .from("registrations")
-    .select("id, tournament_id, is_active, is_taiwanese, waiver_signed_at")
+    .select("id, tournament_id, is_active, is_taiwanese")
     .eq("id", id)
     .maybeSingle();
   if (regErr) {
@@ -41,7 +45,16 @@ export async function POST(
     // Already active — treat as no-op so the UI is safe to double-click.
     return NextResponse.json({ ok: true, noop: true });
   }
-  if (!reg.waiver_signed_at) {
+  // Signed = some non-archived waiver is matched to this registration (D10).
+  const { count: waiverCount, error: wErr } = await db
+    .from("waivers")
+    .select("id", { count: "exact", head: true })
+    .eq("registration_id", id)
+    .is("archived_at", null);
+  if (wErr) {
+    return NextResponse.json({ error: wErr.message }, { status: 400 });
+  }
+  if (!waiverCount) {
     return NextResponse.json(
       { reason: "waiver_missing", message: "尚未簽署 waiver,無法確認" },
       { status: 400 },
@@ -50,7 +63,7 @@ export async function POST(
 
   const { data: tournament, error: tErr } = await db
     .from("tournaments")
-    .select("max_active_participants, max_non_taiwanese")
+    .select("max_active_participants, max_non_taiwanese, non_taiwanese_scope")
     .eq("id", reg.tournament_id)
     .maybeSingle();
   if (tErr || !tournament) {
@@ -85,7 +98,16 @@ export async function POST(
       { status: 400 },
     );
   }
-  if (!reg.is_taiwanese && nonTwCount >= tournament.max_non_taiwanese) {
+  // D8: only the tournament scope caps confirmation; a team-scope cap is
+  // enforced when teams are built, and "none" has no cap.
+  if (
+    confirmBlockedByForeignQuota(
+      tournament.non_taiwanese_scope,
+      tournament.max_non_taiwanese,
+      nonTwCount,
+      { isTaiwanese: reg.is_taiwanese },
+    )
+  ) {
     return NextResponse.json(
       {
         reason: "non_tw_quota_full",

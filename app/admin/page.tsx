@@ -1,27 +1,23 @@
 import Link from "next/link";
 import { Settings } from "lucide-react";
-import { getAdminSession } from "@/lib/auth/getSession";
-import { getCurrentTournament } from "@/lib/db/repository";
-import type { GroupingStrategy } from "@/lib/db/types";
+import { requireAdminPage } from "@/lib/auth/getSession";
+import { getCurrentTournament, listMatches, listMatchSets } from "@/lib/db/repository";
+import { tiesToDecide } from "@/lib/ranking-helpers";
+import { tieOrdersOf } from "@/lib/tieOrders";
+import { strategyLabel } from "@/lib/classifiers";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { LogoutButton } from "./_components/LogoutButton";
 import { LockButton } from "./_components/LockButton";
 import { LockedBanner } from "@/components/LockedBanner";
 
-const STRATEGY_SUBTITLE: Record<GroupingStrategy, string> = {
-  zodiac_together: "同星座象",
-  zodiac_mixed: "打散星座象",
-  mbti_together: "同 MBTI 氣質",
-  mbti_mixed: "打散 MBTI 氣質",
-};
-
 export const dynamic = "force-dynamic";
 
 export default async function AdminHome() {
-  const sess = await getAdminSession();
+  const sess = await requireAdminPage();
   const tournament = await getCurrentTournament().catch(() => null);
   const locked = Boolean(sess.locked);
+  const undecided = tournament ? await undecidedTies(tournament) : [];
 
   return (
     <div className="flex flex-col gap-5">
@@ -33,6 +29,15 @@ export default async function AdminHome() {
       </div>
 
       {locked && <LockedBanner />}
+
+      {undecided.length > 0 && (
+        <Link
+          href="/admin/scheduler"
+          className="rounded-lg border border-amber-400/60 bg-amber-400/5 px-3 py-2 text-sm text-amber-300"
+        >
+          ⚠ 預賽同分需要主辦決定名次：{undecided.join("、")} →
+        </Link>
+      )}
 
       {tournament ? (
         <TournamentCardLink disabled={locked}>
@@ -73,7 +78,7 @@ export default async function AdminHome() {
           title="分隊"
           subtitle={
             tournament
-              ? STRATEGY_SUBTITLE[tournament.grouping_strategy]
+              ? strategyLabel(tournament.grouping_strategy)
               : "尚未設定"
           }
           disabled={locked}
@@ -159,4 +164,18 @@ function AdminTile({
     );
   }
   return <Link href={href}>{inner}</Link>;
+}
+
+/** Labels of D24 step-6 ties nobody has decided yet. Best-effort: a read
+ *  error just hides the reminder, the schedule page still lists them. */
+async function undecidedTies(tournament: NonNullable<Awaited<ReturnType<typeof getCurrentTournament>>>) {
+  try {
+    const matches = await listMatches(tournament.id);
+    const sets = await listMatchSets(matches.map((m) => m.id));
+    return tiesToDecide(matches, sets, tieOrdersOf(tournament))
+      .filter((t) => !t.decided)
+      .map((t) => t.label);
+  } catch {
+    return [];
+  }
 }

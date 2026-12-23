@@ -4,6 +4,7 @@ import { getAdminSession } from "@/lib/auth/getSession";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { findAdminByPin } from "@/lib/auth/pin";
 import { tryRateLimit, clientIp } from "@/lib/rateLimit";
+import { buildBackupPayload, FORMAT_VERSION } from "@/lib/backup";
 
 // Backup restore: takes a JSON payload matching /api/admin/export's output
 // and replaces the CURRENT tournament wholesale.
@@ -17,19 +18,25 @@ import { tryRateLimit, clientIp } from "@/lib/rateLimit";
 // PIN-gated (same admin) + rate-limited because this is the most
 // destructive operation in the app.
 
+const Row = z.record(z.string(), z.unknown());
 const Body = z.object({
   pin: z.string().min(4).max(32),
+  // Only backups of this app version (D22). The RPC refuses others too; this
+  // check just turns that into a readable message before any snapshot work.
   payload: z.object({
-    tournament: z.record(z.string(), z.unknown()),
-    teams: z.array(z.record(z.string(), z.unknown())).default([]),
-    team_members: z.array(z.record(z.string(), z.unknown())).default([]),
-    matches: z.array(z.record(z.string(), z.unknown())).default([]),
-    match_sets: z.array(z.record(z.string(), z.unknown())).default([]),
-    registrations: z.array(z.record(z.string(), z.unknown())).default([]),
-    announcements: z.array(z.record(z.string(), z.unknown())).default([]),
-    // Defaulted like the rest, which also keeps backups taken before orphan
-    // waivers were exported importable — they just restore none.
-    pending_waivers: z.array(z.record(z.string(), z.unknown())).default([]),
+    format_version: z.literal(FORMAT_VERSION, {
+      error: `只能匯入格式版本 ${FORMAT_VERSION} 的備份。較舊的備份請用歷屆備份檢視頁查看。`,
+    }),
+    tournament: Row,
+    form_submissions: z.array(Row).default([]),
+    registrations: z.array(Row).default([]),
+    teams: z.array(Row).default([]),
+    team_members: z.array(Row).default([]),
+    waivers: z.array(Row).default([]),
+    matches: z.array(Row).default([]),
+    match_sets: z.array(Row).default([]),
+    announcements: z.array(Row).default([]),
+    tournament_logos: z.array(Row).default([]),
   }),
 });
 
@@ -48,7 +55,14 @@ export async function POST(req: Request) {
     );
   }
 
-  const body = Body.parse(await req.json());
+  const parsed = Body.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message ?? "備份檔格式不正確" },
+      { status: 400 },
+    );
+  }
+  const body = parsed.data;
   const admin = await findAdminByPin(body.pin);
   if (!admin || admin.id !== sess.adminId) {
     return NextResponse.json({ error: "PIN 不正確" }, { status: 401 });
@@ -67,65 +81,25 @@ export async function POST(req: Request) {
   // enum) can bail mid-insert leaving the tournament in a mangled state — this
   // row is the "put back what was there" tape. Manual recovery: query
   // import_backups by created_at, re-POST the payload column to /api/admin/import.
-  const { data: existingTournaments } = await db
-    .from("tournaments")
-    .select("id, name")
-    .order("created_at", { ascending: false });
-  const anyExisting = (existingTournaments ?? []).length > 0;
-  if (anyExisting) {
-    // Build the same shape /api/admin/export produces so the backup can be
-    // fed straight back through /api/admin/import.
-    const tid = existingTournaments![0].id;
-    const [
-      tRow,
-      teamsRes,
-      membersRes,
-      matchesRes,
-      setsRes,
-      regsRes,
-      annRes,
-      pendingRes,
-    ] = await Promise.all([
-        db.from("tournaments").select("*").eq("id", tid).maybeSingle(),
-        db.from("teams").select("*").eq("tournament_id", tid),
-        db
-          .from("teams")
-          .select("id")
-          .eq("tournament_id", tid)
-          .then(async (r) => {
-            const ids = (r.data ?? []).map((t: { id: string }) => t.id);
-            if (ids.length === 0) return { data: [] as unknown[] };
-            return db.from("team_members").select("*").in("team_id", ids);
-          }),
-        db.from("matches").select("*").eq("tournament_id", tid),
-        db
-          .from("matches")
-          .select("id")
-          .eq("tournament_id", tid)
-          .then(async (r) => {
-            const ids = (r.data ?? []).map((m: { id: string }) => m.id);
-            if (ids.length === 0) return { data: [] as unknown[] };
-            return db.from("match_sets").select("*").in("match_id", ids);
-          }),
-        db.from("registrations").select("*").eq("tournament_id", tid),
-        db.from("announcements").select("*").eq("tournament_id", tid),
-        db.from("pending_waivers").select("*").eq("tournament_id", tid),
-      ]);
-    const snapshot = {
-      snapshotted_at: new Date().toISOString(),
-      tournament: tRow.data,
-      teams: teamsRes.data ?? [],
-      team_members: membersRes.data ?? [],
-      matches: matchesRes.data ?? [],
-      match_sets: setsRes.data ?? [],
-      registrations: regsRes.data ?? [],
-      announcements: annRes.data ?? [],
-      pending_waivers: pendingRes.data ?? [],
-    };
+  let snapshot;
+  try {
+    snapshot = await buildBackupPayload(db);
+  } catch (e) {
+    const message =
+      typeof e === "object" && e && "message" in e
+        ? String((e as { message: unknown }).message)
+        : String(e);
+    return NextResponse.json(
+      { error: `無法建立備份,已中止匯入:${message}`, stage: "snapshot" },
+      { status: 500 },
+    );
+  }
+  if (snapshot) {
+    // Same shape as an export, so it can be fed straight back through here.
     const { error: backupErr } = await db.from("import_backups").insert({
       created_by: sess.adminId,
       reason: `before import of ${tournament.id}`,
-      payload: snapshot,
+      payload: { ...snapshot, snapshotted_at: new Date().toISOString() },
     });
     if (backupErr) {
       return NextResponse.json(

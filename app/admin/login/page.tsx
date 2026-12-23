@@ -9,13 +9,16 @@ export const dynamic = "force-dynamic";
 // bookmarked /admin/login doesn't send an authenticated admin back to the
 // PIN prompt.
 export default async function LoginPage() {
+  let loggedIn = false;
   try {
-    const sess = await getAdminSession();
-    if (sess.adminId) redirect("/admin");
+    loggedIn = Boolean((await getAdminSession()).adminId);
   } catch {
     // Session cookie not configured / decryption failed → fall through to
     // the form so the user can log in.
   }
+  // Outside the try: redirect() works by throwing, and the catch above
+  // would swallow it.
+  if (loggedIn) redirect("/admin");
   return (
     <Suspense fallback={null}>
       <LoginForm />

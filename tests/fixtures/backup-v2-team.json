@@ -1,0 +1,3249 @@
+{
+  "format_version": 2,
+  "tournament": {
+    "id": "11111111-1111-4111-8111-111111111111",
+    "name": "2027 測試盃",
+    "year": 2027,
+    "registration_mode": "team",
+    "registration_opens_at": null,
+    "registration_closes_at": null,
+    "max_active_participants": 80,
+    "min_team_size": 2,
+    "max_team_size": 4,
+    "non_taiwanese_scope": "team",
+    "max_non_taiwanese": 2,
+    "registration_sheet_id": null,
+    "waiver_sheet_id": null,
+    "grouping_strategy": "balanced",
+    "teams_public_at": "2026-12-22T20:49:18.444286+00:00",
+    "num_teams": 12,
+    "num_groups": 4,
+    "group_rounds": 1,
+    "tier_options": [
+      {
+        "tier": "bronze",
+        "third_place": false
+      }
+    ],
+    "match_day_date": "2027-05-15",
+    "day_starts_at": null,
+    "num_courts": 3,
+    "match_duration_min": 30,
+    "group_stage_time_limit_min": null,
+    "allow_player_broadcast": true,
+    "rules_doc_url": null,
+    "registration_form_url": null,
+    "waiver_url": null,
+    "venue_address": null,
+    "venue_transport": null,
+    "venue_nearby": null,
+    "venue_lunch_options": null,
+    "venue_drink_options": null,
+    "dinner_venue_name": null,
+    "dinner_venue_address": null,
+    "created_at": "2026-12-22T20:49:18.444286+00:00"
+  },
+  "form_submissions": [
+    {
+      "id": "7acbea0e-a71b-421f-ba13-fa8260002bb1",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "form_type": "team_registration",
+      "form_response_id": "fixture-1",
+      "submitted_at": "2027-04-01T12:00:01+00:00",
+      "received_at": "2026-12-22T20:49:18.689471+00:00",
+      "responses": {
+        "隊伍名稱": [
+          "測試隊 01"
+        ],
+        "隊長 Email": [
+          "t01-1@example.com"
+        ],
+        "隊長國籍": [
+          "台灣"
+        ],
+        "隊長姓名": [
+          "隊長 01"
+        ],
+        "隊長性別": [
+          "男"
+        ],
+        "隊長電話": [
+          "0900-000-001"
+        ],
+        "隊員 2 Email": [
+          "t01-2@example.com"
+        ],
+        "隊員 3 Email": [
+          "t01-3@example.com"
+        ],
+        "隊員 2 國籍": [
+          "台灣"
+        ],
+        "隊員 2 姓名": [
+          "隊員 01-2"
+        ],
+        "隊員 2 性別": [
+          "女"
+        ],
+        "隊員 3 國籍": [
+          "台灣"
+        ],
+        "隊員 3 姓名": [
+          "隊員 01-3"
+        ],
+        "隊員 3 性別": [
+          "男"
+        ]
+      },
+      "status": "applied",
+      "review_reason": null,
+      "review_detail": "建立隊伍「測試隊 01」，3 位隊員",
+      "resolved_by": null,
+      "resolved_at": null,
+      "resolution": null
+    },
+    {
+      "id": "a5d20906-a9c8-4767-bae2-887d380501c2",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "form_type": "team_registration",
+      "form_response_id": "fixture-2",
+      "submitted_at": "2027-04-01T12:00:02+00:00",
+      "received_at": "2026-12-22T20:49:18.727474+00:00",
+      "responses": {
+        "隊伍名稱": [
+          "測試隊 02"
+        ],
+        "隊長 Email": [
+          "t02-1@example.com"
+        ],
+        "隊長國籍": [
+          "台灣"
+        ],
+        "隊長姓名": [
+          "隊長 02"
+        ],
+        "隊長性別": [
+          "男"
+        ],
+        "隊長電話": [
+          "0900-000-002"
+        ],
+        "隊員 2 Email": [
+          "t02-2@example.com"
+        ],
+        "隊員 3 Email": [
+          "t02-3@example.com"
+        ],
+        "隊員 2 國籍": [
+          "台灣"
+        ],
+        "隊員 2 姓名": [
+          "隊員 02-2"
+        ],
+        "隊員 2 性別": [
+          "女"
+        ],
+        "隊員 3 國籍": [
+          "台灣"
+        ],
+        "隊員 3 姓名": [
+          "隊員 02-3"
+        ],
+        "隊員 3 性別": [
+          "男"
+        ]
+      },
+      "status": "applied",
+      "review_reason": null,
+      "review_detail": "建立隊伍「測試隊 02」，3 位隊員",
+      "resolved_by": null,
+      "resolved_at": null,
+      "resolution": null
+    },
+    {
+      "id": "2a986e10-a187-44de-9a91-fd9dcb4c5ae4",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "form_type": "team_registration",
+      "form_response_id": "fixture-3",
+      "submitted_at": "2027-04-01T12:00:03+00:00",
+      "received_at": "2026-12-22T20:49:18.750725+00:00",
+      "responses": {
+        "隊伍名稱": [
+          "測試隊 03"
+        ],
+        "隊長 Email": [
+          "t03-1@example.com"
+        ],
+        "隊長國籍": [
+          "台灣"
+        ],
+        "隊長姓名": [
+          "隊長 03"
+        ],
+        "隊長性別": [
+          "男"
+        ],
+        "隊長電話": [
+          "0900-000-003"
+        ],
+        "隊員 2 Email": [
+          "t03-2@example.com"
+        ],
+        "隊員 3 Email": [
+          "t03-3@example.com"
+        ],
+        "隊員 2 國籍": [
+          "台灣"
+        ],
+        "隊員 2 姓名": [
+          "隊員 03-2"
+        ],
+        "隊員 2 性別": [
+          "女"
+        ],
+        "隊員 3 國籍": [
+          "台灣"
+        ],
+        "隊員 3 姓名": [
+          "隊員 03-3"
+        ],
+        "隊員 3 性別": [
+          "男"
+        ]
+      },
+      "status": "applied",
+      "review_reason": null,
+      "review_detail": "建立隊伍「測試隊 03」，3 位隊員",
+      "resolved_by": null,
+      "resolved_at": null,
+      "resolution": null
+    },
+    {
+      "id": "aba8aec0-10d7-403c-9624-958b018b7cb1",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "form_type": "team_registration",
+      "form_response_id": "fixture-4",
+      "submitted_at": "2027-04-01T12:00:04+00:00",
+      "received_at": "2026-12-22T20:49:18.776874+00:00",
+      "responses": {
+        "隊伍名稱": [
+          "測試隊 04"
+        ],
+        "隊長 Email": [
+          "t04-1@example.com"
+        ],
+        "隊長國籍": [
+          "台灣"
+        ],
+        "隊長姓名": [
+          "隊長 04"
+        ],
+        "隊長性別": [
+          "男"
+        ],
+        "隊長電話": [
+          "0900-000-004"
+        ],
+        "隊員 2 Email": [
+          "t04-2@example.com"
+        ],
+        "隊員 3 Email": [
+          "t04-3@example.com"
+        ],
+        "隊員 2 國籍": [
+          "台灣"
+        ],
+        "隊員 2 姓名": [
+          "隊員 04-2"
+        ],
+        "隊員 2 性別": [
+          "女"
+        ],
+        "隊員 3 國籍": [
+          "台灣"
+        ],
+        "隊員 3 姓名": [
+          "隊員 04-3"
+        ],
+        "隊員 3 性別": [
+          "男"
+        ]
+      },
+      "status": "applied",
+      "review_reason": null,
+      "review_detail": "建立隊伍「測試隊 04」，3 位隊員",
+      "resolved_by": null,
+      "resolved_at": null,
+      "resolution": null
+    },
+    {
+      "id": "35bf57bf-c095-45cd-afb0-b6fbae250a43",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "form_type": "team_registration",
+      "form_response_id": "fixture-5",
+      "submitted_at": "2027-04-01T12:00:05+00:00",
+      "received_at": "2026-12-22T20:49:18.801177+00:00",
+      "responses": {
+        "隊伍名稱": [
+          "測試隊 05"
+        ],
+        "隊長 Email": [
+          "t05-1@example.com"
+        ],
+        "隊長國籍": [
+          "台灣"
+        ],
+        "隊長姓名": [
+          "隊長 05"
+        ],
+        "隊長性別": [
+          "男"
+        ],
+        "隊長電話": [
+          "0900-000-005"
+        ],
+        "隊員 2 Email": [
+          "t05-2@example.com"
+        ],
+        "隊員 3 Email": [
+          "t05-3@example.com"
+        ],
+        "隊員 2 國籍": [
+          "台灣"
+        ],
+        "隊員 2 姓名": [
+          "隊員 05-2"
+        ],
+        "隊員 2 性別": [
+          "女"
+        ],
+        "隊員 3 國籍": [
+          "美國"
+        ],
+        "隊員 3 姓名": [
+          "隊員 05-3"
+        ],
+        "隊員 3 性別": [
+          "男"
+        ]
+      },
+      "status": "applied",
+      "review_reason": null,
+      "review_detail": "建立隊伍「測試隊 05」，3 位隊員",
+      "resolved_by": null,
+      "resolved_at": null,
+      "resolution": null
+    },
+    {
+      "id": "3f7316f4-2726-472a-b3dd-072d82b1f252",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "form_type": "team_registration",
+      "form_response_id": "fixture-6",
+      "submitted_at": "2027-04-01T12:00:06+00:00",
+      "received_at": "2026-12-22T20:49:18.820647+00:00",
+      "responses": {
+        "隊伍名稱": [
+          "測試隊 06"
+        ],
+        "隊長 Email": [
+          "t06-1@example.com"
+        ],
+        "隊長國籍": [
+          "台灣"
+        ],
+        "隊長姓名": [
+          "隊長 06"
+        ],
+        "隊長性別": [
+          "男"
+        ],
+        "隊長電話": [
+          "0900-000-006"
+        ],
+        "隊員 2 Email": [
+          "t06-2@example.com"
+        ],
+        "隊員 3 Email": [
+          "t06-3@example.com"
+        ],
+        "隊員 2 國籍": [
+          "台灣"
+        ],
+        "隊員 2 姓名": [
+          "隊員 06-2"
+        ],
+        "隊員 2 性別": [
+          "女"
+        ],
+        "隊員 3 國籍": [
+          "台灣"
+        ],
+        "隊員 3 姓名": [
+          "隊員 06-3"
+        ],
+        "隊員 3 性別": [
+          "男"
+        ]
+      },
+      "status": "applied",
+      "review_reason": null,
+      "review_detail": "建立隊伍「測試隊 06」，3 位隊員",
+      "resolved_by": null,
+      "resolved_at": null,
+      "resolution": null
+    },
+    {
+      "id": "080bd2c3-1ff9-49f5-bc08-0edc511dea7c",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "form_type": "team_registration",
+      "form_response_id": "fixture-7",
+      "submitted_at": "2027-04-01T12:00:07+00:00",
+      "received_at": "2026-12-22T20:49:18.839313+00:00",
+      "responses": {
+        "隊伍名稱": [
+          "測試隊 07"
+        ],
+        "隊長 Email": [
+          "t07-1@example.com"
+        ],
+        "隊長國籍": [
+          "台灣"
+        ],
+        "隊長姓名": [
+          "隊長 07"
+        ],
+        "隊長性別": [
+          "男"
+        ],
+        "隊長電話": [
+          "0900-000-007"
+        ],
+        "隊員 2 Email": [
+          "t07-2@example.com"
+        ],
+        "隊員 3 Email": [
+          "t07-3@example.com"
+        ],
+        "隊員 2 國籍": [
+          "台灣"
+        ],
+        "隊員 2 姓名": [
+          "隊員 07-2"
+        ],
+        "隊員 2 性別": [
+          "女"
+        ],
+        "隊員 3 國籍": [
+          "台灣"
+        ],
+        "隊員 3 姓名": [
+          "隊員 07-3"
+        ],
+        "隊員 3 性別": [
+          "男"
+        ]
+      },
+      "status": "applied",
+      "review_reason": null,
+      "review_detail": "建立隊伍「測試隊 07」，3 位隊員",
+      "resolved_by": null,
+      "resolved_at": null,
+      "resolution": null
+    },
+    {
+      "id": "f94d907e-9c1c-4ccc-b19e-c1121e669b57",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "form_type": "team_registration",
+      "form_response_id": "fixture-8",
+      "submitted_at": "2027-04-01T12:00:08+00:00",
+      "received_at": "2026-12-22T20:49:18.871118+00:00",
+      "responses": {
+        "隊伍名稱": [
+          "測試隊 08"
+        ],
+        "隊長 Email": [
+          "t08-1@example.com"
+        ],
+        "隊長國籍": [
+          "台灣"
+        ],
+        "隊長姓名": [
+          "隊長 08"
+        ],
+        "隊長性別": [
+          "男"
+        ],
+        "隊長電話": [
+          "0900-000-008"
+        ],
+        "隊員 2 Email": [
+          "t08-2@example.com"
+        ],
+        "隊員 3 Email": [
+          "t08-3@example.com"
+        ],
+        "隊員 2 國籍": [
+          "台灣"
+        ],
+        "隊員 2 姓名": [
+          "隊員 08-2"
+        ],
+        "隊員 2 性別": [
+          "女"
+        ],
+        "隊員 3 國籍": [
+          "台灣"
+        ],
+        "隊員 3 姓名": [
+          "隊員 08-3"
+        ],
+        "隊員 3 性別": [
+          "男"
+        ]
+      },
+      "status": "applied",
+      "review_reason": null,
+      "review_detail": "建立隊伍「測試隊 08」，3 位隊員",
+      "resolved_by": null,
+      "resolved_at": null,
+      "resolution": null
+    },
+    {
+      "id": "29f26bd7-4dfb-4cfe-a24d-73224fcdfe18",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "form_type": "team_registration",
+      "form_response_id": "fixture-9",
+      "submitted_at": "2027-04-01T12:00:09+00:00",
+      "received_at": "2026-12-22T20:49:18.905983+00:00",
+      "responses": {
+        "隊伍名稱": [
+          "測試隊 09"
+        ],
+        "隊長 Email": [
+          "t09-1@example.com"
+        ],
+        "隊長國籍": [
+          "台灣"
+        ],
+        "隊長姓名": [
+          "隊長 09"
+        ],
+        "隊長性別": [
+          "男"
+        ],
+        "隊長電話": [
+          "0900-000-009"
+        ],
+        "隊員 2 Email": [
+          "t09-2@example.com"
+        ],
+        "隊員 3 Email": [
+          "t09-3@example.com"
+        ],
+        "隊員 2 國籍": [
+          "台灣"
+        ],
+        "隊員 2 姓名": [
+          "隊員 09-2"
+        ],
+        "隊員 2 性別": [
+          "女"
+        ],
+        "隊員 3 國籍": [
+          "台灣"
+        ],
+        "隊員 3 姓名": [
+          "隊員 09-3"
+        ],
+        "隊員 3 性別": [
+          "男"
+        ]
+      },
+      "status": "applied",
+      "review_reason": null,
+      "review_detail": "建立隊伍「測試隊 09」，3 位隊員",
+      "resolved_by": null,
+      "resolved_at": null,
+      "resolution": null
+    },
+    {
+      "id": "95c27b56-2378-4c72-b47c-0a0d445eab19",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "form_type": "team_registration",
+      "form_response_id": "fixture-10",
+      "submitted_at": "2027-04-01T12:00:10+00:00",
+      "received_at": "2026-12-22T20:49:18.934333+00:00",
+      "responses": {
+        "隊伍名稱": [
+          "測試隊 10"
+        ],
+        "隊長 Email": [
+          "t10-1@example.com"
+        ],
+        "隊長國籍": [
+          "台灣"
+        ],
+        "隊長姓名": [
+          "隊長 10"
+        ],
+        "隊長性別": [
+          "男"
+        ],
+        "隊長電話": [
+          "0900-000-010"
+        ],
+        "隊員 2 Email": [
+          "t10-2@example.com"
+        ],
+        "隊員 3 Email": [
+          "t10-3@example.com"
+        ],
+        "隊員 2 國籍": [
+          "台灣"
+        ],
+        "隊員 2 姓名": [
+          "隊員 10-2"
+        ],
+        "隊員 2 性別": [
+          "女"
+        ],
+        "隊員 3 國籍": [
+          "美國"
+        ],
+        "隊員 3 姓名": [
+          "隊員 10-3"
+        ],
+        "隊員 3 性別": [
+          "男"
+        ]
+      },
+      "status": "applied",
+      "review_reason": null,
+      "review_detail": "建立隊伍「測試隊 10」，3 位隊員",
+      "resolved_by": null,
+      "resolved_at": null,
+      "resolution": null
+    },
+    {
+      "id": "f68dff9b-6f8d-4b21-9e9e-ee648e68539f",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "form_type": "team_registration",
+      "form_response_id": "fixture-11",
+      "submitted_at": "2027-04-01T12:00:11+00:00",
+      "received_at": "2026-12-22T20:49:18.952535+00:00",
+      "responses": {
+        "隊伍名稱": [
+          "測試隊 11"
+        ],
+        "隊長 Email": [
+          "t11-1@example.com"
+        ],
+        "隊長國籍": [
+          "台灣"
+        ],
+        "隊長姓名": [
+          "隊長 11"
+        ],
+        "隊長性別": [
+          "男"
+        ],
+        "隊長電話": [
+          "0900-000-011"
+        ],
+        "隊員 2 Email": [
+          "t11-2@example.com"
+        ],
+        "隊員 3 Email": [
+          "t11-3@example.com"
+        ],
+        "隊員 2 國籍": [
+          "台灣"
+        ],
+        "隊員 2 姓名": [
+          "隊員 11-2"
+        ],
+        "隊員 2 性別": [
+          "女"
+        ],
+        "隊員 3 國籍": [
+          "台灣"
+        ],
+        "隊員 3 姓名": [
+          "隊員 11-3"
+        ],
+        "隊員 3 性別": [
+          "男"
+        ]
+      },
+      "status": "applied",
+      "review_reason": null,
+      "review_detail": "建立隊伍「測試隊 11」，3 位隊員",
+      "resolved_by": null,
+      "resolved_at": null,
+      "resolution": null
+    },
+    {
+      "id": "37c507b0-a35e-49cc-8b01-84c14fa5d9e2",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "form_type": "team_registration",
+      "form_response_id": "fixture-12",
+      "submitted_at": "2027-04-01T12:00:12+00:00",
+      "received_at": "2026-12-22T20:49:18.985699+00:00",
+      "responses": {
+        "隊伍名稱": [
+          "測試隊 12"
+        ],
+        "隊長 Email": [
+          "t12-1@example.com"
+        ],
+        "隊長國籍": [
+          "台灣"
+        ],
+        "隊長姓名": [
+          "隊長 12"
+        ],
+        "隊長性別": [
+          "男"
+        ],
+        "隊長電話": [
+          "0900-000-012"
+        ],
+        "隊員 2 Email": [
+          "t12-2@example.com"
+        ],
+        "隊員 2 國籍": [
+          "台灣"
+        ],
+        "隊員 2 姓名": [
+          "隊員 12-2"
+        ],
+        "隊員 2 性別": [
+          "女"
+        ]
+      },
+      "status": "applied",
+      "review_reason": null,
+      "review_detail": "建立隊伍「測試隊 12」，2 位隊員",
+      "resolved_by": null,
+      "resolved_at": null,
+      "resolution": null
+    },
+    {
+      "id": "7007773c-f290-4e2a-903d-e732350d3f84",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "form_type": "waiver",
+      "form_response_id": "fixture-13",
+      "submitted_at": "2027-04-01T12:00:13+00:00",
+      "received_at": "2026-12-22T20:49:19.001703+00:00",
+      "responses": {
+        "Email": [
+          "t01-1@example.com"
+        ],
+        "姓名": [
+          "隊長 01"
+        ],
+        "生日": [
+          "1990-01-01"
+        ]
+      },
+      "status": "applied",
+      "review_reason": null,
+      "review_detail": "依 email 配對到報名者",
+      "resolved_by": null,
+      "resolved_at": null,
+      "resolution": null
+    },
+    {
+      "id": "11f82af5-2239-41ec-9f7c-33b061c5ef36",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "form_type": "waiver",
+      "form_response_id": "fixture-14",
+      "submitted_at": "2027-04-01T12:00:14+00:00",
+      "received_at": "2026-12-22T20:49:19.024098+00:00",
+      "responses": {
+        "Email": [
+          "t02-1@example.com"
+        ],
+        "姓名": [
+          "隊長 02"
+        ],
+        "生日": [
+          "1990-01-01"
+        ]
+      },
+      "status": "applied",
+      "review_reason": null,
+      "review_detail": "依 email 配對到報名者",
+      "resolved_by": null,
+      "resolved_at": null,
+      "resolution": null
+    },
+    {
+      "id": "ee0ea2a1-ecbb-4e36-b812-594e19dea2ab",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "form_type": "waiver",
+      "form_response_id": "fixture-15",
+      "submitted_at": "2027-04-01T12:00:15+00:00",
+      "received_at": "2026-12-22T20:49:19.050597+00:00",
+      "responses": {
+        "Email": [
+          "t03-1@example.com"
+        ],
+        "姓名": [
+          "隊長 03"
+        ],
+        "生日": [
+          "1990-01-01"
+        ]
+      },
+      "status": "applied",
+      "review_reason": null,
+      "review_detail": "依 email 配對到報名者",
+      "resolved_by": null,
+      "resolved_at": null,
+      "resolution": null
+    },
+    {
+      "id": "b1f7c56f-171a-4e1f-a9de-349f0c765f6e",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "form_type": "waiver",
+      "form_response_id": "fixture-16",
+      "submitted_at": "2027-04-01T12:00:16+00:00",
+      "received_at": "2026-12-22T20:49:19.071205+00:00",
+      "responses": {
+        "Email": [
+          "t04-1@example.com"
+        ],
+        "姓名": [
+          "隊長 04"
+        ],
+        "生日": [
+          "1990-01-01"
+        ]
+      },
+      "status": "applied",
+      "review_reason": null,
+      "review_detail": "依 email 配對到報名者",
+      "resolved_by": null,
+      "resolved_at": null,
+      "resolution": null
+    },
+    {
+      "id": "fec2a4e2-e86d-496d-b61c-e4f536bdf594",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "form_type": "waiver",
+      "form_response_id": "fixture-17",
+      "submitted_at": "2027-04-01T12:00:17+00:00",
+      "received_at": "2026-12-22T20:49:19.090326+00:00",
+      "responses": {
+        "Email": [
+          "t05-1@example.com"
+        ],
+        "姓名": [
+          "隊長 05"
+        ],
+        "生日": [
+          "1990-01-01"
+        ]
+      },
+      "status": "applied",
+      "review_reason": null,
+      "review_detail": "依 email 配對到報名者",
+      "resolved_by": null,
+      "resolved_at": null,
+      "resolution": null
+    },
+    {
+      "id": "e727f9bc-3822-4f7e-a197-8260e04b415d",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "form_type": "waiver",
+      "form_response_id": "fixture-18",
+      "submitted_at": "2027-04-01T12:00:18+00:00",
+      "received_at": "2026-12-22T20:49:19.113123+00:00",
+      "responses": {
+        "Email": [
+          "t06-1@example.com"
+        ],
+        "姓名": [
+          "隊長 06"
+        ],
+        "生日": [
+          "1990-01-01"
+        ]
+      },
+      "status": "applied",
+      "review_reason": null,
+      "review_detail": "依 email 配對到報名者",
+      "resolved_by": null,
+      "resolved_at": null,
+      "resolution": null
+    },
+    {
+      "id": "73767655-740e-44b5-8a8c-9896cf879b46",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "form_type": "waiver",
+      "form_response_id": "fixture-19",
+      "submitted_at": "2027-04-01T12:00:19+00:00",
+      "received_at": "2026-12-22T20:49:19.136683+00:00",
+      "responses": {
+        "Email": [
+          "t07-1@example.com"
+        ],
+        "姓名": [
+          "隊長 07"
+        ],
+        "生日": [
+          "1990-01-01"
+        ]
+      },
+      "status": "applied",
+      "review_reason": null,
+      "review_detail": "依 email 配對到報名者",
+      "resolved_by": null,
+      "resolved_at": null,
+      "resolution": null
+    },
+    {
+      "id": "0a729120-192c-46ab-8adb-b0897949e73c",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "form_type": "waiver",
+      "form_response_id": "fixture-20",
+      "submitted_at": "2027-04-01T12:00:20+00:00",
+      "received_at": "2026-12-22T20:49:19.159448+00:00",
+      "responses": {
+        "Email": [
+          "t08-1@example.com"
+        ],
+        "姓名": [
+          "隊長 08"
+        ],
+        "生日": [
+          "1990-01-01"
+        ]
+      },
+      "status": "applied",
+      "review_reason": null,
+      "review_detail": "依 email 配對到報名者",
+      "resolved_by": null,
+      "resolved_at": null,
+      "resolution": null
+    },
+    {
+      "id": "f310899f-9a7f-4e3d-a93c-615a18bbb827",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "form_type": "waiver",
+      "form_response_id": "fixture-21",
+      "submitted_at": "2027-04-01T12:00:21+00:00",
+      "received_at": "2026-12-22T20:49:19.181864+00:00",
+      "responses": {
+        "Email": [
+          "t09-1@example.com"
+        ],
+        "姓名": [
+          "隊長 09"
+        ],
+        "生日": [
+          "1990-01-01"
+        ]
+      },
+      "status": "applied",
+      "review_reason": null,
+      "review_detail": "依 email 配對到報名者",
+      "resolved_by": null,
+      "resolved_at": null,
+      "resolution": null
+    },
+    {
+      "id": "1624b2d9-5c4b-4b43-b7c5-e72ff9c834ca",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "form_type": "waiver",
+      "form_response_id": "fixture-22",
+      "submitted_at": "2027-04-01T12:00:22+00:00",
+      "received_at": "2026-12-22T20:49:19.204202+00:00",
+      "responses": {
+        "Email": [
+          "t10-1@example.com"
+        ],
+        "姓名": [
+          "隊長 10"
+        ],
+        "生日": [
+          "1990-01-01"
+        ]
+      },
+      "status": "applied",
+      "review_reason": null,
+      "review_detail": "依 email 配對到報名者",
+      "resolved_by": null,
+      "resolved_at": null,
+      "resolution": null
+    },
+    {
+      "id": "34dbe4e2-ea32-4668-821d-24f9d5041402",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "form_type": "waiver",
+      "form_response_id": "fixture-23",
+      "submitted_at": "2027-04-01T12:00:23+00:00",
+      "received_at": "2026-12-22T20:49:19.22526+00:00",
+      "responses": {
+        "Email": [
+          "stranger@example.com"
+        ],
+        "姓名": [
+          "路人"
+        ]
+      },
+      "status": "applied",
+      "review_reason": null,
+      "review_detail": "找不到對應報名，列入未配對 waiver",
+      "resolved_by": null,
+      "resolved_at": null,
+      "resolution": null
+    }
+  ],
+  "registrations": [
+    {
+      "id": "4146f813-2f98-4897-85d8-82b0f425c02c",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "7acbea0e-a71b-421f-ba13-fa8260002bb1",
+      "name": "隊長 01",
+      "preferred_name": null,
+      "gender": "male",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": "0900-000-001",
+      "email": "t01-1@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.696039+00:00"
+    },
+    {
+      "id": "a1fc1010-2d1b-497b-abf2-9bb985ab2a85",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "7acbea0e-a71b-421f-ba13-fa8260002bb1",
+      "name": "隊員 01-2",
+      "preferred_name": null,
+      "gender": "female",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": null,
+      "email": "t01-2@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.696039+00:00"
+    },
+    {
+      "id": "e1914697-594a-4e8f-a9ad-4ce3ce20e5d7",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "7acbea0e-a71b-421f-ba13-fa8260002bb1",
+      "name": "隊員 01-3",
+      "preferred_name": null,
+      "gender": "male",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": null,
+      "email": "t01-3@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.696039+00:00"
+    },
+    {
+      "id": "9254f483-1725-4cbd-826f-0d17813f0b84",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "a5d20906-a9c8-4767-bae2-887d380501c2",
+      "name": "隊長 02",
+      "preferred_name": null,
+      "gender": "male",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": "0900-000-002",
+      "email": "t02-1@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.732175+00:00"
+    },
+    {
+      "id": "267301dd-84c8-4da1-9754-857f60c7870d",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "a5d20906-a9c8-4767-bae2-887d380501c2",
+      "name": "隊員 02-2",
+      "preferred_name": null,
+      "gender": "female",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": null,
+      "email": "t02-2@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.732175+00:00"
+    },
+    {
+      "id": "60131dc5-808f-4b1d-b5f9-745b1a3c69c8",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "a5d20906-a9c8-4767-bae2-887d380501c2",
+      "name": "隊員 02-3",
+      "preferred_name": null,
+      "gender": "male",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": null,
+      "email": "t02-3@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.732175+00:00"
+    },
+    {
+      "id": "ba5e4f7e-bf2f-46da-8109-2c24a770dcc7",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "2a986e10-a187-44de-9a91-fd9dcb4c5ae4",
+      "name": "隊長 03",
+      "preferred_name": null,
+      "gender": "male",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": "0900-000-003",
+      "email": "t03-1@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.753571+00:00"
+    },
+    {
+      "id": "ba8ab1a4-20fb-4cd4-91fe-65ed85e22d96",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "2a986e10-a187-44de-9a91-fd9dcb4c5ae4",
+      "name": "隊員 03-2",
+      "preferred_name": null,
+      "gender": "female",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": null,
+      "email": "t03-2@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.753571+00:00"
+    },
+    {
+      "id": "f05cdfb8-f040-4969-90d8-e38fc3bf238d",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "2a986e10-a187-44de-9a91-fd9dcb4c5ae4",
+      "name": "隊員 03-3",
+      "preferred_name": null,
+      "gender": "male",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": null,
+      "email": "t03-3@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.753571+00:00"
+    },
+    {
+      "id": "abfcc75f-b0e6-43e8-910a-d33a52f2f390",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "aba8aec0-10d7-403c-9624-958b018b7cb1",
+      "name": "隊長 04",
+      "preferred_name": null,
+      "gender": "male",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": "0900-000-004",
+      "email": "t04-1@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.78325+00:00"
+    },
+    {
+      "id": "68d9d6cc-cd69-483b-871f-b6d9b3b34693",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "aba8aec0-10d7-403c-9624-958b018b7cb1",
+      "name": "隊員 04-2",
+      "preferred_name": null,
+      "gender": "female",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": null,
+      "email": "t04-2@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.78325+00:00"
+    },
+    {
+      "id": "5c0ca91f-4a49-4e55-9d95-ad430ed71ec2",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "aba8aec0-10d7-403c-9624-958b018b7cb1",
+      "name": "隊員 04-3",
+      "preferred_name": null,
+      "gender": "male",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": null,
+      "email": "t04-3@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.78325+00:00"
+    },
+    {
+      "id": "59e00758-d8a5-4f60-a0e8-06d487c5b3c3",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "35bf57bf-c095-45cd-afb0-b6fbae250a43",
+      "name": "隊長 05",
+      "preferred_name": null,
+      "gender": "male",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": "0900-000-005",
+      "email": "t05-1@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.804853+00:00"
+    },
+    {
+      "id": "ceaf3b53-ab03-4316-8533-29baae12e941",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "35bf57bf-c095-45cd-afb0-b6fbae250a43",
+      "name": "隊員 05-2",
+      "preferred_name": null,
+      "gender": "female",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": null,
+      "email": "t05-2@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.804853+00:00"
+    },
+    {
+      "id": "d95e819e-bd59-4f58-a524-5c3159c0726e",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "35bf57bf-c095-45cd-afb0-b6fbae250a43",
+      "name": "隊員 05-3",
+      "preferred_name": null,
+      "gender": "male",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": null,
+      "email": "t05-3@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.804853+00:00"
+    },
+    {
+      "id": "d4c4ae17-3387-4676-b03c-dc8468e77e74",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "3f7316f4-2726-472a-b3dd-072d82b1f252",
+      "name": "隊長 06",
+      "preferred_name": null,
+      "gender": "male",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": "0900-000-006",
+      "email": "t06-1@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.823547+00:00"
+    },
+    {
+      "id": "0fc9efbf-7997-442f-82bf-76ece84216c4",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "3f7316f4-2726-472a-b3dd-072d82b1f252",
+      "name": "隊員 06-2",
+      "preferred_name": null,
+      "gender": "female",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": null,
+      "email": "t06-2@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.823547+00:00"
+    },
+    {
+      "id": "ad998f9b-b658-4097-8650-0ad902b29749",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "3f7316f4-2726-472a-b3dd-072d82b1f252",
+      "name": "隊員 06-3",
+      "preferred_name": null,
+      "gender": "male",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": null,
+      "email": "t06-3@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.823547+00:00"
+    },
+    {
+      "id": "96b8aaa2-a898-4761-a3ba-b68af70d025f",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "080bd2c3-1ff9-49f5-bc08-0edc511dea7c",
+      "name": "隊長 07",
+      "preferred_name": null,
+      "gender": "male",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": "0900-000-007",
+      "email": "t07-1@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.842804+00:00"
+    },
+    {
+      "id": "a0db3815-799c-40b9-beff-811a21a079bc",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "080bd2c3-1ff9-49f5-bc08-0edc511dea7c",
+      "name": "隊員 07-2",
+      "preferred_name": null,
+      "gender": "female",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": null,
+      "email": "t07-2@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.842804+00:00"
+    },
+    {
+      "id": "8eec2653-a662-4f76-8793-2a6af10538be",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "080bd2c3-1ff9-49f5-bc08-0edc511dea7c",
+      "name": "隊員 07-3",
+      "preferred_name": null,
+      "gender": "male",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": null,
+      "email": "t07-3@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.842804+00:00"
+    },
+    {
+      "id": "ba8bdc3c-ee92-4ceb-9cf6-4a59db43eb0f",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "f94d907e-9c1c-4ccc-b19e-c1121e669b57",
+      "name": "隊長 08",
+      "preferred_name": null,
+      "gender": "male",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": "0900-000-008",
+      "email": "t08-1@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.874162+00:00"
+    },
+    {
+      "id": "9a4d82e4-ff8e-4561-abe2-720337f192ae",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "f94d907e-9c1c-4ccc-b19e-c1121e669b57",
+      "name": "隊員 08-2",
+      "preferred_name": null,
+      "gender": "female",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": null,
+      "email": "t08-2@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.874162+00:00"
+    },
+    {
+      "id": "12c602e0-c40b-47a8-b9cf-2692d87a8ea0",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "f94d907e-9c1c-4ccc-b19e-c1121e669b57",
+      "name": "隊員 08-3",
+      "preferred_name": null,
+      "gender": "male",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": null,
+      "email": "t08-3@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.874162+00:00"
+    },
+    {
+      "id": "c4acec58-a076-4918-9347-8e8597135c50",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "29f26bd7-4dfb-4cfe-a24d-73224fcdfe18",
+      "name": "隊長 09",
+      "preferred_name": null,
+      "gender": "male",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": "0900-000-009",
+      "email": "t09-1@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.91407+00:00"
+    },
+    {
+      "id": "9417d664-88b1-4d36-9508-e2bbe93b6bf5",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "29f26bd7-4dfb-4cfe-a24d-73224fcdfe18",
+      "name": "隊員 09-2",
+      "preferred_name": null,
+      "gender": "female",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": null,
+      "email": "t09-2@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.91407+00:00"
+    },
+    {
+      "id": "51a36dd1-6050-4ca4-a71d-501274c1970d",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "29f26bd7-4dfb-4cfe-a24d-73224fcdfe18",
+      "name": "隊員 09-3",
+      "preferred_name": null,
+      "gender": "male",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": null,
+      "email": "t09-3@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.91407+00:00"
+    },
+    {
+      "id": "98a34639-1b19-463e-adb3-d44693a7d6f1",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "95c27b56-2378-4c72-b47c-0a0d445eab19",
+      "name": "隊長 10",
+      "preferred_name": null,
+      "gender": "male",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": "0900-000-010",
+      "email": "t10-1@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.936928+00:00"
+    },
+    {
+      "id": "8187aca6-495c-4106-b205-8691e270f9e9",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "95c27b56-2378-4c72-b47c-0a0d445eab19",
+      "name": "隊員 10-2",
+      "preferred_name": null,
+      "gender": "female",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": null,
+      "email": "t10-2@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.936928+00:00"
+    },
+    {
+      "id": "6e341bb0-120c-4e95-a719-8836466c3302",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "95c27b56-2378-4c72-b47c-0a0d445eab19",
+      "name": "隊員 10-3",
+      "preferred_name": null,
+      "gender": "male",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": null,
+      "email": "t10-3@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.936928+00:00"
+    },
+    {
+      "id": "8349d319-f9be-4267-a5a0-fe66db54a71e",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "f68dff9b-6f8d-4b21-9e9e-ee648e68539f",
+      "name": "隊長 11",
+      "preferred_name": null,
+      "gender": "male",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": "0900-000-011",
+      "email": "t11-1@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.958572+00:00"
+    },
+    {
+      "id": "53eec7d9-395c-4b89-8c07-a8a27a1e5c78",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "f68dff9b-6f8d-4b21-9e9e-ee648e68539f",
+      "name": "隊員 11-2",
+      "preferred_name": null,
+      "gender": "female",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": null,
+      "email": "t11-2@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.958572+00:00"
+    },
+    {
+      "id": "cb3455df-8f60-45e9-a32f-37b7fddc2642",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "f68dff9b-6f8d-4b21-9e9e-ee648e68539f",
+      "name": "隊員 11-3",
+      "preferred_name": null,
+      "gender": "male",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": null,
+      "email": "t11-3@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.958572+00:00"
+    },
+    {
+      "id": "d9cf6234-90e6-4633-a031-d57606725ecf",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "37c507b0-a35e-49cc-8b01-84c14fa5d9e2",
+      "name": "隊長 12",
+      "preferred_name": null,
+      "gender": "male",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": "0900-000-012",
+      "email": "t12-1@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.988448+00:00"
+    },
+    {
+      "id": "93ae7340-e121-4f33-bbee-a80f3d429c44",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "37c507b0-a35e-49cc-8b01-84c14fa5d9e2",
+      "name": "隊員 12-2",
+      "preferred_name": null,
+      "gender": "female",
+      "birthday": null,
+      "position": "any",
+      "skill_level": null,
+      "mbti": null,
+      "blood_type": null,
+      "phone": null,
+      "email": "t12-2@example.com",
+      "is_taiwanese": true,
+      "is_active": true,
+      "confirmed_by": null,
+      "confirmed_at": null,
+      "created_at": "2026-12-22T20:49:18.988448+00:00"
+    }
+  ],
+  "teams": [
+    {
+      "id": "b00b5831-e0e4-4686-9a00-e9433fd8f068",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "name": "測試隊 01",
+      "color": null,
+      "element": null,
+      "temperament": null,
+      "captain_registration_id": "4146f813-2f98-4897-85d8-82b0f425c02c",
+      "seed": 1,
+      "submission_id": "7acbea0e-a71b-421f-ba13-fa8260002bb1",
+      "confirmed_by": "22222222-2222-4222-8222-222222222222",
+      "confirmed_at": "2026-12-22T20:49:19.604966+00:00",
+      "created_at": "2026-12-22T20:49:18.696039+00:00"
+    },
+    {
+      "id": "3c748f2a-8c93-4c8a-aad2-3aca2bc2e5fa",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "name": "測試隊 02",
+      "color": null,
+      "element": null,
+      "temperament": null,
+      "captain_registration_id": "9254f483-1725-4cbd-826f-0d17813f0b84",
+      "seed": 2,
+      "submission_id": "a5d20906-a9c8-4767-bae2-887d380501c2",
+      "confirmed_by": "22222222-2222-4222-8222-222222222222",
+      "confirmed_at": "2026-12-22T20:49:19.822914+00:00",
+      "created_at": "2026-12-22T20:49:18.732175+00:00"
+    },
+    {
+      "id": "2ea27ee7-13af-4e11-a8e2-848f52258c3e",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "name": "測試隊 03",
+      "color": null,
+      "element": null,
+      "temperament": null,
+      "captain_registration_id": "ba5e4f7e-bf2f-46da-8109-2c24a770dcc7",
+      "seed": 3,
+      "submission_id": "2a986e10-a187-44de-9a91-fd9dcb4c5ae4",
+      "confirmed_by": "22222222-2222-4222-8222-222222222222",
+      "confirmed_at": "2026-12-22T20:49:20.009955+00:00",
+      "created_at": "2026-12-22T20:49:18.753571+00:00"
+    },
+    {
+      "id": "c6f1011f-963f-4a45-9bfc-f90d32078d76",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "name": "測試隊 04",
+      "color": null,
+      "element": null,
+      "temperament": null,
+      "captain_registration_id": "abfcc75f-b0e6-43e8-910a-d33a52f2f390",
+      "seed": 4,
+      "submission_id": "aba8aec0-10d7-403c-9624-958b018b7cb1",
+      "confirmed_by": "22222222-2222-4222-8222-222222222222",
+      "confirmed_at": "2026-12-22T20:49:20.193307+00:00",
+      "created_at": "2026-12-22T20:49:18.78325+00:00"
+    },
+    {
+      "id": "430e06c5-85c0-44c1-a628-95e4b6a73f68",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "name": "測試隊 05",
+      "color": null,
+      "element": null,
+      "temperament": null,
+      "captain_registration_id": "59e00758-d8a5-4f60-a0e8-06d487c5b3c3",
+      "seed": 5,
+      "submission_id": "35bf57bf-c095-45cd-afb0-b6fbae250a43",
+      "confirmed_by": "22222222-2222-4222-8222-222222222222",
+      "confirmed_at": "2026-12-22T20:49:20.390984+00:00",
+      "created_at": "2026-12-22T20:49:18.804853+00:00"
+    },
+    {
+      "id": "ddfe7535-ddf9-4bcf-922b-653edc7940a3",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "name": "測試隊 06",
+      "color": null,
+      "element": null,
+      "temperament": null,
+      "captain_registration_id": "d4c4ae17-3387-4676-b03c-dc8468e77e74",
+      "seed": 6,
+      "submission_id": "3f7316f4-2726-472a-b3dd-072d82b1f252",
+      "confirmed_by": "22222222-2222-4222-8222-222222222222",
+      "confirmed_at": "2026-12-22T20:49:20.567289+00:00",
+      "created_at": "2026-12-22T20:49:18.823547+00:00"
+    },
+    {
+      "id": "6577c0c3-d125-4c0f-a4a2-61e0fb125abd",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "name": "測試隊 07",
+      "color": null,
+      "element": null,
+      "temperament": null,
+      "captain_registration_id": "96b8aaa2-a898-4761-a3ba-b68af70d025f",
+      "seed": 7,
+      "submission_id": "080bd2c3-1ff9-49f5-bc08-0edc511dea7c",
+      "confirmed_by": "22222222-2222-4222-8222-222222222222",
+      "confirmed_at": "2026-12-22T20:49:20.739593+00:00",
+      "created_at": "2026-12-22T20:49:18.842804+00:00"
+    },
+    {
+      "id": "3b572d72-2f31-478d-a8f1-ca51634421af",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "name": "測試隊 08",
+      "color": null,
+      "element": null,
+      "temperament": null,
+      "captain_registration_id": "ba8bdc3c-ee92-4ceb-9cf6-4a59db43eb0f",
+      "seed": 8,
+      "submission_id": "f94d907e-9c1c-4ccc-b19e-c1121e669b57",
+      "confirmed_by": "22222222-2222-4222-8222-222222222222",
+      "confirmed_at": "2026-12-22T20:49:20.926372+00:00",
+      "created_at": "2026-12-22T20:49:18.874162+00:00"
+    },
+    {
+      "id": "7c646cb1-b446-4a89-863f-7b7bd3baa5b7",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "name": "測試隊 09",
+      "color": null,
+      "element": null,
+      "temperament": null,
+      "captain_registration_id": "c4acec58-a076-4918-9347-8e8597135c50",
+      "seed": 9,
+      "submission_id": "29f26bd7-4dfb-4cfe-a24d-73224fcdfe18",
+      "confirmed_by": "22222222-2222-4222-8222-222222222222",
+      "confirmed_at": "2026-12-22T20:49:21.10094+00:00",
+      "created_at": "2026-12-22T20:49:18.91407+00:00"
+    },
+    {
+      "id": "55efc192-7b7d-4d4b-9779-40f19aa79f0e",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "name": "測試隊 10",
+      "color": null,
+      "element": null,
+      "temperament": null,
+      "captain_registration_id": "98a34639-1b19-463e-adb3-d44693a7d6f1",
+      "seed": 10,
+      "submission_id": "95c27b56-2378-4c72-b47c-0a0d445eab19",
+      "confirmed_by": "22222222-2222-4222-8222-222222222222",
+      "confirmed_at": "2026-12-22T20:49:21.276381+00:00",
+      "created_at": "2026-12-22T20:49:18.936928+00:00"
+    },
+    {
+      "id": "3b248e77-cbd8-4428-b764-3715a3c58585",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "name": "測試隊 11",
+      "color": null,
+      "element": null,
+      "temperament": null,
+      "captain_registration_id": "8349d319-f9be-4267-a5a0-fe66db54a71e",
+      "seed": 11,
+      "submission_id": "f68dff9b-6f8d-4b21-9e9e-ee648e68539f",
+      "confirmed_by": "22222222-2222-4222-8222-222222222222",
+      "confirmed_at": "2026-12-22T20:49:21.447173+00:00",
+      "created_at": "2026-12-22T20:49:18.958572+00:00"
+    },
+    {
+      "id": "41f8d23c-217c-4626-98d3-daaa0efc6acd",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "name": "測試隊 12",
+      "color": null,
+      "element": null,
+      "temperament": null,
+      "captain_registration_id": "d9cf6234-90e6-4633-a031-d57606725ecf",
+      "seed": 12,
+      "submission_id": "37c507b0-a35e-49cc-8b01-84c14fa5d9e2",
+      "confirmed_by": "22222222-2222-4222-8222-222222222222",
+      "confirmed_at": "2026-12-22T20:49:21.629368+00:00",
+      "created_at": "2026-12-22T20:49:18.988448+00:00"
+    }
+  ],
+  "team_members": [
+    {
+      "team_id": "b00b5831-e0e4-4686-9a00-e9433fd8f068",
+      "registration_id": "4146f813-2f98-4897-85d8-82b0f425c02c"
+    },
+    {
+      "team_id": "b00b5831-e0e4-4686-9a00-e9433fd8f068",
+      "registration_id": "a1fc1010-2d1b-497b-abf2-9bb985ab2a85"
+    },
+    {
+      "team_id": "b00b5831-e0e4-4686-9a00-e9433fd8f068",
+      "registration_id": "e1914697-594a-4e8f-a9ad-4ce3ce20e5d7"
+    },
+    {
+      "team_id": "3c748f2a-8c93-4c8a-aad2-3aca2bc2e5fa",
+      "registration_id": "9254f483-1725-4cbd-826f-0d17813f0b84"
+    },
+    {
+      "team_id": "3c748f2a-8c93-4c8a-aad2-3aca2bc2e5fa",
+      "registration_id": "267301dd-84c8-4da1-9754-857f60c7870d"
+    },
+    {
+      "team_id": "3c748f2a-8c93-4c8a-aad2-3aca2bc2e5fa",
+      "registration_id": "60131dc5-808f-4b1d-b5f9-745b1a3c69c8"
+    },
+    {
+      "team_id": "2ea27ee7-13af-4e11-a8e2-848f52258c3e",
+      "registration_id": "ba5e4f7e-bf2f-46da-8109-2c24a770dcc7"
+    },
+    {
+      "team_id": "2ea27ee7-13af-4e11-a8e2-848f52258c3e",
+      "registration_id": "ba8ab1a4-20fb-4cd4-91fe-65ed85e22d96"
+    },
+    {
+      "team_id": "2ea27ee7-13af-4e11-a8e2-848f52258c3e",
+      "registration_id": "f05cdfb8-f040-4969-90d8-e38fc3bf238d"
+    },
+    {
+      "team_id": "c6f1011f-963f-4a45-9bfc-f90d32078d76",
+      "registration_id": "abfcc75f-b0e6-43e8-910a-d33a52f2f390"
+    },
+    {
+      "team_id": "c6f1011f-963f-4a45-9bfc-f90d32078d76",
+      "registration_id": "68d9d6cc-cd69-483b-871f-b6d9b3b34693"
+    },
+    {
+      "team_id": "c6f1011f-963f-4a45-9bfc-f90d32078d76",
+      "registration_id": "5c0ca91f-4a49-4e55-9d95-ad430ed71ec2"
+    },
+    {
+      "team_id": "430e06c5-85c0-44c1-a628-95e4b6a73f68",
+      "registration_id": "59e00758-d8a5-4f60-a0e8-06d487c5b3c3"
+    },
+    {
+      "team_id": "430e06c5-85c0-44c1-a628-95e4b6a73f68",
+      "registration_id": "ceaf3b53-ab03-4316-8533-29baae12e941"
+    },
+    {
+      "team_id": "430e06c5-85c0-44c1-a628-95e4b6a73f68",
+      "registration_id": "d95e819e-bd59-4f58-a524-5c3159c0726e"
+    },
+    {
+      "team_id": "ddfe7535-ddf9-4bcf-922b-653edc7940a3",
+      "registration_id": "d4c4ae17-3387-4676-b03c-dc8468e77e74"
+    },
+    {
+      "team_id": "ddfe7535-ddf9-4bcf-922b-653edc7940a3",
+      "registration_id": "0fc9efbf-7997-442f-82bf-76ece84216c4"
+    },
+    {
+      "team_id": "ddfe7535-ddf9-4bcf-922b-653edc7940a3",
+      "registration_id": "ad998f9b-b658-4097-8650-0ad902b29749"
+    },
+    {
+      "team_id": "6577c0c3-d125-4c0f-a4a2-61e0fb125abd",
+      "registration_id": "96b8aaa2-a898-4761-a3ba-b68af70d025f"
+    },
+    {
+      "team_id": "6577c0c3-d125-4c0f-a4a2-61e0fb125abd",
+      "registration_id": "a0db3815-799c-40b9-beff-811a21a079bc"
+    },
+    {
+      "team_id": "6577c0c3-d125-4c0f-a4a2-61e0fb125abd",
+      "registration_id": "8eec2653-a662-4f76-8793-2a6af10538be"
+    },
+    {
+      "team_id": "3b572d72-2f31-478d-a8f1-ca51634421af",
+      "registration_id": "ba8bdc3c-ee92-4ceb-9cf6-4a59db43eb0f"
+    },
+    {
+      "team_id": "3b572d72-2f31-478d-a8f1-ca51634421af",
+      "registration_id": "9a4d82e4-ff8e-4561-abe2-720337f192ae"
+    },
+    {
+      "team_id": "3b572d72-2f31-478d-a8f1-ca51634421af",
+      "registration_id": "12c602e0-c40b-47a8-b9cf-2692d87a8ea0"
+    },
+    {
+      "team_id": "7c646cb1-b446-4a89-863f-7b7bd3baa5b7",
+      "registration_id": "c4acec58-a076-4918-9347-8e8597135c50"
+    },
+    {
+      "team_id": "7c646cb1-b446-4a89-863f-7b7bd3baa5b7",
+      "registration_id": "9417d664-88b1-4d36-9508-e2bbe93b6bf5"
+    },
+    {
+      "team_id": "7c646cb1-b446-4a89-863f-7b7bd3baa5b7",
+      "registration_id": "51a36dd1-6050-4ca4-a71d-501274c1970d"
+    },
+    {
+      "team_id": "55efc192-7b7d-4d4b-9779-40f19aa79f0e",
+      "registration_id": "98a34639-1b19-463e-adb3-d44693a7d6f1"
+    },
+    {
+      "team_id": "55efc192-7b7d-4d4b-9779-40f19aa79f0e",
+      "registration_id": "8187aca6-495c-4106-b205-8691e270f9e9"
+    },
+    {
+      "team_id": "55efc192-7b7d-4d4b-9779-40f19aa79f0e",
+      "registration_id": "6e341bb0-120c-4e95-a719-8836466c3302"
+    },
+    {
+      "team_id": "3b248e77-cbd8-4428-b764-3715a3c58585",
+      "registration_id": "8349d319-f9be-4267-a5a0-fe66db54a71e"
+    },
+    {
+      "team_id": "3b248e77-cbd8-4428-b764-3715a3c58585",
+      "registration_id": "53eec7d9-395c-4b89-8c07-a8a27a1e5c78"
+    },
+    {
+      "team_id": "3b248e77-cbd8-4428-b764-3715a3c58585",
+      "registration_id": "cb3455df-8f60-45e9-a32f-37b7fddc2642"
+    },
+    {
+      "team_id": "41f8d23c-217c-4626-98d3-daaa0efc6acd",
+      "registration_id": "d9cf6234-90e6-4633-a031-d57606725ecf"
+    },
+    {
+      "team_id": "41f8d23c-217c-4626-98d3-daaa0efc6acd",
+      "registration_id": "93ae7340-e121-4f33-bbee-a80f3d429c44"
+    }
+  ],
+  "waivers": [
+    {
+      "id": "3b3ffd20-b453-4669-ba3a-4b39a5fff92c",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "7007773c-f290-4e2a-903d-e732350d3f84",
+      "email": "t01-1@example.com",
+      "name": "隊長 01",
+      "signed_at": "2027-04-01T12:00:13+00:00",
+      "registration_id": "4146f813-2f98-4897-85d8-82b0f425c02c",
+      "match_method": "auto_email",
+      "matched_by": null,
+      "matched_at": "2026-12-22T20:49:19.009+00:00",
+      "archived_at": null,
+      "archived_by": null,
+      "created_at": "2026-12-22T20:49:19.008627+00:00"
+    },
+    {
+      "id": "2d82c404-5595-4687-b4ea-974999684bb8",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "11f82af5-2239-41ec-9f7c-33b061c5ef36",
+      "email": "t02-1@example.com",
+      "name": "隊長 02",
+      "signed_at": "2027-04-01T12:00:14+00:00",
+      "registration_id": "9254f483-1725-4cbd-826f-0d17813f0b84",
+      "match_method": "auto_email",
+      "matched_by": null,
+      "matched_at": "2026-12-22T20:49:19.032+00:00",
+      "archived_at": null,
+      "archived_by": null,
+      "created_at": "2026-12-22T20:49:19.034958+00:00"
+    },
+    {
+      "id": "fea8f0ed-f1bb-45c0-aa72-689335765f83",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "ee0ea2a1-ecbb-4e36-b812-594e19dea2ab",
+      "email": "t03-1@example.com",
+      "name": "隊長 03",
+      "signed_at": "2027-04-01T12:00:15+00:00",
+      "registration_id": "ba5e4f7e-bf2f-46da-8109-2c24a770dcc7",
+      "match_method": "auto_email",
+      "matched_by": null,
+      "matched_at": "2026-12-22T20:49:19.058+00:00",
+      "archived_at": null,
+      "archived_by": null,
+      "created_at": "2026-12-22T20:49:19.057438+00:00"
+    },
+    {
+      "id": "87e7d240-ddfc-40ff-9878-5e9351d4abde",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "b1f7c56f-171a-4e1f-a9de-349f0c765f6e",
+      "email": "t04-1@example.com",
+      "name": "隊長 04",
+      "signed_at": "2027-04-01T12:00:16+00:00",
+      "registration_id": "abfcc75f-b0e6-43e8-910a-d33a52f2f390",
+      "match_method": "auto_email",
+      "matched_by": null,
+      "matched_at": "2026-12-22T20:49:19.078+00:00",
+      "archived_at": null,
+      "archived_by": null,
+      "created_at": "2026-12-22T20:49:19.07739+00:00"
+    },
+    {
+      "id": "9ea5c570-65c4-4bc8-a13e-ece6ed47fad2",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "fec2a4e2-e86d-496d-b61c-e4f536bdf594",
+      "email": "t05-1@example.com",
+      "name": "隊長 05",
+      "signed_at": "2027-04-01T12:00:17+00:00",
+      "registration_id": "59e00758-d8a5-4f60-a0e8-06d487c5b3c3",
+      "match_method": "auto_email",
+      "matched_by": null,
+      "matched_at": "2026-12-22T20:49:19.098+00:00",
+      "archived_at": null,
+      "archived_by": null,
+      "created_at": "2026-12-22T20:49:19.098754+00:00"
+    },
+    {
+      "id": "faaf5976-989a-4535-a476-2ac31da5821e",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "e727f9bc-3822-4f7e-a197-8260e04b415d",
+      "email": "t06-1@example.com",
+      "name": "隊長 06",
+      "signed_at": "2027-04-01T12:00:18+00:00",
+      "registration_id": "d4c4ae17-3387-4676-b03c-dc8468e77e74",
+      "match_method": "auto_email",
+      "matched_by": null,
+      "matched_at": "2026-12-22T20:49:19.121+00:00",
+      "archived_at": null,
+      "archived_by": null,
+      "created_at": "2026-12-22T20:49:19.120782+00:00"
+    },
+    {
+      "id": "40c11f35-e92d-4ba3-b3b2-1b1213f321a4",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "73767655-740e-44b5-8a8c-9896cf879b46",
+      "email": "t07-1@example.com",
+      "name": "隊長 07",
+      "signed_at": "2027-04-01T12:00:19+00:00",
+      "registration_id": "96b8aaa2-a898-4761-a3ba-b68af70d025f",
+      "match_method": "auto_email",
+      "matched_by": null,
+      "matched_at": "2026-12-22T20:49:19.144+00:00",
+      "archived_at": null,
+      "archived_by": null,
+      "created_at": "2026-12-22T20:49:19.14423+00:00"
+    },
+    {
+      "id": "9a656587-1130-40af-afa3-6e01279b7ebb",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "0a729120-192c-46ab-8adb-b0897949e73c",
+      "email": "t08-1@example.com",
+      "name": "隊長 08",
+      "signed_at": "2027-04-01T12:00:20+00:00",
+      "registration_id": "ba8bdc3c-ee92-4ceb-9cf6-4a59db43eb0f",
+      "match_method": "auto_email",
+      "matched_by": null,
+      "matched_at": "2026-12-22T20:49:19.167+00:00",
+      "archived_at": null,
+      "archived_by": null,
+      "created_at": "2026-12-22T20:49:19.167419+00:00"
+    },
+    {
+      "id": "9611efff-28d4-4f4b-a6e6-688154364bc6",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "f310899f-9a7f-4e3d-a93c-615a18bbb827",
+      "email": "t09-1@example.com",
+      "name": "隊長 09",
+      "signed_at": "2027-04-01T12:00:21+00:00",
+      "registration_id": "c4acec58-a076-4918-9347-8e8597135c50",
+      "match_method": "auto_email",
+      "matched_by": null,
+      "matched_at": "2026-12-22T20:49:19.189+00:00",
+      "archived_at": null,
+      "archived_by": null,
+      "created_at": "2026-12-22T20:49:19.188914+00:00"
+    },
+    {
+      "id": "01eb288b-ed17-4928-b046-1c80c085cd9c",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "1624b2d9-5c4b-4b43-b7c5-e72ff9c834ca",
+      "email": "t10-1@example.com",
+      "name": "隊長 10",
+      "signed_at": "2027-04-01T12:00:22+00:00",
+      "registration_id": "98a34639-1b19-463e-adb3-d44693a7d6f1",
+      "match_method": "auto_email",
+      "matched_by": null,
+      "matched_at": "2026-12-22T20:49:19.211+00:00",
+      "archived_at": null,
+      "archived_by": null,
+      "created_at": "2026-12-22T20:49:19.21039+00:00"
+    },
+    {
+      "id": "8904c8b5-4cde-4832-a470-c2bc964db0df",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "submission_id": "34dbe4e2-ea32-4668-821d-24f9d5041402",
+      "email": "stranger@example.com",
+      "name": "路人",
+      "signed_at": "2027-04-01T12:00:23+00:00",
+      "registration_id": null,
+      "match_method": null,
+      "matched_by": null,
+      "matched_at": null,
+      "archived_at": null,
+      "archived_by": null,
+      "created_at": "2026-12-22T20:49:19.23408+00:00"
+    }
+  ],
+  "matches": [
+    {
+      "id": "03657658-3122-4966-8522-cab4e385a73e",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "stage": "group",
+      "group_label": "A",
+      "tier": null,
+      "round": null,
+      "slot": 1,
+      "court": 1,
+      "scheduled_at": "2027-05-15T16:00:00+00:00",
+      "team_a_id": "b00b5831-e0e4-4686-9a00-e9433fd8f068",
+      "team_b_id": "3b572d72-2f31-478d-a8f1-ca51634421af",
+      "team_a_from": null,
+      "team_b_from": null,
+      "referee_team_id": "c6f1011f-963f-4a45-9bfc-f90d32078d76",
+      "referee_from": null,
+      "status": "finished",
+      "serving_team_id": null,
+      "winner_team_id": "b00b5831-e0e4-4686-9a00-e9433fd8f068",
+      "started_at": null,
+      "created_at": "2026-12-22T20:49:21.672451+00:00",
+      "updated_at": "2026-12-22T20:49:22.003226+00:00"
+    },
+    {
+      "id": "a41debdb-0056-411b-b201-e971fb898722",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "stage": "group",
+      "group_label": "B",
+      "tier": null,
+      "round": null,
+      "slot": 1,
+      "court": 2,
+      "scheduled_at": "2027-05-15T16:00:00+00:00",
+      "team_a_id": "3c748f2a-8c93-4c8a-aad2-3aca2bc2e5fa",
+      "team_b_id": "6577c0c3-d125-4c0f-a4a2-61e0fb125abd",
+      "team_a_from": null,
+      "team_b_from": null,
+      "referee_team_id": "430e06c5-85c0-44c1-a628-95e4b6a73f68",
+      "referee_from": null,
+      "status": "finished",
+      "serving_team_id": null,
+      "winner_team_id": "3c748f2a-8c93-4c8a-aad2-3aca2bc2e5fa",
+      "started_at": null,
+      "created_at": "2026-12-22T20:49:21.672451+00:00",
+      "updated_at": "2026-12-22T20:49:22.068112+00:00"
+    },
+    {
+      "id": "632de1d5-d709-43b2-a9bc-74996c7c9c8e",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "stage": "group",
+      "group_label": "C",
+      "tier": null,
+      "round": null,
+      "slot": 1,
+      "court": 3,
+      "scheduled_at": "2027-05-15T16:00:00+00:00",
+      "team_a_id": "2ea27ee7-13af-4e11-a8e2-848f52258c3e",
+      "team_b_id": "ddfe7535-ddf9-4bcf-922b-653edc7940a3",
+      "team_a_from": null,
+      "team_b_from": null,
+      "referee_team_id": "7c646cb1-b446-4a89-863f-7b7bd3baa5b7",
+      "referee_from": null,
+      "status": "finished",
+      "serving_team_id": null,
+      "winner_team_id": "2ea27ee7-13af-4e11-a8e2-848f52258c3e",
+      "started_at": null,
+      "created_at": "2026-12-22T20:49:21.672451+00:00",
+      "updated_at": "2026-12-22T20:49:22.130536+00:00"
+    },
+    {
+      "id": "182d5118-5383-41c4-ac19-b4d5cfb68a1b",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "stage": "group",
+      "group_label": "D",
+      "tier": null,
+      "round": null,
+      "slot": 1,
+      "court": 1,
+      "scheduled_at": "2027-05-15T16:30:00+00:00",
+      "team_a_id": "c6f1011f-963f-4a45-9bfc-f90d32078d76",
+      "team_b_id": "430e06c5-85c0-44c1-a628-95e4b6a73f68",
+      "team_a_from": null,
+      "team_b_from": null,
+      "referee_team_id": "3b248e77-cbd8-4428-b764-3715a3c58585",
+      "referee_from": null,
+      "status": "finished",
+      "serving_team_id": null,
+      "winner_team_id": "c6f1011f-963f-4a45-9bfc-f90d32078d76",
+      "started_at": null,
+      "created_at": "2026-12-22T20:49:21.672451+00:00",
+      "updated_at": "2026-12-22T20:49:22.183246+00:00"
+    },
+    {
+      "id": "e9e541ef-5791-4c47-89bf-ab4b1e9779b1",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "stage": "group",
+      "group_label": "A",
+      "tier": null,
+      "round": null,
+      "slot": 2,
+      "court": 2,
+      "scheduled_at": "2027-05-15T16:30:00+00:00",
+      "team_a_id": "b00b5831-e0e4-4686-9a00-e9433fd8f068",
+      "team_b_id": "7c646cb1-b446-4a89-863f-7b7bd3baa5b7",
+      "team_a_from": null,
+      "team_b_from": null,
+      "referee_team_id": "41f8d23c-217c-4626-98d3-daaa0efc6acd",
+      "referee_from": null,
+      "status": "finished",
+      "serving_team_id": null,
+      "winner_team_id": "b00b5831-e0e4-4686-9a00-e9433fd8f068",
+      "started_at": null,
+      "created_at": "2026-12-22T20:49:21.672451+00:00",
+      "updated_at": "2026-12-22T20:49:22.240959+00:00"
+    },
+    {
+      "id": "6db866c2-5717-4927-93bf-f40c08315985",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "stage": "group",
+      "group_label": "B",
+      "tier": null,
+      "round": null,
+      "slot": 2,
+      "court": 3,
+      "scheduled_at": "2027-05-15T16:30:00+00:00",
+      "team_a_id": "3c748f2a-8c93-4c8a-aad2-3aca2bc2e5fa",
+      "team_b_id": "55efc192-7b7d-4d4b-9779-40f19aa79f0e",
+      "team_a_from": null,
+      "team_b_from": null,
+      "referee_team_id": "2ea27ee7-13af-4e11-a8e2-848f52258c3e",
+      "referee_from": null,
+      "status": "finished",
+      "serving_team_id": null,
+      "winner_team_id": "3c748f2a-8c93-4c8a-aad2-3aca2bc2e5fa",
+      "started_at": null,
+      "created_at": "2026-12-22T20:49:21.672451+00:00",
+      "updated_at": "2026-12-22T20:49:22.303303+00:00"
+    },
+    {
+      "id": "d380057d-b783-449a-908a-c4f6cdd5ea41",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "stage": "group",
+      "group_label": "C",
+      "tier": null,
+      "round": null,
+      "slot": 2,
+      "court": 1,
+      "scheduled_at": "2027-05-15T17:00:00+00:00",
+      "team_a_id": "2ea27ee7-13af-4e11-a8e2-848f52258c3e",
+      "team_b_id": "3b248e77-cbd8-4428-b764-3715a3c58585",
+      "team_a_from": null,
+      "team_b_from": null,
+      "referee_team_id": "ddfe7535-ddf9-4bcf-922b-653edc7940a3",
+      "referee_from": null,
+      "status": "finished",
+      "serving_team_id": null,
+      "winner_team_id": "2ea27ee7-13af-4e11-a8e2-848f52258c3e",
+      "started_at": null,
+      "created_at": "2026-12-22T20:49:21.672451+00:00",
+      "updated_at": "2026-12-22T20:49:22.37545+00:00"
+    },
+    {
+      "id": "ec777e56-5e88-42e9-ab01-f898ee109ae2",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "stage": "group",
+      "group_label": "A",
+      "tier": null,
+      "round": null,
+      "slot": 3,
+      "court": 2,
+      "scheduled_at": "2027-05-15T17:00:00+00:00",
+      "team_a_id": "3b572d72-2f31-478d-a8f1-ca51634421af",
+      "team_b_id": "7c646cb1-b446-4a89-863f-7b7bd3baa5b7",
+      "team_a_from": null,
+      "team_b_from": null,
+      "referee_team_id": "b00b5831-e0e4-4686-9a00-e9433fd8f068",
+      "referee_from": null,
+      "status": "finished",
+      "serving_team_id": null,
+      "winner_team_id": "3b572d72-2f31-478d-a8f1-ca51634421af",
+      "started_at": null,
+      "created_at": "2026-12-22T20:49:21.672451+00:00",
+      "updated_at": "2026-12-22T20:49:22.460898+00:00"
+    },
+    {
+      "id": "6b89eda7-7511-4f71-86e1-da630fb392a1",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "stage": "group",
+      "group_label": "B",
+      "tier": null,
+      "round": null,
+      "slot": 3,
+      "court": 3,
+      "scheduled_at": "2027-05-15T17:00:00+00:00",
+      "team_a_id": "6577c0c3-d125-4c0f-a4a2-61e0fb125abd",
+      "team_b_id": "55efc192-7b7d-4d4b-9779-40f19aa79f0e",
+      "team_a_from": null,
+      "team_b_from": null,
+      "referee_team_id": "3c748f2a-8c93-4c8a-aad2-3aca2bc2e5fa",
+      "referee_from": null,
+      "status": "finished",
+      "serving_team_id": null,
+      "winner_team_id": "6577c0c3-d125-4c0f-a4a2-61e0fb125abd",
+      "started_at": null,
+      "created_at": "2026-12-22T20:49:21.672451+00:00",
+      "updated_at": "2026-12-22T20:49:22.539158+00:00"
+    },
+    {
+      "id": "b559d08a-3e46-41ab-b002-d14a9d795435",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "stage": "group",
+      "group_label": "D",
+      "tier": null,
+      "round": null,
+      "slot": 2,
+      "court": 1,
+      "scheduled_at": "2027-05-15T17:30:00+00:00",
+      "team_a_id": "c6f1011f-963f-4a45-9bfc-f90d32078d76",
+      "team_b_id": "41f8d23c-217c-4626-98d3-daaa0efc6acd",
+      "team_a_from": null,
+      "team_b_from": null,
+      "referee_team_id": "6577c0c3-d125-4c0f-a4a2-61e0fb125abd",
+      "referee_from": null,
+      "status": "finished",
+      "serving_team_id": null,
+      "winner_team_id": "c6f1011f-963f-4a45-9bfc-f90d32078d76",
+      "started_at": null,
+      "created_at": "2026-12-22T20:49:21.672451+00:00",
+      "updated_at": "2026-12-22T20:49:22.612023+00:00"
+    },
+    {
+      "id": "e8a7e698-366e-4f80-98d0-185dc45d3d65",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "stage": "group",
+      "group_label": "C",
+      "tier": null,
+      "round": null,
+      "slot": 3,
+      "court": 2,
+      "scheduled_at": "2027-05-15T17:30:00+00:00",
+      "team_a_id": "ddfe7535-ddf9-4bcf-922b-653edc7940a3",
+      "team_b_id": "3b248e77-cbd8-4428-b764-3715a3c58585",
+      "team_a_from": null,
+      "team_b_from": null,
+      "referee_team_id": "3b572d72-2f31-478d-a8f1-ca51634421af",
+      "referee_from": null,
+      "status": "finished",
+      "serving_team_id": null,
+      "winner_team_id": "ddfe7535-ddf9-4bcf-922b-653edc7940a3",
+      "started_at": null,
+      "created_at": "2026-12-22T20:49:21.672451+00:00",
+      "updated_at": "2026-12-22T20:49:22.68842+00:00"
+    },
+    {
+      "id": "afd83b91-12e7-4c48-aaa7-31b697114cd2",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "stage": "group",
+      "group_label": "D",
+      "tier": null,
+      "round": null,
+      "slot": 3,
+      "court": 1,
+      "scheduled_at": "2027-05-15T18:00:00+00:00",
+      "team_a_id": "430e06c5-85c0-44c1-a628-95e4b6a73f68",
+      "team_b_id": "41f8d23c-217c-4626-98d3-daaa0efc6acd",
+      "team_a_from": null,
+      "team_b_from": null,
+      "referee_team_id": "55efc192-7b7d-4d4b-9779-40f19aa79f0e",
+      "referee_from": null,
+      "status": "finished",
+      "serving_team_id": null,
+      "winner_team_id": "430e06c5-85c0-44c1-a628-95e4b6a73f68",
+      "started_at": null,
+      "created_at": "2026-12-22T20:49:21.672451+00:00",
+      "updated_at": "2026-12-22T20:49:22.766746+00:00"
+    },
+    {
+      "id": "4f821f4c-2eba-415a-a9b5-fc5e1ddd59d3",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "stage": "knockout",
+      "group_label": null,
+      "tier": "gold",
+      "round": "semifinal",
+      "slot": 1,
+      "court": 1,
+      "scheduled_at": "2027-05-15T18:30:00+00:00",
+      "team_a_id": "b00b5831-e0e4-4686-9a00-e9433fd8f068",
+      "team_b_id": "c6f1011f-963f-4a45-9bfc-f90d32078d76",
+      "team_a_from": {
+        "rank": 1,
+        "type": "group_rank",
+        "group": "A"
+      },
+      "team_b_from": {
+        "rank": 1,
+        "type": "group_rank",
+        "group": "D"
+      },
+      "referee_team_id": "7c646cb1-b446-4a89-863f-7b7bd3baa5b7",
+      "referee_from": {
+        "rank": 3,
+        "type": "group_rank",
+        "group": "A"
+      },
+      "status": "finished",
+      "serving_team_id": null,
+      "winner_team_id": "b00b5831-e0e4-4686-9a00-e9433fd8f068",
+      "started_at": null,
+      "created_at": "2026-12-22T20:49:21.672451+00:00",
+      "updated_at": "2026-12-22T20:49:23.066989+00:00"
+    },
+    {
+      "id": "e5ecef21-ea87-4d49-a384-135fe61a8d1f",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "stage": "knockout",
+      "group_label": null,
+      "tier": "gold",
+      "round": "semifinal",
+      "slot": 2,
+      "court": 2,
+      "scheduled_at": "2027-05-15T18:30:00+00:00",
+      "team_a_id": "3c748f2a-8c93-4c8a-aad2-3aca2bc2e5fa",
+      "team_b_id": "2ea27ee7-13af-4e11-a8e2-848f52258c3e",
+      "team_a_from": {
+        "rank": 1,
+        "type": "group_rank",
+        "group": "B"
+      },
+      "team_b_from": {
+        "rank": 1,
+        "type": "group_rank",
+        "group": "C"
+      },
+      "referee_team_id": "55efc192-7b7d-4d4b-9779-40f19aa79f0e",
+      "referee_from": {
+        "rank": 3,
+        "type": "group_rank",
+        "group": "B"
+      },
+      "status": "finished",
+      "serving_team_id": null,
+      "winner_team_id": "3c748f2a-8c93-4c8a-aad2-3aca2bc2e5fa",
+      "started_at": null,
+      "created_at": "2026-12-22T20:49:21.672451+00:00",
+      "updated_at": "2026-12-22T20:49:23.148438+00:00"
+    },
+    {
+      "id": "6b799690-3fc2-48c3-ae98-c07c5330f6f6",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "stage": "knockout",
+      "group_label": null,
+      "tier": "silver",
+      "round": "semifinal",
+      "slot": 1,
+      "court": 3,
+      "scheduled_at": "2027-05-15T18:30:00+00:00",
+      "team_a_id": "3b572d72-2f31-478d-a8f1-ca51634421af",
+      "team_b_id": "430e06c5-85c0-44c1-a628-95e4b6a73f68",
+      "team_a_from": {
+        "rank": 2,
+        "type": "group_rank",
+        "group": "A"
+      },
+      "team_b_from": {
+        "rank": 2,
+        "type": "group_rank",
+        "group": "D"
+      },
+      "referee_team_id": "6577c0c3-d125-4c0f-a4a2-61e0fb125abd",
+      "referee_from": {
+        "rank": 2,
+        "type": "group_rank",
+        "group": "B"
+      },
+      "status": "finished",
+      "serving_team_id": null,
+      "winner_team_id": "430e06c5-85c0-44c1-a628-95e4b6a73f68",
+      "started_at": null,
+      "created_at": "2026-12-22T20:49:21.672451+00:00",
+      "updated_at": "2026-12-22T20:49:23.210786+00:00"
+    },
+    {
+      "id": "0a6eea83-ef25-4910-b460-11a6faa28f0a",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "stage": "knockout",
+      "group_label": null,
+      "tier": "bronze",
+      "round": "semifinal",
+      "slot": 2,
+      "court": 3,
+      "scheduled_at": "2027-05-15T19:00:00+00:00",
+      "team_a_id": "55efc192-7b7d-4d4b-9779-40f19aa79f0e",
+      "team_b_id": "3b248e77-cbd8-4428-b764-3715a3c58585",
+      "team_a_from": {
+        "rank": 3,
+        "type": "group_rank",
+        "group": "B"
+      },
+      "team_b_from": {
+        "rank": 3,
+        "type": "group_rank",
+        "group": "C"
+      },
+      "referee_team_id": "2ea27ee7-13af-4e11-a8e2-848f52258c3e",
+      "referee_from": {
+        "slot": 2,
+        "tier": "gold",
+        "type": "loser",
+        "round": "semifinal"
+      },
+      "status": "finished",
+      "serving_team_id": null,
+      "winner_team_id": "55efc192-7b7d-4d4b-9779-40f19aa79f0e",
+      "started_at": null,
+      "created_at": "2026-12-22T20:49:21.672451+00:00",
+      "updated_at": "2026-12-22T20:49:23.403594+00:00"
+    },
+    {
+      "id": "fa108d7b-8da6-42b5-96e2-027f486e12f9",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "stage": "knockout",
+      "group_label": null,
+      "tier": "bronze",
+      "round": "semifinal",
+      "slot": 1,
+      "court": 2,
+      "scheduled_at": "2027-05-15T19:00:00+00:00",
+      "team_a_id": "7c646cb1-b446-4a89-863f-7b7bd3baa5b7",
+      "team_b_id": "41f8d23c-217c-4626-98d3-daaa0efc6acd",
+      "team_a_from": {
+        "rank": 3,
+        "type": "group_rank",
+        "group": "A"
+      },
+      "team_b_from": {
+        "rank": 3,
+        "type": "group_rank",
+        "group": "D"
+      },
+      "referee_team_id": "c6f1011f-963f-4a45-9bfc-f90d32078d76",
+      "referee_from": {
+        "slot": 1,
+        "tier": "gold",
+        "type": "loser",
+        "round": "semifinal"
+      },
+      "status": "finished",
+      "serving_team_id": null,
+      "winner_team_id": "7c646cb1-b446-4a89-863f-7b7bd3baa5b7",
+      "started_at": null,
+      "created_at": "2026-12-22T20:49:21.672451+00:00",
+      "updated_at": "2026-12-22T20:49:23.335623+00:00"
+    },
+    {
+      "id": "2eb5c2aa-2101-4e93-a384-23c8502a9449",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "stage": "knockout",
+      "group_label": null,
+      "tier": "silver",
+      "round": "semifinal",
+      "slot": 2,
+      "court": 1,
+      "scheduled_at": "2027-05-15T19:00:00+00:00",
+      "team_a_id": "6577c0c3-d125-4c0f-a4a2-61e0fb125abd",
+      "team_b_id": "ddfe7535-ddf9-4bcf-922b-653edc7940a3",
+      "team_a_from": {
+        "rank": 2,
+        "type": "group_rank",
+        "group": "B"
+      },
+      "team_b_from": {
+        "rank": 2,
+        "type": "group_rank",
+        "group": "C"
+      },
+      "referee_team_id": "3b572d72-2f31-478d-a8f1-ca51634421af",
+      "referee_from": {
+        "slot": 1,
+        "tier": "silver",
+        "type": "loser",
+        "round": "semifinal"
+      },
+      "status": "finished",
+      "serving_team_id": null,
+      "winner_team_id": "ddfe7535-ddf9-4bcf-922b-653edc7940a3",
+      "started_at": null,
+      "created_at": "2026-12-22T20:49:21.672451+00:00",
+      "updated_at": "2026-12-22T20:49:23.274132+00:00"
+    },
+    {
+      "id": "78a45437-1f3c-49ff-881a-60060bf0d049",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "stage": "knockout",
+      "group_label": null,
+      "tier": "gold",
+      "round": "third_place",
+      "slot": 1,
+      "court": 2,
+      "scheduled_at": "2027-05-15T19:30:00+00:00",
+      "team_a_id": "c6f1011f-963f-4a45-9bfc-f90d32078d76",
+      "team_b_id": "2ea27ee7-13af-4e11-a8e2-848f52258c3e",
+      "team_a_from": {
+        "slot": 1,
+        "tier": "gold",
+        "type": "loser",
+        "round": "semifinal"
+      },
+      "team_b_from": {
+        "slot": 2,
+        "tier": "gold",
+        "type": "loser",
+        "round": "semifinal"
+      },
+      "referee_team_id": "55efc192-7b7d-4d4b-9779-40f19aa79f0e",
+      "referee_from": {
+        "slot": 2,
+        "tier": "bronze",
+        "type": "winner",
+        "round": "semifinal"
+      },
+      "status": "finished",
+      "serving_team_id": null,
+      "winner_team_id": "2ea27ee7-13af-4e11-a8e2-848f52258c3e",
+      "started_at": null,
+      "created_at": "2026-12-22T20:49:21.672451+00:00",
+      "updated_at": "2026-12-22T20:49:23.705901+00:00"
+    },
+    {
+      "id": "b8286aa4-023e-41ca-9998-01ae96fe919c",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "stage": "knockout",
+      "group_label": null,
+      "tier": "gold",
+      "round": "final",
+      "slot": 1,
+      "court": 1,
+      "scheduled_at": "2027-05-15T19:30:00+00:00",
+      "team_a_id": "b00b5831-e0e4-4686-9a00-e9433fd8f068",
+      "team_b_id": "3c748f2a-8c93-4c8a-aad2-3aca2bc2e5fa",
+      "team_a_from": {
+        "slot": 1,
+        "tier": "gold",
+        "type": "winner",
+        "round": "semifinal"
+      },
+      "team_b_from": {
+        "slot": 2,
+        "tier": "gold",
+        "type": "winner",
+        "round": "semifinal"
+      },
+      "referee_team_id": "7c646cb1-b446-4a89-863f-7b7bd3baa5b7",
+      "referee_from": {
+        "slot": 1,
+        "tier": "bronze",
+        "type": "winner",
+        "round": "semifinal"
+      },
+      "status": "finished",
+      "serving_team_id": null,
+      "winner_team_id": "3c748f2a-8c93-4c8a-aad2-3aca2bc2e5fa",
+      "started_at": null,
+      "created_at": "2026-12-22T20:49:21.672451+00:00",
+      "updated_at": "2026-12-22T20:49:23.644927+00:00"
+    },
+    {
+      "id": "6e6c6a34-de03-4ef9-9ac5-2bb3195820d5",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "stage": "knockout",
+      "group_label": null,
+      "tier": "silver",
+      "round": "final",
+      "slot": 1,
+      "court": 3,
+      "scheduled_at": "2027-05-15T19:30:00+00:00",
+      "team_a_id": "430e06c5-85c0-44c1-a628-95e4b6a73f68",
+      "team_b_id": "ddfe7535-ddf9-4bcf-922b-653edc7940a3",
+      "team_a_from": {
+        "slot": 1,
+        "tier": "silver",
+        "type": "winner",
+        "round": "semifinal"
+      },
+      "team_b_from": {
+        "slot": 2,
+        "tier": "silver",
+        "type": "winner",
+        "round": "semifinal"
+      },
+      "referee_team_id": "6577c0c3-d125-4c0f-a4a2-61e0fb125abd",
+      "referee_from": {
+        "slot": 2,
+        "tier": "silver",
+        "type": "loser",
+        "round": "semifinal"
+      },
+      "status": "finished",
+      "serving_team_id": null,
+      "winner_team_id": "430e06c5-85c0-44c1-a628-95e4b6a73f68",
+      "started_at": null,
+      "created_at": "2026-12-22T20:49:21.672451+00:00",
+      "updated_at": "2026-12-22T20:49:23.765529+00:00"
+    },
+    {
+      "id": "0e744780-f1ae-4329-8197-db3ad1edde8a",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "stage": "knockout",
+      "group_label": null,
+      "tier": "silver",
+      "round": "third_place",
+      "slot": 1,
+      "court": 1,
+      "scheduled_at": "2027-05-15T20:00:00+00:00",
+      "team_a_id": "3b572d72-2f31-478d-a8f1-ca51634421af",
+      "team_b_id": "6577c0c3-d125-4c0f-a4a2-61e0fb125abd",
+      "team_a_from": {
+        "slot": 1,
+        "tier": "silver",
+        "type": "loser",
+        "round": "semifinal"
+      },
+      "team_b_from": {
+        "slot": 2,
+        "tier": "silver",
+        "type": "loser",
+        "round": "semifinal"
+      },
+      "referee_team_id": "430e06c5-85c0-44c1-a628-95e4b6a73f68",
+      "referee_from": {
+        "slot": 1,
+        "tier": "silver",
+        "type": "winner",
+        "round": "semifinal"
+      },
+      "status": "finished",
+      "serving_team_id": null,
+      "winner_team_id": "6577c0c3-d125-4c0f-a4a2-61e0fb125abd",
+      "started_at": null,
+      "created_at": "2026-12-22T20:49:21.672451+00:00",
+      "updated_at": "2026-12-22T20:49:23.8266+00:00"
+    },
+    {
+      "id": "b3cf0758-cfc2-436d-8aaf-6e33a138545e",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "stage": "knockout",
+      "group_label": null,
+      "tier": "bronze",
+      "round": "final",
+      "slot": 1,
+      "court": 2,
+      "scheduled_at": "2027-05-15T20:00:00+00:00",
+      "team_a_id": "7c646cb1-b446-4a89-863f-7b7bd3baa5b7",
+      "team_b_id": "55efc192-7b7d-4d4b-9779-40f19aa79f0e",
+      "team_a_from": {
+        "slot": 1,
+        "tier": "bronze",
+        "type": "winner",
+        "round": "semifinal"
+      },
+      "team_b_from": {
+        "slot": 2,
+        "tier": "bronze",
+        "type": "winner",
+        "round": "semifinal"
+      },
+      "referee_team_id": "b00b5831-e0e4-4686-9a00-e9433fd8f068",
+      "referee_from": {
+        "slot": 1,
+        "tier": "gold",
+        "type": "winner",
+        "round": "semifinal"
+      },
+      "status": "finished",
+      "serving_team_id": null,
+      "winner_team_id": "7c646cb1-b446-4a89-863f-7b7bd3baa5b7",
+      "started_at": null,
+      "created_at": "2026-12-22T20:49:21.672451+00:00",
+      "updated_at": "2026-12-22T20:49:23.875241+00:00"
+    }
+  ],
+  "match_sets": [
+    {
+      "match_id": "03657658-3122-4966-8522-cab4e385a73e",
+      "set_no": 1,
+      "score_a": 25,
+      "score_b": 18,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:21.935888+00:00"
+    },
+    {
+      "match_id": "03657658-3122-4966-8522-cab4e385a73e",
+      "set_no": 2,
+      "score_a": 25,
+      "score_b": 21,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:21.98192+00:00"
+    },
+    {
+      "match_id": "a41debdb-0056-411b-b201-e971fb898722",
+      "set_no": 1,
+      "score_a": 25,
+      "score_b": 18,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:22.026351+00:00"
+    },
+    {
+      "match_id": "a41debdb-0056-411b-b201-e971fb898722",
+      "set_no": 2,
+      "score_a": 25,
+      "score_b": 21,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:22.049063+00:00"
+    },
+    {
+      "match_id": "632de1d5-d709-43b2-a9bc-74996c7c9c8e",
+      "set_no": 1,
+      "score_a": 25,
+      "score_b": 18,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:22.091014+00:00"
+    },
+    {
+      "match_id": "632de1d5-d709-43b2-a9bc-74996c7c9c8e",
+      "set_no": 2,
+      "score_a": 25,
+      "score_b": 21,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:22.11323+00:00"
+    },
+    {
+      "match_id": "182d5118-5383-41c4-ac19-b4d5cfb68a1b",
+      "set_no": 1,
+      "score_a": 25,
+      "score_b": 18,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:22.149398+00:00"
+    },
+    {
+      "match_id": "182d5118-5383-41c4-ac19-b4d5cfb68a1b",
+      "set_no": 2,
+      "score_a": 25,
+      "score_b": 21,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:22.167732+00:00"
+    },
+    {
+      "match_id": "e9e541ef-5791-4c47-89bf-ab4b1e9779b1",
+      "set_no": 1,
+      "score_a": 25,
+      "score_b": 18,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:22.205003+00:00"
+    },
+    {
+      "match_id": "e9e541ef-5791-4c47-89bf-ab4b1e9779b1",
+      "set_no": 2,
+      "score_a": 25,
+      "score_b": 21,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:22.224099+00:00"
+    },
+    {
+      "match_id": "6db866c2-5717-4927-93bf-f40c08315985",
+      "set_no": 1,
+      "score_a": 25,
+      "score_b": 18,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:22.261825+00:00"
+    },
+    {
+      "match_id": "6db866c2-5717-4927-93bf-f40c08315985",
+      "set_no": 2,
+      "score_a": 25,
+      "score_b": 21,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:22.284034+00:00"
+    },
+    {
+      "match_id": "d380057d-b783-449a-908a-c4f6cdd5ea41",
+      "set_no": 1,
+      "score_a": 25,
+      "score_b": 18,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:22.328233+00:00"
+    },
+    {
+      "match_id": "d380057d-b783-449a-908a-c4f6cdd5ea41",
+      "set_no": 2,
+      "score_a": 25,
+      "score_b": 21,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:22.353875+00:00"
+    },
+    {
+      "match_id": "ec777e56-5e88-42e9-ab01-f898ee109ae2",
+      "set_no": 1,
+      "score_a": 25,
+      "score_b": 18,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:22.407138+00:00"
+    },
+    {
+      "match_id": "ec777e56-5e88-42e9-ab01-f898ee109ae2",
+      "set_no": 2,
+      "score_a": 25,
+      "score_b": 21,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:22.436437+00:00"
+    },
+    {
+      "match_id": "6b89eda7-7511-4f71-86e1-da630fb392a1",
+      "set_no": 1,
+      "score_a": 25,
+      "score_b": 18,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:22.487484+00:00"
+    },
+    {
+      "match_id": "6b89eda7-7511-4f71-86e1-da630fb392a1",
+      "set_no": 2,
+      "score_a": 25,
+      "score_b": 21,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:22.518208+00:00"
+    },
+    {
+      "match_id": "b559d08a-3e46-41ab-b002-d14a9d795435",
+      "set_no": 1,
+      "score_a": 25,
+      "score_b": 18,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:22.565214+00:00"
+    },
+    {
+      "match_id": "b559d08a-3e46-41ab-b002-d14a9d795435",
+      "set_no": 2,
+      "score_a": 25,
+      "score_b": 21,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:22.591153+00:00"
+    },
+    {
+      "match_id": "e8a7e698-366e-4f80-98d0-185dc45d3d65",
+      "set_no": 1,
+      "score_a": 25,
+      "score_b": 18,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:22.640485+00:00"
+    },
+    {
+      "match_id": "e8a7e698-366e-4f80-98d0-185dc45d3d65",
+      "set_no": 2,
+      "score_a": 25,
+      "score_b": 21,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:22.667773+00:00"
+    },
+    {
+      "match_id": "afd83b91-12e7-4c48-aaa7-31b697114cd2",
+      "set_no": 1,
+      "score_a": 25,
+      "score_b": 18,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:22.713536+00:00"
+    },
+    {
+      "match_id": "afd83b91-12e7-4c48-aaa7-31b697114cd2",
+      "set_no": 2,
+      "score_a": 25,
+      "score_b": 21,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:22.740283+00:00"
+    },
+    {
+      "match_id": "4f821f4c-2eba-415a-a9b5-fc5e1ddd59d3",
+      "set_no": 1,
+      "score_a": 25,
+      "score_b": 18,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:23.017915+00:00"
+    },
+    {
+      "match_id": "4f821f4c-2eba-415a-a9b5-fc5e1ddd59d3",
+      "set_no": 2,
+      "score_a": 25,
+      "score_b": 21,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:23.040405+00:00"
+    },
+    {
+      "match_id": "e5ecef21-ea87-4d49-a384-135fe61a8d1f",
+      "set_no": 1,
+      "score_a": 25,
+      "score_b": 18,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:23.114649+00:00"
+    },
+    {
+      "match_id": "e5ecef21-ea87-4d49-a384-135fe61a8d1f",
+      "set_no": 2,
+      "score_a": 25,
+      "score_b": 21,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:23.133312+00:00"
+    },
+    {
+      "match_id": "6b799690-3fc2-48c3-ae98-c07c5330f6f6",
+      "set_no": 1,
+      "score_a": 18,
+      "score_b": 25,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:23.175336+00:00"
+    },
+    {
+      "match_id": "6b799690-3fc2-48c3-ae98-c07c5330f6f6",
+      "set_no": 2,
+      "score_a": 21,
+      "score_b": 25,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:23.19241+00:00"
+    },
+    {
+      "match_id": "2eb5c2aa-2101-4e93-a384-23c8502a9449",
+      "set_no": 1,
+      "score_a": 18,
+      "score_b": 25,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:23.239175+00:00"
+    },
+    {
+      "match_id": "2eb5c2aa-2101-4e93-a384-23c8502a9449",
+      "set_no": 2,
+      "score_a": 21,
+      "score_b": 25,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:23.258678+00:00"
+    },
+    {
+      "match_id": "fa108d7b-8da6-42b5-96e2-027f486e12f9",
+      "set_no": 1,
+      "score_a": 25,
+      "score_b": 18,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:23.298146+00:00"
+    },
+    {
+      "match_id": "fa108d7b-8da6-42b5-96e2-027f486e12f9",
+      "set_no": 2,
+      "score_a": 25,
+      "score_b": 21,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:23.318296+00:00"
+    },
+    {
+      "match_id": "0a6eea83-ef25-4910-b460-11a6faa28f0a",
+      "set_no": 1,
+      "score_a": 25,
+      "score_b": 18,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:23.36015+00:00"
+    },
+    {
+      "match_id": "0a6eea83-ef25-4910-b460-11a6faa28f0a",
+      "set_no": 2,
+      "score_a": 25,
+      "score_b": 21,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:23.383227+00:00"
+    },
+    {
+      "match_id": "b8286aa4-023e-41ca-9998-01ae96fe919c",
+      "set_no": 1,
+      "score_a": 18,
+      "score_b": 25,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:23.605363+00:00"
+    },
+    {
+      "match_id": "b8286aa4-023e-41ca-9998-01ae96fe919c",
+      "set_no": 2,
+      "score_a": 21,
+      "score_b": 25,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:23.627637+00:00"
+    },
+    {
+      "match_id": "78a45437-1f3c-49ff-881a-60060bf0d049",
+      "set_no": 1,
+      "score_a": 18,
+      "score_b": 25,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:23.666566+00:00"
+    },
+    {
+      "match_id": "78a45437-1f3c-49ff-881a-60060bf0d049",
+      "set_no": 2,
+      "score_a": 21,
+      "score_b": 25,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:23.687725+00:00"
+    },
+    {
+      "match_id": "6e6c6a34-de03-4ef9-9ac5-2bb3195820d5",
+      "set_no": 1,
+      "score_a": 25,
+      "score_b": 18,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:23.729057+00:00"
+    },
+    {
+      "match_id": "6e6c6a34-de03-4ef9-9ac5-2bb3195820d5",
+      "set_no": 2,
+      "score_a": 25,
+      "score_b": 21,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:23.747439+00:00"
+    },
+    {
+      "match_id": "0e744780-f1ae-4329-8197-db3ad1edde8a",
+      "set_no": 1,
+      "score_a": 18,
+      "score_b": 25,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:23.788038+00:00"
+    },
+    {
+      "match_id": "0e744780-f1ae-4329-8197-db3ad1edde8a",
+      "set_no": 2,
+      "score_a": 21,
+      "score_b": 25,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:23.810024+00:00"
+    },
+    {
+      "match_id": "b3cf0758-cfc2-436d-8aaf-6e33a138545e",
+      "set_no": 1,
+      "score_a": 25,
+      "score_b": 18,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:23.843002+00:00"
+    },
+    {
+      "match_id": "b3cf0758-cfc2-436d-8aaf-6e33a138545e",
+      "set_no": 2,
+      "score_a": 25,
+      "score_b": 21,
+      "finished_at": null,
+      "updated_at": "2026-12-22T20:49:23.859986+00:00"
+    }
+  ],
+  "announcements": [
+    {
+      "id": "99f218a4-6fc9-4c73-b819-b934d7e8b86d",
+      "tournament_id": "11111111-1111-4111-8111-111111111111",
+      "body": "決賽 15:30 開打，請隊長 0900-000-001 到場邊報到",
+      "level": "info",
+      "source": "admin",
+      "created_at": "2026-12-22T20:49:24.169138+00:00",
+      "expires_at": null
+    }
+  ],
+  "exported_at": "2026-12-22T20:49:24.229Z",
+  "exported_by": "測試主辦"
+}

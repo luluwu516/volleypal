@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { normalizeGender } from "../app/api/form-webhook/route";
+import { normalizeGender } from "../lib/forms/parse";
 
 describe("normalizeGender", () => {
   it("returns null for empty / null", () => {

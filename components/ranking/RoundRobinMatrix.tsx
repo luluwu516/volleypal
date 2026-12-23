@@ -160,7 +160,7 @@ export function RoundRobinMatrix({
                           ? won
                             ? "text-amber-300 font-semibold"
                             : "text-muted-foreground"
-                          : "text-orange-300"
+                          : "text-brand-soft"
                       }
                     >
                       {cell.setsForRow}-{cell.setsForCol}

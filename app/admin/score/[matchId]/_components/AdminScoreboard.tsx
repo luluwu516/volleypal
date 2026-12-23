@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Flag } from "lucide-react";
 import type { Match, MatchSet, Team } from "@/lib/db/types";
+import type { Source } from "@/lib/tournamentFormat";
+import { rawMatchLabel, teamOrSource, refereeLabel } from "@/lib/matchLabels";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
@@ -27,9 +29,8 @@ interface Props {
 
 const MAX_SETS = 3;
 
-function teamName(id: string | null, source: string | null, teams: Team[]) {
-  if (id) return teams.find((t) => t.id === id)?.name ?? id.slice(0, 6);
-  return source ?? "TBD";
+function teamName(id: string | null, source: Source | null, teams: Team[]) {
+  return teamOrSource(id, source, teams);
 }
 
 function findSet(sets: MatchSet[], no: number) {
@@ -66,8 +67,8 @@ export function AdminScoreboard({
   // server delta-applies +2 instead of +1.
   const inFlight = useRef(false);
 
-  const a = teamName(match.team_a_id, match.team_a_source, teams);
-  const b = teamName(match.team_b_id, match.team_b_source, teams);
+  const a = teamName(match.team_a_id, match.team_a_from, teams);
+  const b = teamName(match.team_b_id, match.team_b_from, teams);
 
   async function call(body: object) {
     const res = await fetch(`/api/match/${match.id}/score`, {
@@ -200,7 +201,7 @@ export function AdminScoreboard({
       <div className="flex flex-col gap-1 text-xs text-muted-foreground">
         <div className="flex items-center justify-between">
           <span>
-            {match.phase} · Court {match.court ?? "?"} · 狀態: {status}
+            {rawMatchLabel(match)} · Court {match.court ?? "?"} · 狀態: {status}
           </span>
           <MatchTimer
             startedAt={startedAt}
@@ -209,11 +210,7 @@ export function AdminScoreboard({
           />
         </div>
         <p>
-          🦓 裁判：
-          {match.referee_team_id
-            ? (teams.find((t) => t.id === match.referee_team_id)?.name ??
-              match.referee_team_id.slice(0, 6))
-            : "現場協調"}
+          🦓 裁判：{refereeLabel(match, teams)}
         </p>
       </div>
 
@@ -478,12 +475,12 @@ function Side({
         onClick={onPlus}
         disabled={disabled}
         aria-label={`${name} 得分 +1`}
-        className="relative w-full py-3 rounded-xl ring-1 ring-orange-500/40 bg-orange-500/5 hover:bg-orange-500/15 active:bg-orange-500/25 active:scale-[0.98] transition disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+        className="relative w-full py-3 rounded-xl ring-1 ring-primary/40 bg-primary/5 hover:bg-primary/15 active:bg-primary/25 active:scale-[0.98] transition disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-strong"
       >
-        <span className="absolute top-1.5 right-2 text-[10px] font-semibold uppercase tracking-wider text-orange-300/80">
+        <span className="absolute top-1.5 right-2 text-[10px] font-semibold uppercase tracking-wider text-brand-soft/80">
           點擊 +1
         </span>
-        <span className="block text-6xl font-bold tabular-nums bg-gradient-to-br from-orange-500 to-amber-400 bg-clip-text text-transparent">
+        <span className="block text-6xl font-bold tabular-nums bg-gradient-to-br from-primary to-brand-to bg-clip-text text-transparent">
           {score}
         </span>
       </button>

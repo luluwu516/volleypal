@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import type { GroupingStrategy } from "@/lib/db/types";
+import { strategyDescription, strategyLabel } from "@/lib/classifiers";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -16,31 +17,14 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 
-const STRATEGY_COPY: Record<
-  GroupingStrategy,
-  { label: string; describe: string }
-> = {
-  zodiac_together: {
-    label: "一鍵分隊(同星座象)",
-    describe:
-      "依報名者生日分成火/土/風/水四象各兩隊,並均衡人數、性別、位置與實力。",
-  },
-  zodiac_mixed: {
-    label: "一鍵分隊(打散星座象)",
-    describe:
-      "每隊盡量各含火/土/風/水,並均衡性別、位置與實力。",
-  },
-  mbti_together: {
-    label: "一鍵分隊(同 MBTI 氣質)",
-    describe:
-      "依 MBTI 分成理想家/思想家/守護家/藝術家四組各兩隊,並均衡人數、性別、位置與實力。",
-  },
-  mbti_mixed: {
-    label: "一鍵分隊(打散 MBTI 氣質)",
-    describe:
-      "每隊盡量各含不同氣質,並均衡性別、位置與實力。",
-  },
-};
+// Derived from lib/classifiers, so a new strategy can't be missing here —
+// a hand-written table without `balanced` is what crashed /admin/teams.
+function strategyCopy(strategy: GroupingStrategy) {
+  return {
+    label: `一鍵分隊（${strategyLabel(strategy)}）`,
+    describe: `${strategyDescription(strategy)}，並均衡人數、性別、位置與實力。`,
+  };
+}
 
 // Common footnote appended to every strategy description so admins know the
 // generated names are placeholders and where to rename. The count comes from
@@ -71,7 +55,7 @@ export function GenerateTeamsButton({
   const [busy, setBusy] = useState(false);
   const [pin, setPin] = useState("");
   const [pinError, setPinError] = useState<string | null>(null);
-  const copy = STRATEGY_COPY[strategy];
+  const copy = strategyCopy(strategy);
   const willReplace = existingCount > 0;
   // Roster is already visible to participants — flag the regen aggressively
   // so admin doesn't accidentally reshuffle after people have checked their
@@ -98,7 +82,12 @@ export function GenerateTeamsButton({
         }
         throw new Error(json.error || "失敗");
       }
-      toast.success(`已產生 ${json.teams} 個隊伍`);
+      const notes = (json.notes ?? []) as string[];
+      toast.success(`已產生 ${json.teams} 個隊伍`, {
+        // D15 / D23: teams that took players from another category or
+        // missing-data fill-ins. Also shown on each card on the board.
+        description: notes.length > 0 ? notes.join("；") : undefined,
+      });
       setOpen(false);
       setPin("");
       router.refresh();
@@ -129,7 +118,7 @@ export function GenerateTeamsButton({
           <DialogDescription>
             {willReplace ? (
               <>
-                將刪除目前 {existingCount} 個隊伍,重新分成 {teamCount} 隊(策略:{copy.label.replace("一鍵分隊", "").replace(/[()]/g, "")})。已建立的賽程也會被清空。
+                將刪除目前 {existingCount} 個隊伍,重新分成 {teamCount} 隊(策略:{strategyLabel(strategy)})。已建立的賽程也會被清空。
                 <span className="block mt-2 text-[11px]">
                   {namingHint(teamCount)}
                 </span>

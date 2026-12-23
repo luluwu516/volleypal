@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ChevronLeft } from "lucide-react";
@@ -9,8 +10,13 @@ import { NotificationBell } from "@/components/NotificationBell";
  * Sticky top bar. One row, one job: identify the current view and expose the
  * global announcement bell.
  *
- * Home shows the app name (long-press admin login stays on the Hero in the
- * body, unchanged). Tab-level pages (Ranking, Live, Admin landing) show
+ * Every page carries the cup's logo and name (D25), so a phone that has the
+ * app open shows which cup it is serving this season. Home shows them alone
+ * (long-press admin login stays on the Hero in the body, unchanged); every
+ * other page puts the cup name in small type above its own line. Without
+ * an uploaded logo the VolleyPal one stands in.
+ *
+ * Tab-level pages (Ranking, Live, Admin landing) show
  * their h1 here so the page body can drop it. Drill-down pages get a Back
  * link scoped to their parent — public pages back to `/`, admin pages back
  * to `/admin`, with per-route overrides where the parent isn't the landing
@@ -18,12 +24,12 @@ import { NotificationBell } from "@/components/NotificationBell";
  */
 
 type HeaderConfig =
-  | { kind: "app"; label: string }
+  | { kind: "app" }
   | { kind: "title"; title: string }
   | { kind: "back"; href: string; label: string };
 
 const ROUTES: Array<{ match: (p: string) => boolean; config: HeaderConfig }> = [
-  { match: (p) => p === "/", config: { kind: "app", label: "VolleyPal" } },
+  { match: (p) => p === "/", config: { kind: "app" } },
   {
     match: (p) => p.startsWith("/ranking"),
     config: { kind: "title", title: "賽程 & 戰績" },
@@ -62,9 +68,30 @@ function resolveConfig(pathname: string): HeaderConfig {
   return ROUTES.find((r) => r.match(pathname))?.config ?? DEFAULT;
 }
 
-export function AppHeader() {
+interface Props {
+  /** The tournament's name; null before one exists. */
+  cupName: string | null;
+  /** /api/logo?v=…, or null when no logo was uploaded. */
+  logoSrc: string | null;
+}
+
+export function AppHeader({ cupName, logoSrc }: Props) {
   const pathname = usePathname() || "/";
   const config = resolveConfig(pathname);
+  const name = cupName || "VolleyPal";
+  const logo = (
+    <Image
+      // Same-origin and already sized; skip the optimizer so a new upload
+      // shows as soon as the versioned URL changes.
+      src={logoSrc ?? "/logo.png"}
+      alt=""
+      width={28}
+      height={28}
+      unoptimized
+      priority
+      className="size-7 shrink-0 rounded object-contain"
+    />
+  );
   return (
     <header
       // Sticky (not fixed) so the header participates in normal document
@@ -83,24 +110,35 @@ export function AppHeader() {
       >
         <div className="min-w-0 flex-1">
           {config.kind === "app" && (
-            <span className="text-base font-semibold tracking-tight">
-              {config.label}
-            </span>
+            <div className="flex items-center gap-2 min-w-0">
+              {logo}
+              <span className="text-base font-semibold tracking-tight truncate">{name}</span>
+            </div>
           )}
           {config.kind === "title" && (
-            <h1 className="text-base font-semibold tracking-tight truncate">
-              {config.title}
-            </h1>
+            <div className="flex items-center gap-2 min-w-0">
+              {logo}
+              <div className="flex min-w-0 flex-col leading-tight">
+                <span className="text-[11px] text-muted-foreground truncate">{name}</span>
+                <h1 className="text-sm font-semibold tracking-tight truncate">{config.title}</h1>
+              </div>
+            </div>
           )}
           {config.kind === "back" && (
+            // The whole block is the back link: two short lines alone would
+            // be too small a tap target.
             <Link
               href={config.href}
-              className="inline-flex items-center gap-1 -ml-1 px-1 min-h-9 text-sm text-muted-foreground hover:text-foreground rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              className="flex items-center gap-2 min-w-0 -ml-1 px-1 py-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
             >
-              <ChevronLeft className="size-4 shrink-0" />
-              {/* Hide the label on very narrow screens — the arrow alone is
-                  enough affordance, and cramped label + bell fights layout. */}
-              <span className="truncate max-[340px]:sr-only">{config.label}</span>
+              {logo}
+              <span className="flex min-w-0 flex-col leading-tight">
+                <span className="text-[11px] text-muted-foreground truncate">{name}</span>
+                <span className="inline-flex items-center gap-0.5 text-sm text-muted-foreground hover:text-foreground">
+                  <ChevronLeft className="size-4 shrink-0 -ml-1" />
+                  <span className="truncate">{config.label}</span>
+                </span>
+              </span>
             </Link>
           )}
         </div>

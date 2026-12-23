@@ -11,7 +11,11 @@
  *   - /api/*:                       network-only (no SW intervention)
  */
 
-const CACHE = "volleypal-v7";
+// Bump on any release that should replace what installed apps hold: a
+// changed file makes the browser install this worker, and activate deletes
+// every other cache. v8: the shared-deployment release (new pages, new
+// header, per-cup branding), so phones drop the old cached pages.
+const CACHE = "volleypal-v8";
 const OFFLINE_URL = "/offline.html";
 const SHELL = [
   "/",

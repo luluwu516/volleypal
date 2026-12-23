@@ -1,19 +1,21 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getAdminSession } from "@/lib/auth/getSession";
+import { refuseInTeamMode } from "@/lib/auth/individualModeOnly";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { findAdminByPin } from "@/lib/auth/pin";
 import { tryRateLimit, clientIp } from "@/lib/rateLimit";
 import {
-  buildTeamsForStrategy,
-  teamCountSupported,
-  validatePlayersFor,
+  buildTeams,
+  teamNote,
+  TeamBuildError,
   SKILL_MIN,
   SKILL_MAX,
+  type BuiltTeam,
   type Player,
 } from "@/lib/teamBalancer";
 import { clampTeamCount } from "@/lib/tournamentFormat";
-import type { MbtiTypeCode } from "@/lib/db/types";
+import type { BloodType, GroupingStrategy, MbtiTypeCode } from "@/lib/db/types";
 
 const Body = z.object({
   tournamentId: z.string().uuid(),
@@ -83,6 +85,8 @@ async function handleGenerate(req: Request) {
   if (sess.locked) {
     return NextResponse.json({ error: "locked" }, { status: 403 });
   }
+  const teamMode = await refuseInTeamMode();
+  if (teamMode) return teamMode;
   const body = Body.parse(await req.json());
   const { tournamentId } = body;
   const db = supabaseAdmin();
@@ -115,7 +119,7 @@ async function handleGenerate(req: Request) {
 
   const { data: tournament, error: tErr } = await db
     .from("tournaments")
-    .select("id, grouping_strategy, num_teams")
+    .select("id, grouping_strategy, num_teams, num_groups, non_taiwanese_scope, max_non_taiwanese")
     .eq("id", tournamentId)
     .maybeSingle();
   if (tErr) {
@@ -127,22 +131,11 @@ async function handleGenerate(req: Request) {
   if (!tournament) {
     return NextResponse.json({ error: "tournament not found" }, { status: 404 });
   }
-  const strategy = tournament.grouping_strategy as
-    | "zodiac_together"
-    | "zodiac_mixed"
-    | "mbti_together"
-    | "mbti_mixed";
+  const strategy = tournament.grouping_strategy as GroupingStrategy;
   // Team count comes off the tournament setting, so the teams built here
   // always fit the bracket that 產生賽程 will build from the same number.
-  const teamCount = clampTeamCount(tournament.num_teams);
-  if (!teamCountSupported(strategy, teamCount)) {
-    return NextResponse.json(
-      {
-        error: `目前設定為 ${teamCount} 隊,但這個分隊策略固定產生 8 隊。請改用「打散各星座象」或「打散各 MBTI 氣質」,或把隊伍數改回 8。`,
-      },
-      { status: 400 },
-    );
-  }
+  // Every strategy takes any count (D14, D15).
+  const teamCount = clampTeamCount(tournament.num_teams, tournament.num_groups);
 
   // Only admin-confirmed active players enter team generation. Waitlisted
   // rows (both forms in but payment unverified) never touch team_members —
@@ -175,49 +168,33 @@ async function handleGenerate(req: Request) {
   const players: Player[] = regs.map((r) => ({
     id: r.id,
     name: r.name,
-    // Fallback to epoch when birthday is missing — validation below catches
-    // it for zodiac strategies. MBTI strategies don't rely on birthday.
-    birthday: r.birthday ? new Date(r.birthday + "T12:00:00") : new Date(NaN),
+    birthday: r.birthday ? new Date(r.birthday + "T12:00:00") : null,
     gender: (r.gender ?? undefined) as Player["gender"],
     position: (r.position ?? "any") as Player["position"],
     skill: r.skill_level ?? fallbackSkill,
     mbti: (r.mbti ?? undefined) as MbtiTypeCode | undefined,
+    bloodType: (r.blood_type ?? undefined) as BloodType | undefined,
+    isTaiwanese: r.is_taiwanese !== false,
   }));
 
-  if (players.length < teamCount) {
-    return NextResponse.json(
-      { error: `已確認球員需 >= ${teamCount} (目前 ${players.length})` },
-      { status: 400 },
-    );
-  }
-
-  const validation = validatePlayersFor(strategy, players);
-  if (!validation.ok) {
-    if (validation.missingMbti) {
-      const names = validation.missingMbti.map((p) => p.name).join("、");
-      return NextResponse.json(
-        {
-          error: `以下報名者尚未填寫 MBTI,請先補齊再分隊:${names}`,
-          missing: "mbti",
-          count: validation.missingMbti.length,
-        },
-        { status: 400 },
-      );
+  // Missing birthdays / MBTI / blood types no longer block: those players are
+  // fill-ins, placed last and noted on their team (D23). Only an impossible
+  // request is refused — too few players, or a foreign cap (D8, team scope)
+  // the roster can't meet — with the reason, rather than forced through.
+  let built: BuiltTeam[];
+  try {
+    built = buildTeams(strategy, players, {
+      teamCount,
+      maxForeignPerTeam:
+        tournament.non_taiwanese_scope === "team" ? tournament.max_non_taiwanese : null,
+    });
+  } catch (e) {
+    if (e instanceof TeamBuildError) {
+      return NextResponse.json({ error: e.message }, { status: 400 });
     }
-    if (validation.missingBirthday) {
-      const names = validation.missingBirthday.map((p) => p.name).join("、");
-      return NextResponse.json(
-        {
-          error: `以下報名者尚未填寫生日,請先補齊再分隊:${names}`,
-          missing: "birthday",
-          count: validation.missingBirthday.length,
-        },
-        { status: 400 },
-      );
-    }
+    throw e;
   }
-
-  const result = buildTeamsForStrategy(strategy, players, { teamCount });
+  const result = { teams: built };
 
   // Pre-insert invariant check. Cheap to run and turns any future balancer
   // regression into a specific, actionable error instead of a downstream
@@ -306,5 +283,10 @@ async function handleGenerate(req: Request) {
     }
   }
 
-  return NextResponse.json({ ok: true, teams: teamRows.length, strategy });
+  // The board recomputes these from the members it shows (teamNote), so
+  // they stay true after drags; returned here for the toast.
+  const notes = teamRows
+    .map((t) => teamNote(strategy, t.members))
+    .filter((n): n is string => n !== null);
+  return NextResponse.json({ ok: true, teams: teamRows.length, strategy, notes });
 }

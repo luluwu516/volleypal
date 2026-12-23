@@ -22,7 +22,9 @@
  *   - 性別 / Gender
  *   - 國籍 / Nationality    (needed for the non-TW quota; missing → default TW)
  *   - 場上位置 / Position
- *   - MBTI, 電話, etc. (optional, saved to raw_form_payload for admin reference)
+ *   - 血型 / Blood type     (optional, for the 血型 strategies; 「A型」「AB 型」
+ *                           「不知道」 all parse — anything else is stored as null)
+ *   - MBTI, 電話, etc. (optional; the full response is kept in form_submissions)
  *
  * Setup on the existing form:
  *   1. Open the form → 「擴充功能」→ Apps Script (opens a bound script)
@@ -100,7 +102,8 @@ function onFormSubmit(e) {
   var responses = extractResponses_(e);
   var payload = {
     tournament_id: tournamentId,
-    submitted_at: new Date().toISOString(),
+    submitted_at: responseTimestamp_(e),
+    form_response_id: responseId_(e),
     // Explicit even though 'registration' is the webhook default — makes it
     // obvious in Executions log and future-proofs against a default change.
     form_type: 'registration',
@@ -151,7 +154,7 @@ function testOnFormSubmit() {
   onFormSubmit(fakeEvent);
   Logger.log(
     'testOnFormSubmit done — check Supabase `registrations` (email=test-player@example.com). ' +
-    'is_active=false, waiver_signed_at=null until waiver test + admin confirm.'
+    'is_active=false until admin confirm; run the waiver test to give it a waiver.'
   );
 }
 
@@ -169,4 +172,25 @@ function extractResponses_(e) {
     return out;
   }
   return {};
+}
+
+// Google's ID for this response. The webhook stores every submission and
+// uses this to recognise a retry of one it already has, so the 3-attempt
+// retry loop above can never create duplicates. Null for the mocked
+// testOnFormSubmit event and for spreadsheet-bound triggers.
+function responseId_(e) {
+  if (e && e.response && typeof e.response.getId === 'function') {
+    return e.response.getId();
+  }
+  return null;
+}
+
+// When the respondent actually submitted, per Google. Falls back to now for
+// the mocked test event. Waivers record this as the signing time, so it
+// shouldn't drift with retries.
+function responseTimestamp_(e) {
+  if (e && e.response && typeof e.response.getTimestamp === 'function') {
+    return e.response.getTimestamp().toISOString();
+  }
+  return new Date().toISOString();
 }

@@ -31,6 +31,16 @@ const schema = z.object({
   RESEND_API_KEY: z.string().optional(),
   ALERT_EMAIL_TO: z.string().email().optional(),
   ALERT_EMAIL_FROM: z.string().email().optional(),
+
+  // --- Reconciliation with the form response sheets (D9, opt-in). Base64 of
+  //     the service account's JSON key file. Unset → the reconcile page says
+  //     how to set it up; nothing else is affected. Checked when used
+  //     (lib/google/serviceAccount), not here, so a bad key can't stop boot.
+  GOOGLE_SERVICE_ACCOUNT_KEY: z.string().optional(),
+  // Test only: the local integration environment points this at a fake
+  // Google server. Unset = https://sheets.googleapis.com. Ignored when
+  // NODE_ENV=production (lib/google/sheets sheetsApiUrl).
+  GOOGLE_SHEETS_API_URL: z.string().url().optional().or(z.literal("")),
 });
 
 type Env = z.infer<typeof schema>;

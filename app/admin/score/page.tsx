@@ -7,10 +7,13 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/EmptyState";
 import { fmtDateTime } from "@/lib/formatTime";
+import { requireAdminPage } from "@/lib/auth/getSession";
+import { rawMatchLabel, teamOrSource } from "@/lib/matchLabels";
 
 export const dynamic = "force-dynamic";
 
 export default async function ScoreListPage() {
+  await requireAdminPage();
   const tournament = await getCurrentTournament();
   if (!tournament) {
     return (
@@ -33,8 +36,6 @@ export default async function ScoreListPage() {
   // visible on the scheduler page for context; leaving them out of the
   // score-picker keeps this list to what admin actually needs to click.
   const matches = allMatches.filter((m) => m.status !== "canceled");
-  const name = (id: string | null, src: string | null) =>
-    id ? teams.find((t) => t.id === id)?.name ?? id.slice(0, 6) : src ?? "TBD";
   return (
     <div className="flex flex-col gap-3">
       <h1 className="text-xl font-bold">挑場比賽</h1>
@@ -54,12 +55,11 @@ export default async function ScoreListPage() {
         >
           <div>
             <p className="text-sm font-medium">
-              {name(m.team_a_id, m.team_a_source)} vs{" "}
-              {name(m.team_b_id, m.team_b_source)}
+              {teamOrSource(m.team_a_id, m.team_a_from, teams)} vs{" "}
+              {teamOrSource(m.team_b_id, m.team_b_from, teams)}
             </p>
             <p className="text-xs text-muted-foreground">
-              {m.phase}
-              {m.group_label ? ` ${m.group_label}` : ""} · Court {m.court ?? "?"}
+              {rawMatchLabel(m)} · Court {m.court ?? "?"}
               {m.scheduled_at && ` · ${fmtDateTime(m.scheduled_at)}`}
             </p>
           </div>

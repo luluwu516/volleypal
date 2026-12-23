@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { WifiOff } from "lucide-react";
 import type { Match, MatchSet, Team, Tournament } from "@/lib/db/types";
+import type { Source } from "@/lib/tournamentFormat";
+import { matchLabel, refereeLabel, teamOrSource } from "@/lib/matchLabels";
 import { MatchTimer } from "@/components/MatchTimer";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
@@ -203,7 +205,7 @@ export function LiveScoreboard() {
                     (a, b) => a.set_no - b.set_no,
                   )}
                   timeLimitMin={
-                    slot.match.phase === "group"
+                    slot.match.stage === "group"
                       ? data.tournament?.group_stage_time_limit_min ?? null
                       : null
                   }
@@ -226,21 +228,20 @@ export function LiveScoreboard() {
                 key={m.id}
                 className="rounded-lg border p-3 flex flex-col gap-1 text-sm"
               >
-                <div className="flex items-center justify-between">
-                  <span>
-                    {teamName(m.team_a_id, m.team_a_source, data.teams)} vs{" "}
-                    {teamName(m.team_b_id, m.team_b_source, data.teams)}
+                {/* Unresolved slots read "銀級準決賽 1 勝者", long enough to
+                    squeeze the time into two lines; the time never wraps. */}
+                <div className="flex items-start justify-between gap-2">
+                  <span className="min-w-0 break-words">
+                    {teamName(m.team_a_id, m.team_a_from, data.teams)} vs{" "}
+                    {teamName(m.team_b_id, m.team_b_from, data.teams)}
                   </span>
-                  <span className="text-muted-foreground text-xs">
+                  <span className="text-muted-foreground text-xs shrink-0 whitespace-nowrap pt-0.5">
                     Court {m.court ?? "?"}
                     {m.scheduled_at && ` · ${fmtTime(m.scheduled_at)}`}
                   </span>
                 </div>
                 <p className="text-[11px] text-muted-foreground">
-                  🦓 裁判：
-                  {m.referee_team_id
-                    ? teamName(m.referee_team_id, null, data.teams)
-                    : "現場協調"}
+                  {matchLabel(m)} · 🦓 裁判：{refereeLabel(m, data.teams)}
                 </p>
               </li>
             ))}
@@ -253,11 +254,10 @@ export function LiveScoreboard() {
 
 function teamName(
   id: string | null,
-  source: string | null,
+  source: Source | null,
   teams: Team[],
 ): string {
-  if (id) return teams.find((t) => t.id === id)?.name ?? id.slice(0, 6);
-  return source ?? "TBD";
+  return teamOrSource(id, source, teams);
 }
 
 function IdleCourtCard({ court }: { court: number }) {
@@ -287,8 +287,8 @@ function ScoreCard({
   const currentSet =
     sortedSets[sortedSets.length - 1] ??
     ({ score_a: 0, score_b: 0, set_no: 1 } as MatchSet);
-  const a = teamName(match.team_a_id, match.team_a_source, teams);
-  const b = teamName(match.team_b_id, match.team_b_source, teams);
+  const a = teamName(match.team_a_id, match.team_a_from, teams);
+  const b = teamName(match.team_b_id, match.team_b_from, teams);
   const serving = match.serving_team_id;
 
   // Ensure we always render 3 columns (Set 1/2/3) for consistent layout
@@ -308,14 +308,14 @@ function ScoreCard({
     <div
       className={`rounded-2xl border p-4 flex flex-col gap-4 ${
         isLive
-          ? "border-orange-500/40 bg-orange-500/5"
+          ? "border-primary/40 bg-primary/5"
           : "border-border/50"
       }`}
     >
       <div className="flex items-center justify-between text-xs">
         <span
           className={`font-semibold uppercase tracking-wider ${
-            isLive ? "text-orange-400" : "text-muted-foreground"
+            isLive ? "text-brand-strong" : "text-muted-foreground"
           }`}
         >
           {isLive ? "● Live" : match.status} · Court {match.court ?? "?"} · Set{" "}
@@ -328,10 +328,7 @@ function ScoreCard({
         />
       </div>
       <p className="text-[11px] text-muted-foreground text-center">
-        🦓 裁判：
-        {match.referee_team_id
-          ? teamName(match.referee_team_id, null, teams)
-          : "現場協調"}
+        {matchLabel(match)} · 🦓 裁判：{refereeLabel(match, teams)}
       </p>
 
       {/* Team names + ball possession */}
@@ -361,11 +358,11 @@ function ScoreCard({
 
       {/* Current set big score */}
       <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3">
-        <p className="text-center text-6xl font-bold tabular-nums bg-gradient-to-br from-orange-500 to-amber-400 bg-clip-text text-transparent">
+        <p className="text-center text-6xl font-bold tabular-nums bg-gradient-to-br from-primary to-brand-to bg-clip-text text-transparent">
           {currentSet.score_a}
         </p>
         <p className="text-3xl text-muted-foreground">:</p>
-        <p className="text-center text-6xl font-bold tabular-nums bg-gradient-to-br from-orange-500 to-amber-400 bg-clip-text text-transparent">
+        <p className="text-center text-6xl font-bold tabular-nums bg-gradient-to-br from-primary to-brand-to bg-clip-text text-transparent">
           {currentSet.score_b}
         </p>
       </div>
@@ -381,7 +378,7 @@ function ScoreCard({
                   key={s.set_no}
                   className={`text-center font-normal py-1 ${
                     s.set_no === currentSet.set_no && isLive
-                      ? "text-orange-400"
+                      ? "text-brand-strong"
                       : ""
                   }`}
                 >
@@ -402,7 +399,7 @@ function ScoreCard({
                     key={s.set_no}
                     className={`text-center tabular-nums py-1 ${
                       isCurrent
-                        ? "font-bold text-orange-300"
+                        ? "font-bold text-brand-soft"
                         : won
                           ? "font-semibold text-amber-300"
                           : "text-muted-foreground"
@@ -424,7 +421,7 @@ function ScoreCard({
                     key={s.set_no}
                     className={`text-center tabular-nums py-1 ${
                       isCurrent
-                        ? "font-bold text-orange-300"
+                        ? "font-bold text-brand-soft"
                         : won
                           ? "font-semibold text-amber-300"
                           : "text-muted-foreground"

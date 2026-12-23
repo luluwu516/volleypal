@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 /**
- * Quick helper: hash a PIN for inserting into the `admins` table.
+ * Fallback for adding an admin from the SQL editor, for when nobody can log
+ * in to do it from 管理員與 PIN (/admin/admins) — e.g. a fresh database with
+ * no admins yet. Same rules as the app: 6–12 digits, unique (checking
+ * uniqueness is on you here).
  *
  * Usage:
  *   node scripts/hash-pin.mjs 123456 Alice
@@ -16,8 +19,8 @@ if (!pin || !name) {
   console.error("Usage: node scripts/hash-pin.mjs <pin> <name>");
   process.exit(1);
 }
-if (pin.length < 4) {
-  console.error("PIN must be at least 4 characters");
+if (!/^\d{6,12}$/.test(pin)) {
+  console.error("PIN must be 6–12 digits");
   process.exit(1);
 }
 

@@ -12,6 +12,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
+import { FORMAT_VERSION } from "@/lib/backup";
 
 // Restore counterpart to ExportButton. Reads a JSON file client-side, opens
 // a PIN-gated confirmation dialog with a summary of what's about to be
@@ -37,11 +38,20 @@ export function ImportButton() {
           toast.error("檔案格式不對:缺少 tournament 資料");
           return;
         }
+        // Only same-version backups restore (D22); say so before the PIN
+        // dialog rather than after.
+        if ((parsed.format_version ?? 1) !== FORMAT_VERSION) {
+          toast.error(
+            `這是格式版本 ${parsed.format_version ?? 1} 的備份，只能匯入版本 ${FORMAT_VERSION}。較舊的備份請到「歷屆紀錄」查看。`,
+          );
+          return;
+        }
         setPayload(parsed);
         setSummary(
           [
             `賽事：${parsed.tournament?.name ?? "?"} · ${parsed.tournament?.year ?? "?"}`,
             `報名 ${parsed.registrations?.length ?? 0}`,
+            `Waiver ${parsed.waivers?.length ?? 0}`,
             `隊伍 ${parsed.teams?.length ?? 0}`,
             `比賽 ${parsed.matches?.length ?? 0}`,
             `Sets ${parsed.match_sets?.length ?? 0}`,

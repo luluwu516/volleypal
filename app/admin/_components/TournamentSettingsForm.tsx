@@ -3,58 +3,79 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import type { GroupingStrategy, Tournament } from "@/lib/db/types";
+import type {
+  GroupingStrategy,
+  NonTaiwaneseScope,
+  RegistrationMode,
+  Tournament,
+} from "@/lib/db/types";
 import {
-  MIXED_COUNTERPART,
+  GROUPING_STRATEGIES,
+  strategyDescription,
+  strategyLabel,
+  strategyParts,
+  type ClassifierKey,
+} from "@/lib/classifiers";
+import {
+  LATE_FINISH_MIN,
+  TIERS,
+  TierOptionsSchema,
   clampGroupRounds,
   clampTeamCount,
-  describeShape,
-  minSlotCount,
+  deriveFormat,
+  estimateDayEnd,
   refereeCoverage,
   teamCountOptions,
-  teamCountSupported,
-  tournamentShape,
+  type Tier,
+  type TierOption,
 } from "@/lib/tournamentFormat";
+import { describeFormat, tierLabel } from "@/lib/matchLabels";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { OptionListEditor } from "@/components/admin/OptionListEditor";
 
-// Hints take the configured team count rather than spelling 8, which is the
-// whole point of the size setting. The two 同* strategies don't: they really
-// are 4 attributes × 2 halves and can't be anything else.
-const STRATEGY_OPTIONS: {
-  value: GroupingStrategy;
-  label: string;
-  hint: (numTeams: number) => string;
-}[] = [
-  { value: "zodiac_together", label: "同星座象", hint: () => "火/土/風/水 各成兩隊,固定 8 隊" },
-  { value: "zodiac_mixed", label: "打散各星座象", hint: (n) => `${n} 隊各自混合星座` },
-  { value: "mbti_together", label: "同 MBTI 氣質", hint: () => "NF/NT/SJ/SP 各成兩隊,固定 8 隊" },
-  { value: "mbti_mixed", label: "打散各 MBTI 氣質", hint: (n) => `${n} 隊各自混合氣質` },
-];
-
 interface Props {
   tournament: Tournament;
+  /** Active players lacking each classifier's data, for the strategy hint (D14). */
+  missingCounts: Record<ClassifierKey, number>;
+  activeCount: number;
+  /**
+   * Registration has opened, so the mode can't change (D6). Worked out on
+   * the server — the PATCH route enforces the same rule.
+   */
+  modeLocked: boolean;
   disabled?: boolean;
 }
 
-export function TournamentSettingsForm({ tournament, disabled = false }: Props) {
+export function TournamentSettingsForm({
+  tournament,
+  missingCounts,
+  activeCount,
+  modeLocked,
+  disabled = false,
+}: Props) {
   const router = useRouter();
   const [name, setName] = useState(tournament.name);
   const [year, setYear] = useState(tournament.year);
   const [strategy, setStrategy] = useState<GroupingStrategy>(
     tournament.grouping_strategy,
   );
+  const savedGroups = tournament.num_groups === 4 ? 4 : 2;
+  const [numGroups, setNumGroups] = useState<2 | 4>(savedGroups);
+  const tierOptionsParsed = TierOptionsSchema.safeParse(tournament.tier_options ?? []);
+  const savedTiers = toTierSwitches(tierOptionsParsed.success ? tierOptionsParsed.data : []);
+  // All three tiers are kept even when the current size has fewer, so trying
+  // a smaller team count and back doesn't lose a tier's switches.
+  const [tierSwitches, setTierSwitches] = useState(savedTiers);
+  const savedStart = (tournament.day_starts_at ?? DEFAULT_START).slice(0, 5);
+  const [dayStartsAt, setDayStartsAt] = useState(savedStart);
   const [numTeams, setNumTeams] = useState(
-    clampTeamCount(tournament.num_teams),
+    clampTeamCount(tournament.num_teams, savedGroups),
   );
   const [groupRounds, setGroupRounds] = useState(
     clampGroupRounds(tournament.group_rounds),
-  );
-  const [skipSilverBracket, setSkipSilverBracket] = useState(
-    tournament.skip_silver_bracket,
   );
   const [numCourts, setNumCourts] = useState(tournament.num_courts);
   const [matchDuration, setMatchDuration] = useState(
@@ -65,16 +86,21 @@ export function TournamentSettingsForm({ tournament, disabled = false }: Props) 
   );
   const [maxActive, setMaxActive] = useState(tournament.max_active_participants);
   const [maxNonTw, setMaxNonTw] = useState(tournament.max_non_taiwanese);
+  const [regMode, setRegMode] = useState<RegistrationMode>(tournament.registration_mode);
+  const [minTeamSize, setMinTeamSize] = useState(tournament.min_team_size);
+  const [maxTeamSize, setMaxTeamSize] = useState(tournament.max_team_size);
+  const teamMode = regMode === "team";
+  const [nonTwScope, setNonTwScope] = useState<NonTaiwaneseScope>(
+    tournament.non_taiwanese_scope ?? "none",
+  );
   const [allowBroadcast, setAllowBroadcast] = useState(
     tournament.allow_player_broadcast,
-  );
-  const [skipThird, setSkipThird] = useState(tournament.skip_third_place);
-  const [skipSilverThird, setSkipSilverThird] = useState(
-    tournament.skip_silver_third_place,
   );
   const [rulesUrl, setRulesUrl] = useState(tournament.rules_doc_url ?? "");
   const [regUrl, setRegUrl] = useState(tournament.registration_form_url ?? "");
   const [waiverUrl, setWaiverUrl] = useState(tournament.waiver_url ?? "");
+  const [regSheet, setRegSheet] = useState(tournament.registration_sheet_id ?? "");
+  const [waiverSheet, setWaiverSheet] = useState(tournament.waiver_sheet_id ?? "");
   const [address, setAddress] = useState(tournament.venue_address ?? "");
   const [transport, setTransport] = useState(tournament.venue_transport ?? "");
   const [lunch, setLunch] = useState(tournament.venue_lunch_options ?? "");
@@ -95,20 +121,26 @@ export function TournamentSettingsForm({ tournament, disabled = false }: Props) 
     name !== tournament.name ||
     year !== tournament.year ||
     strategy !== tournament.grouping_strategy ||
-    numTeams !== clampTeamCount(tournament.num_teams) ||
+    numTeams !== clampTeamCount(tournament.num_teams, savedGroups) ||
+    numGroups !== savedGroups ||
+    JSON.stringify(fromTierSwitches(tierSwitches)) !== JSON.stringify(fromTierSwitches(savedTiers)) ||
+    dayStartsAt !== savedStart ||
     groupRounds !== clampGroupRounds(tournament.group_rounds) ||
-    skipSilverBracket !== tournament.skip_silver_bracket ||
     numCourts !== tournament.num_courts ||
     matchDuration !== tournament.match_duration_min ||
     groupTimeLimit !== (tournament.group_stage_time_limit_min ?? 0) ||
     maxActive !== tournament.max_active_participants ||
     maxNonTw !== tournament.max_non_taiwanese ||
+    nonTwScope !== (tournament.non_taiwanese_scope ?? "none") ||
+    regMode !== tournament.registration_mode ||
+    minTeamSize !== tournament.min_team_size ||
+    maxTeamSize !== tournament.max_team_size ||
     allowBroadcast !== tournament.allow_player_broadcast ||
-    skipThird !== tournament.skip_third_place ||
-    skipSilverThird !== tournament.skip_silver_third_place ||
     rulesUrl !== (tournament.rules_doc_url ?? "") ||
     regUrl !== (tournament.registration_form_url ?? "") ||
     waiverUrl !== (tournament.waiver_url ?? "") ||
+    regSheet !== (tournament.registration_sheet_id ?? "") ||
+    waiverSheet !== (tournament.waiver_sheet_id ?? "") ||
     address !== (tournament.venue_address ?? "") ||
     transport !== (tournament.venue_transport ?? "") ||
     lunch !== (tournament.venue_lunch_options ?? "") ||
@@ -117,41 +149,23 @@ export function TournamentSettingsForm({ tournament, disabled = false }: Props) 
     dinnerAddress !== (tournament.dinner_venue_address ?? "") ||
     nearby !== (tournament.venue_nearby ?? "");
 
-  // Resizing can rule the current strategy out: 同星座象 is 4 attributes × 2
-  // halves, so it only ever makes 8 teams. Switch to its mixed counterpart
-  // rather than leaving a combination that would fail at 一鍵分隊 — same
-  // attribute, spread across the teams instead of shared within them. Toasted
-  // because silently changing a setting the admin chose is worse than the
-  // combination it prevents.
-  function changeNumTeams(n: number) {
-    setNumTeams(n);
-    if (!teamCountSupported(strategy, n)) {
-      const next = MIXED_COUNTERPART[strategy];
-      setStrategy(next);
-      const label =
-        STRATEGY_OPTIONS.find((o) => o.value === next)?.label ?? next;
-      toast.info(`分隊策略已改為「${label}」`, {
-        description: `原本的策略固定產生 8 隊,做不出 ${n} 隊。`,
-      });
+  // The team-count options are multiples of the group count, so switching
+  // groups snaps the count to the nearest one that splits evenly.
+  function changeNumGroups(g: 2 | 4) {
+    setNumGroups(g);
+    const n = clampTeamCount(numTeams, g);
+    if (n !== numTeams) {
+      setNumTeams(n);
+      toast.info(`隊伍數已改為 ${n} 隊`, { description: `${numTeams} 隊無法平均分成 ${g} 組。` });
     }
   }
 
-  // Shape of the event as currently configured — drives the placement
-  // toggles' labels, since which match "the last lower-bracket game" is
-  // depends on the group size.
-  const shapeNow = tournamentShape({
-    numTeams,
-    groupRounds,
-    skipThirdPlace: skipThird,
-    skipSilverBracket,
-    skipSilverThirdPlace: skipSilverThird,
-  });
-  const silverBracketOff = shapeNow.lowerBracket === "none";
-  const lastSilverLabel =
-    shapeNow.lowerBracket === "single" ? "5-6" : "7-8";
-
   async function save() {
-    if (maxNonTw > maxActive) {
+    if (teamMode && minTeamSize > maxTeamSize) {
+      toast.error("每隊人數下限不能大於上限");
+      return;
+    }
+    if (nonTwScope === "tournament" && maxNonTw > maxActive) {
       toast.error("非台灣配額不能超過總人數上限");
       return;
     }
@@ -165,19 +179,27 @@ export function TournamentSettingsForm({ tournament, disabled = false }: Props) 
           year,
           grouping_strategy: strategy,
           num_teams: numTeams,
+          num_groups: numGroups,
           group_rounds: groupRounds,
-          skip_silver_bracket: skipSilverBracket,
+          tier_options: fromTierSwitches(tierSwitches),
+          day_starts_at: dayStartsAt,
           num_courts: numCourts,
           match_duration_min: matchDuration,
           group_stage_time_limit_min: groupTimeLimit || null,
           max_active_participants: maxActive,
           max_non_taiwanese: maxNonTw,
+          non_taiwanese_scope: nonTwScope,
+          // Unchanged values are re-sent; the route only refuses an actual
+          // mode change after registration opens.
+          registration_mode: regMode,
+          min_team_size: minTeamSize,
+          max_team_size: maxTeamSize,
           allow_player_broadcast: allowBroadcast,
-          skip_third_place: skipThird,
-          skip_silver_third_place: skipSilverThird,
           rules_doc_url: rulesUrl || null,
           registration_form_url: regUrl || null,
           waiver_url: waiverUrl || null,
+          registration_sheet_id: regSheet.trim() || null,
+          waiver_sheet_id: waiverSheet.trim() || null,
           venue_address: address || null,
           venue_transport: transport || null,
           venue_lunch_options: lunch || null,
@@ -241,44 +263,38 @@ export function TournamentSettingsForm({ tournament, disabled = false }: Props) 
             onChange={(e) => setYear(Number(e.target.value))}
           />
         </div>
+        <RegistrationModeField
+          mode={regMode}
+          onMode={setRegMode}
+          locked={modeLocked}
+          minTeamSize={minTeamSize}
+          onMinTeamSize={setMinTeamSize}
+          maxTeamSize={maxTeamSize}
+          onMaxTeamSize={setMaxTeamSize}
+        />
         <TournamentSizeSection
           numTeams={numTeams}
-          onNumTeams={changeNumTeams}
+          onNumTeams={setNumTeams}
+          numGroups={numGroups}
+          onNumGroups={changeNumGroups}
           groupRounds={groupRounds}
           onGroupRounds={setGroupRounds}
-          numCourts={numCourts}
-          matchDuration={matchDuration}
-          skipThird={skipThird}
-          skipSilverBracket={skipSilverBracket}
-          skipSilverThird={skipSilverThird}
-          strategy={strategy}
+          tierSwitches={tierSwitches}
+          onTierSwitches={setTierSwitches}
+          tierOptionsInvalid={!tierOptionsParsed.success}
+          teamMode={teamMode}
         />
 
-        {/* After 賽事規模, not before: the strategy is constrained by the
-            team count, so the number it depends on should already be on
-            screen and the two should sit together. */}
-        <div>
-          <Label htmlFor="strategy">分隊策略</Label>
-          <select
-            id="strategy"
-            className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-            value={strategy}
-            onChange={(e) => setStrategy(e.target.value as GroupingStrategy)}
-          >
-            {STRATEGY_OPTIONS.map((o) => {
-              const usable = teamCountSupported(o.value, numTeams);
-              return (
-                <option key={o.value} value={o.value} disabled={!usable}>
-                  {o.label} · {o.hint(numTeams)}
-                  {usable ? "" : `（做不出 ${numTeams} 隊）`}
-                </option>
-              );
-            })}
-          </select>
-          <p className="text-[11px] text-muted-foreground mt-1">
-            決定「產生隊伍」按鈕背後的分組演算法。改動後下次生成才會套用。
-          </p>
-        </div>
+        {/* Team mode has no team building: captains bring their rosters (D7). */}
+        {!teamMode && (
+          <StrategyField
+            strategy={strategy}
+            onStrategy={setStrategy}
+            numTeams={numTeams}
+            missingCounts={missingCounts}
+            activeCount={activeCount}
+          />
+        )}
 
         <div>
           <Label htmlFor="courts">場地數</Label>
@@ -302,6 +318,16 @@ export function TournamentSettingsForm({ tournament, disabled = false }: Props) 
             onChange={(e) => setMatchDuration(Number(e.target.value))}
           />
         </div>
+        <MatchDaySection
+          numTeams={numTeams}
+          numGroups={numGroups}
+          groupRounds={groupRounds}
+          tierSwitches={tierSwitches}
+          numCourts={numCourts}
+          matchDuration={matchDuration}
+          dayStartsAt={dayStartsAt}
+          onDayStartsAt={setDayStartsAt}
+        />
         <div>
           <Label htmlFor="limit">預賽單場時間上限 (分)</Label>
           <Input
@@ -315,71 +341,6 @@ export function TournamentSettingsForm({ tournament, disabled = false }: Props) 
           <p className="text-xs text-muted-foreground mt-1">
             時間到當下比分高的一方獲勝。留 0 = 不限時，照正規規則打到三戰兩勝。
           </p>
-        </div>
-
-        <div className="border-t border-border/40 pt-2">
-          <p className="text-xs uppercase text-muted-foreground mb-2 tracking-wider">
-            淘汰賽名次戰
-          </p>
-          <div className="flex flex-col gap-2">
-            <label className="flex items-start gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={skipThird}
-                onChange={(e) => setSkipThird(e.target.checked)}
-                className="size-5 mt-0.5 rounded border-input accent-emerald-500 shrink-0"
-              />
-              <span className="flex-1">
-                <span className="text-sm font-medium">不打季軍賽</span>
-                <span className="block text-xs text-muted-foreground mt-0.5">
-                  兩隊準決賽落敗方並列第 3。下次生成賽程時套用。
-                </span>
-              </span>
-            </label>
-            <label className="flex items-start gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={skipSilverBracket}
-                onChange={(e) => setSkipSilverBracket(e.target.checked)}
-                className="size-5 mt-0.5 rounded border-input accent-emerald-500 shrink-0"
-              />
-              <span className="flex-1">
-                <span className="text-sm font-medium">不打排位賽</span>
-                <span className="block text-xs text-muted-foreground mt-0.5">
-                  完全不排 5 名以後的淘汰賽,名次直接看小組戰績。場地時間最吃緊時用。
-                </span>
-              </span>
-            </label>
-            {/* Moot once the whole lower bracket is off, so it goes dead
-                rather than silently doing nothing. Its label follows the
-                shape: with groups of 4+ the last lower-bracket game is 7-8,
-                with groups of 3 it's the 5-6 game itself. */}
-            <label
-              className={`flex items-start gap-2 ${
-                silverBracketOff ? "opacity-40" : "cursor-pointer"
-              }`}
-            >
-              <input
-                type="checkbox"
-                checked={skipSilverThird}
-                disabled={silverBracketOff}
-                onChange={(e) => setSkipSilverThird(e.target.checked)}
-                className="size-5 mt-0.5 rounded border-input accent-emerald-500 shrink-0"
-              />
-              <span className="flex-1">
-                <span className="text-sm font-medium">
-                  不打 {lastSilverLabel} 名戰
-                </span>
-                <span className="block text-xs text-muted-foreground mt-0.5">
-                  {silverBracketOff
-                    ? "已關閉整個排位賽,此項無作用。"
-                    : shapeNow.lowerBracket === "single"
-                      ? "兩組第 3 名並列第 5。下次生成賽程時套用。"
-                      : "5-8 名準決賽兩隊落敗方並列第 7。下次生成賽程時套用。"}
-                </span>
-              </span>
-            </label>
-          </div>
         </div>
 
         <div className="border-t border-border/40 pt-2">
@@ -399,19 +360,42 @@ export function TournamentSettingsForm({ tournament, disabled = false }: Props) 
               />
             </div>
             <div>
-              <Label htmlFor="maxNonTw">非台灣人上限</Label>
-              <Input
-                id="maxNonTw"
-                type="number"
-                min={0}
-                max={maxActive}
-                value={maxNonTw}
-                onChange={(e) => setMaxNonTw(Number(e.target.value))}
-              />
-              <p className="text-xs text-muted-foreground mt-1">
-                硬上限 — 超過就進候補,不管台灣人有沒有滿。台灣人補足剩下的名額。
-              </p>
+              <Label htmlFor="nonTwScope">非台灣人名額</Label>
+              <select
+                id="nonTwScope"
+                className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                value={nonTwScope}
+                onChange={(e) => setNonTwScope(e.target.value as NonTaiwaneseScope)}
+              >
+                <option value="none">不限</option>
+                <option value="tournament">整個賽事的上限</option>
+                <option value="team">每隊的上限</option>
+              </select>
             </div>
+            {nonTwScope !== "none" && (
+              <div>
+                <Label htmlFor="maxNonTw">
+                  {nonTwScope === "team" ? "每隊非台灣人上限" : "非台灣人上限"}
+                </Label>
+                <Input
+                  id="maxNonTw"
+                  type="number"
+                  min={0}
+                  max={maxActive}
+                  value={maxNonTw}
+                  onChange={(e) => setMaxNonTw(Number(e.target.value))}
+                />
+                <p className="text-xs text-muted-foreground mt-1">
+                  {teamMode
+                    ? nonTwScope === "team"
+                      ? "確認隊伍時檢查該隊名單。"
+                      : "確認隊伍時檢查：已確認的隊伍加上這隊，全賽事非台灣人不能超過上限。"
+                    : nonTwScope === "team"
+                      ? "一鍵分隊時每隊最多排這麼多人，排不出來會告訴你原因。確認報名時不檢查。"
+                      : "硬上限 — 超過就進候補,不管台灣人有沒有滿。台灣人補足剩下的名額。"}
+                </p>
+              </div>
+            )}
           </div>
         </div>
 
@@ -472,6 +456,30 @@ export function TournamentSettingsForm({ tournament, disabled = false }: Props) 
                 value={waiverUrl}
                 onChange={(e) => setWaiverUrl(e.target.value)}
               />
+            </div>
+            {/* D9: read by 與 Google Sheet 對帳 through the service account. */}
+            <div>
+              <Label htmlFor="regsheet">
+                {teamMode ? "隊伍報名表" : "報名表"}的回應試算表（對帳用）
+              </Label>
+              <Input
+                id="regsheet"
+                placeholder="貼上試算表網址或 ID"
+                value={regSheet}
+                onChange={(e) => setRegSheet(e.target.value)}
+              />
+            </div>
+            <div>
+              <Label htmlFor="waiversheet">Waiver 的回應試算表（對帳用）</Label>
+              <Input
+                id="waiversheet"
+                placeholder="貼上試算表網址或 ID"
+                value={waiverSheet}
+                onChange={(e) => setWaiverSheet(e.target.value)}
+              />
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                兩份試算表都要「共用」給這個部署的 service account（檢視者）。
+              </p>
             </div>
           </div>
         </div>
@@ -599,84 +607,117 @@ export function TournamentSettingsForm({ tournament, disabled = false }: Props) 
   );
 }
 
+const DEFAULT_START = "09:00";
+
+type TierSwitches = Record<Tier, { play: boolean; thirdPlace: boolean }>;
+
+/** tier_options (only deviations listed) → one row per tier. */
+function toTierSwitches(options: TierOption[]): TierSwitches {
+  const out = {} as TierSwitches;
+  for (const tier of TIERS) {
+    const o = options.find((x) => x.tier === tier);
+    out[tier] = { play: tier === "gold" || o?.play !== false, thirdPlace: o?.third_place !== false };
+  }
+  return out;
+}
+
+/** Back to tier_options, listing only what differs from the defaults (play,
+ *  with a third-place match), so an untouched tier stays out of the column. */
+function fromTierSwitches(s: TierSwitches): TierOption[] {
+  const out: TierOption[] = [];
+  for (const tier of TIERS) {
+    const o: TierOption = { tier };
+    if (tier !== "gold" && !s[tier].play) o.play = false;
+    if (!s[tier].thirdPlace) o.third_place = false;
+    if (o.play !== undefined || o.third_place !== undefined) out.push(o);
+  }
+  return out;
+}
+
+const SELECT_CLASS =
+  "w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50";
+
 /**
- * Tournament SIZE — how many teams and how many group rounds. Deliberately
- * separate from the 淘汰賽名次戰 section below: this decides the shape of the
- * event, that decides which optional matches get played. They were briefly
- * the same setting (a "format" enum with entries like "8 teams, gold only"),
- * which both duplicated the placement toggles and meant a new enum value and
- * a migration every time a roster was a different size.
- *
- * The live readout is the part that gets used: the reason to resize
- * mid-crisis is almost always the venue booking, and that's the number being
- * checked against it.
+ * Tournament SIZE and FORMAT — teams, groups (D11), group rounds, and each
+ * tier's switches (D19). All numbers: deriveFormat() turns them into the
+ * bracket, so there is no list of formats to pick from. They were once a
+ * "format" enum with entries like "8 teams, gold only", which meant a new
+ * enum value and a migration every time a roster was a different size.
  */
 function TournamentSizeSection({
   numTeams,
   onNumTeams,
+  numGroups,
+  onNumGroups,
   groupRounds,
   onGroupRounds,
-  numCourts,
-  matchDuration,
-  skipThird,
-  skipSilverBracket,
-  skipSilverThird,
-  strategy,
+  tierSwitches,
+  onTierSwitches,
+  tierOptionsInvalid,
+  teamMode,
 }: {
+  teamMode: boolean;
   numTeams: number;
   onNumTeams: (n: number) => void;
+  numGroups: 2 | 4;
+  onNumGroups: (g: 2 | 4) => void;
   groupRounds: number;
   onGroupRounds: (n: number) => void;
-  numCourts: number;
-  matchDuration: number;
-  skipThird: boolean;
-  skipSilverBracket: boolean;
-  skipSilverThird: boolean;
-  strategy: GroupingStrategy;
+  tierSwitches: TierSwitches;
+  onTierSwitches: (s: TierSwitches) => void;
+  tierOptionsInvalid: boolean;
 }) {
-  const shape = tournamentShape({
+  // numTeams comes from teamCountOptions(numGroups), so this can't throw.
+  const format = deriveFormat({
     numTeams,
+    numGroups,
     groupRounds,
-    skipThirdPlace: skipThird,
-    skipSilverBracket,
-    skipSilverThirdPlace: skipSilverThird,
+    tierOptions: fromTierSwitches(tierSwitches),
   });
-  const slots = minSlotCount(shape, numCourts);
-  const refs = refereeCoverage(numTeams, numCourts);
-  // The *_together strategies bucket by 4 attributes and halve each bucket,
-  // so they're structurally 8 teams. Flag it here rather than letting 一鍵分隊
-  // fail later — that failure would land on match day.
-  const strategyClashes =
-    numTeams !== 8 &&
-    (strategy === "zodiac_together" || strategy === "mbti_together");
+  const setTier = (tier: Tier, patch: Partial<TierSwitches[Tier]>) =>
+    onTierSwitches({ ...tierSwitches, [tier]: { ...tierSwitches[tier], ...patch } });
 
   return (
     <div className="border-t border-border/40 pt-2">
       <p className="text-xs uppercase text-muted-foreground mb-2 tracking-wider">
-        賽事規模
+        賽事規模與賽制
       </p>
       <div className="flex flex-col gap-2">
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-3 gap-2">
           <div>
-            <Label htmlFor="numteams">隊伍數</Label>
+            <Label htmlFor="numgroups">分組</Label>
+            <select
+              id="numgroups"
+              className={SELECT_CLASS}
+              value={numGroups}
+              onChange={(e) => onNumGroups(Number(e.target.value) === 4 ? 4 : 2)}
+            >
+              <option value={2}>2 組</option>
+              <option value={4}>4 組</option>
+            </select>
+          </div>
+          <div>
+            {/* Team mode schedules the confirmed teams, however many there
+                are (2026-12 decision); this only drives the estimate. */}
+            <Label htmlFor="numteams">{teamMode ? "預計隊數" : "隊伍數"}</Label>
             <select
               id="numteams"
-              className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              className={SELECT_CLASS}
               value={numTeams}
               onChange={(e) => onNumTeams(Number(e.target.value))}
             >
-              {teamCountOptions().map((n) => (
+              {teamCountOptions(numGroups).map((n) => (
                 <option key={n} value={n}>
-                  {n} 隊（兩組各 {n / 2}）
+                  {n} 隊
                 </option>
               ))}
             </select>
           </div>
           <div>
-            <Label htmlFor="grouprounds">小組循環</Label>
+            <Label htmlFor="grouprounds">預賽</Label>
             <select
               id="grouprounds"
-              className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              className={SELECT_CLASS}
               value={groupRounds}
               onChange={(e) => onGroupRounds(Number(e.target.value))}
             >
@@ -687,54 +728,181 @@ function TournamentSizeSection({
         </div>
 
         <p className="text-[11px] text-muted-foreground">
-          {describeShape(shape)}
+          {describeFormat(format)}
         </p>
 
-        <div className="rounded-md border border-border/60 bg-muted/30 px-3 py-2 text-xs flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
-          <span>
-            總場數 <span className="font-semibold">{shape.totalMatches}</span>
-          </span>
-          <span>
-            時段 <span className="font-semibold">{slots}</span>
-          </span>
-          <span>
-            佔用場地時間{" "}
-            <span className="font-semibold">
-              {formatSpan(slots * matchDuration)}
-            </span>
-          </span>
-          <span className="w-full text-muted-foreground text-[11px]">
-            以 {numCourts} 個場地、每場 {matchDuration} 分計。預賽排程還有「不連續
-            兩場」的休息限制,實際可能再多一個時段。
-          </span>
+        <div className="rounded-md border border-border/60 text-xs">
+          <div className="grid grid-cols-[1fr_auto_auto] items-center gap-x-3 px-3 py-1.5 text-[11px] text-muted-foreground border-b border-border/40">
+            <span>淘汰賽分級</span>
+            <span className="w-10 text-center">進行</span>
+            <span className="w-12 text-center">季軍戰</span>
+          </div>
+          {format.tiers.map((t) => {
+            const sw = tierSwitches[t.tier];
+            return (
+              <div
+                key={t.tier}
+                className="grid grid-cols-[1fr_auto_auto] items-center gap-x-3 px-3 py-2 border-b border-border/20 last:border-b-0"
+              >
+                <span>
+                  {tierLabel(t)}
+                  <span className="block text-[11px] text-muted-foreground">
+                    {!t.played
+                      ? "不打，依預賽成績排名"
+                      : t.size === 2
+                        ? "一場定名次"
+                        : t.thirdPlace
+                          ? "準決賽、決賽、季軍戰"
+                          : "準決賽、決賽，準決賽敗隊並列"}
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  aria-label={`${tierLabel(t)} 進行`}
+                  className="size-5 w-10 accent-emerald-500"
+                  checked={t.tier === "gold" || sw.play}
+                  // Gold is always played (D19): it is the tournament.
+                  disabled={t.tier === "gold"}
+                  onChange={(e) => setTier(t.tier, { play: e.target.checked })}
+                />
+                <input
+                  type="checkbox"
+                  aria-label={`${tierLabel(t)} 季軍戰`}
+                  className="size-5 w-12 accent-emerald-500"
+                  checked={t.size === 4 && t.played && sw.thirdPlace}
+                  // A 2-team tier is one match; an unplayed one has none.
+                  disabled={t.size !== 4 || !t.played}
+                  onChange={(e) => setTier(t.tier, { thirdPlace: e.target.checked })}
+                />
+              </div>
+            );
+          })}
+          {format.unbracketed && (
+            <div className="px-3 py-2 text-muted-foreground">
+              {format.unbracketed.places[0]}-{format.unbracketed.places[1]} 名：
+              不打淘汰賽，依預賽成績排名
+            </div>
+          )}
         </div>
-
-        {!refs.ok && (
-          <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
-            ⚠ 同時開 {refs.concurrent} 場會用掉 {refs.playing} 隊,只剩{" "}
-            {refs.resting} 隊能當裁判,但需要 {refs.concurrent} 隊。部分預賽會排
-            不到裁判(賽程的裁判欄會是空的),要現場自己找人。
-            {numTeams} 隊最多用 {refs.maxCourts} 個場地;
-            {numCourts} 個場地需要 ≥ {refs.minTeams} 隊。
+        {tierOptionsInvalid && (
+          <p className="text-xs text-amber-400">
+            資料庫裡的分級選項格式不正確，目前以預設值（各級都打、都打季軍戰）顯示；儲存後會改正。
           </p>
         )}
 
-        {strategyClashes && (
-          <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
-            ⚠ 目前的分隊策略固定產生 8 隊,無法分成 {numTeams} 隊。
-            請把分隊策略改成「打散各星座象」或「打散各 MBTI 氣質」,否則一鍵分隊會失敗。
+        {teamMode ? (
+          <p className="text-[11px] text-muted-foreground">
+            隊伍報名的賽程只排已確認付款的隊伍，隊數以產生賽程時的已確認隊數為準；這裡的預計隊數只用來估算結束時間。
+            改分組或各級開關後重新產生賽程才會套用，會清掉未完成的賽程。
+          </p>
+        ) : (
+          <p className="text-[11px] text-muted-foreground">
+            改隊伍數或分組後要重新「一鍵分隊」再「產生賽程」才會套用；只改各級開關的話重新產生賽程即可。
+            兩者都會清掉現有的隊伍或未完成的賽程。
           </p>
         )}
-
-        <p className="text-[11px] text-muted-foreground">
-          改隊伍數後要重新「一鍵分隊」再「產生賽程」才會套用 ——
-          兩者都會清掉現有的隊伍和未完成的賽程。
-        </p>
       </div>
     </div>
   );
 }
 
+/**
+ * The first match's time and D11's estimated end. Recomputed on every
+ * keystroke from the unsaved values, so the organizer can see the effect of
+ * a court, a group count or a tier switch before saving. The reason to
+ * resize is almost always the venue booking, and this is the number being
+ * checked against it.
+ */
+function MatchDaySection({
+  numTeams,
+  numGroups,
+  groupRounds,
+  tierSwitches,
+  numCourts,
+  matchDuration,
+  dayStartsAt,
+  onDayStartsAt,
+}: {
+  numTeams: number;
+  numGroups: 2 | 4;
+  groupRounds: number;
+  tierSwitches: TierSwitches;
+  numCourts: number;
+  matchDuration: number;
+  dayStartsAt: string;
+  onDayStartsAt: (v: string) => void;
+}) {
+  const format = deriveFormat({
+    numTeams,
+    numGroups,
+    groupRounds,
+    tierOptions: fromTierSwitches(tierSwitches),
+  });
+  const courts = Math.max(1, numCourts || 1);
+  const duration = Math.max(1, matchDuration || 1);
+  const end = estimateDayEnd(format, courts, duration, dayStartsAt || DEFAULT_START);
+  const refs = refereeCoverage(numTeams, courts, numGroups);
+  const lateHour = `${Math.floor(LATE_FINISH_MIN / 60)}:${String(LATE_FINISH_MIN % 60).padStart(2, "0")}`;
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div>
+        <Label htmlFor="daystart">第一場開打時間</Label>
+        <Input
+          id="daystart"
+          type="time"
+          step={300}
+          value={dayStartsAt}
+          onChange={(e) => onDayStartsAt(e.target.value)}
+        />
+        <p className="text-xs text-muted-foreground mt-1">
+          用來估算結束時間，也是產生賽程時的預設開始時間。
+        </p>
+      </div>
+
+      <div
+        className={
+          "rounded-md border px-3 py-2 text-xs flex flex-wrap gap-x-4 gap-y-1 tabular-nums " +
+          (end.late
+            ? "border-amber-500/40 bg-amber-500/10 text-amber-100"
+            : "border-border/60 bg-muted/30")
+        }
+      >
+        <span>
+          預估結束 <span className="font-semibold text-sm">{end.label}</span>
+        </span>
+        <span>
+          總場數 <span className="font-semibold">{format.totalMatches}</span>
+        </span>
+        <span>
+          時段 <span className="font-semibold">{end.slots}</span>
+        </span>
+        <span>
+          佔用場地{" "}
+          <span className="font-semibold">{formatSpan(end.slots * duration)}</span>
+        </span>
+        {end.late && (
+          <span className="w-full">
+            ⚠ 會打到 {lateHour} 之後。可以改成 4 組、加場地、縮短每場時間，或關掉下面級別的季軍戰／整個級別。
+          </span>
+        )}
+        <span className={"w-full text-[11px] " + (end.late ? "" : "text-muted-foreground")}>
+          以 {courts} 個場地、每場 {duration} 分、中間不休息計。預賽排程還有「不連續兩場」的休息限制，實際可能再多一個時段。
+        </span>
+      </div>
+
+      {!refs.ok && (
+        <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+          ⚠ 同時開 {refs.concurrent} 場會用掉 {refs.playing} 隊,只剩{" "}
+          {refs.resting} 隊能當裁判,但需要 {refs.concurrent} 隊。部分預賽會排
+          不到裁判(賽程的裁判欄會是空的),要現場自己找人。
+          {numTeams} 隊最多用 {refs.maxCourts} 個場地;
+          {courts} 個場地需要 ≥ {refs.minTeams} 隊。
+        </p>
+      )}
+    </div>
+  );
+}
 
 /** "3 小時 30 分" from a minute count; drops the hours part under an hour. */
 function formatSpan(minutes: number): string {
@@ -742,4 +910,138 @@ function formatSpan(minutes: number): string {
   const m = minutes % 60;
   if (h === 0) return `${m} 分`;
   return m === 0 ? `${h} 小時` : `${h} 小時 ${m} 分`;
+}
+
+/**
+ * 分隊策略 (D14): every strategy works with any team count, so nothing is
+ * disabled. What the organizer needs to see instead is which field the
+ * strategy reads and how many confirmed players lack it — they become
+ * fill-ins (D23), which is fine for one or two and a reason to pick another
+ * strategy for a dozen.
+ */
+function StrategyField({
+  strategy,
+  onStrategy,
+  numTeams,
+  missingCounts,
+  activeCount,
+}: {
+  strategy: GroupingStrategy;
+  onStrategy: (s: GroupingStrategy) => void;
+  numTeams: number;
+  missingCounts: Record<ClassifierKey, number>;
+  activeCount: number;
+}) {
+  const { classifier } = strategyParts(strategy);
+  const missing = classifier ? missingCounts[classifier.key] : 0;
+  return (
+    <div>
+      <Label htmlFor="strategy">分隊策略</Label>
+      <select
+        id="strategy"
+        className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        value={strategy}
+        onChange={(e) => onStrategy(e.target.value as GroupingStrategy)}
+      >
+        {GROUPING_STRATEGIES.map((s) => (
+          <option key={s} value={s}>
+            {strategyLabel(s)}
+          </option>
+        ))}
+      </select>
+      <p className="text-[11px] text-muted-foreground mt-1">
+        {strategyDescription(strategy)}，分成 {numTeams} 隊。
+      </p>
+      {classifier ? (
+        <p
+          className={`text-[11px] mt-0.5 ${missing > 0 ? "text-amber-400" : "text-muted-foreground"}`}
+        >
+          需要：{classifier.fieldLabel}。正式名單 {activeCount} 人中
+          {missing > 0
+            ? ` ${missing} 人缺資料，會排在最後補到人數少的隊伍，並在分隊結果上標示。`
+            : "沒有人缺資料。"}
+        </p>
+      ) : (
+        <p className="text-[11px] text-muted-foreground mt-0.5">不需要生日、MBTI 或血型。</p>
+      )}
+      <p className="text-[11px] text-muted-foreground mt-0.5">
+        改動後下次「一鍵分隊」才會套用。
+      </p>
+    </div>
+  );
+}
+
+/**
+ * 報名方式 (D6). Fixed once registration opens: the forms already out there
+ * decide what each submission means. Team size bounds (D7) only matter in
+ * team mode, so they only show there.
+ */
+function RegistrationModeField({
+  mode,
+  onMode,
+  locked,
+  minTeamSize,
+  onMinTeamSize,
+  maxTeamSize,
+  onMaxTeamSize,
+}: {
+  mode: RegistrationMode;
+  onMode: (m: RegistrationMode) => void;
+  locked: boolean;
+  minTeamSize: number;
+  onMinTeamSize: (n: number) => void;
+  maxTeamSize: number;
+  onMaxTeamSize: (n: number) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <div>
+        <Label htmlFor="regMode">報名方式</Label>
+        <select
+          id="regMode"
+          className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-60"
+          value={mode}
+          disabled={locked}
+          onChange={(e) => onMode(e.target.value as RegistrationMode)}
+        >
+          <option value="individual">個人報名（主辦分隊）</option>
+          <option value="team">隊伍報名（隊長代報整隊）</option>
+        </select>
+        <p className="text-[11px] text-muted-foreground mt-1">
+          {locked
+            ? "報名已經開始，不能再切換。"
+            : "報名開始後就不能切換。"}
+        </p>
+      </div>
+      {mode === "team" && (
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <Label htmlFor="minTeamSize">每隊人數下限</Label>
+            <Input
+              id="minTeamSize"
+              type="number"
+              min={1}
+              max={30}
+              value={minTeamSize}
+              onChange={(e) => onMinTeamSize(Number(e.target.value))}
+            />
+          </div>
+          <div>
+            <Label htmlFor="maxTeamSize">每隊人數上限</Label>
+            <Input
+              id="maxTeamSize"
+              type="number"
+              min={1}
+              max={30}
+              value={maxTeamSize}
+              onChange={(e) => onMaxTeamSize(Number(e.target.value))}
+            />
+          </div>
+          <p className="col-span-2 text-[11px] text-muted-foreground -mt-1">
+            含隊長。報名表送出的人數不在範圍內時，隊伍照樣建立，但會列入待處理。
+          </p>
+        </div>
+      )}
+    </div>
+  );
 }

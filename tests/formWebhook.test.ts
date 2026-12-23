@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { normalizeNationality } from "../app/api/form-webhook/route";
+import { normalizeNationality } from "../lib/forms/parse";
 
 describe("normalizeNationality", () => {
   it("returns true for empty / null (default to TW to protect 10 non-TW slots)", () => {

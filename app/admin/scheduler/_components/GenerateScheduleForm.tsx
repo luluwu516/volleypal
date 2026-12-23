@@ -14,7 +14,6 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
-import type { TournamentShape } from "@/lib/tournamentFormat";
 
 interface Props {
   tournamentId: string;
@@ -22,20 +21,27 @@ interface Props {
   defaultDuration: number;
   existingCount: number;
   teamCount: number;
-  /** Derived from the tournament settings — says how many teams are required. */
-  shape: TournamentShape;
+  /** From the derived format; null when the settings make no format. */
+  numTeams: number | null;
+  /** Team mode: why the confirmed teams can't be scheduled yet, if so. */
+  blockedReason?: string | null;
+  /** tournaments.match_day_date ("YYYY-MM-DD"), if set. */
+  matchDayDate: string | null;
+  /** tournaments.day_starts_at ("HH:MM[:SS]"); null = 09:00. */
+  dayStartsAt: string | null;
   disabled?: boolean;
 }
 
-function defaultStart(): string {
-  // Default to next Saturday 09:00 local time
+/** The match day at the settings' start time; next Saturday if no date is set. */
+function defaultStart(matchDayDate: string | null, dayStartsAt: string | null): string {
+  const time = (dayStartsAt ?? "09:00").slice(0, 5);
+  if (matchDayDate) return `${matchDayDate}T${time}`;
   const d = new Date();
   const day = d.getDay();
   const daysUntilSat = (6 - day + 7) % 7 || 7;
   d.setDate(d.getDate() + daysUntilSat);
-  d.setHours(9, 0, 0, 0);
   const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${time}`;
 }
 
 export function GenerateScheduleForm({
@@ -44,13 +50,16 @@ export function GenerateScheduleForm({
   defaultDuration,
   existingCount,
   teamCount,
-  shape,
+  numTeams,
+  blockedReason = null,
+  matchDayDate,
+  dayStartsAt,
   disabled = false,
 }: Props) {
   const router = useRouter();
   const [courts, setCourts] = useState(defaultCourts);
   const [duration, setDuration] = useState(defaultDuration);
-  const [startsAt, setStartsAt] = useState(defaultStart());
+  const [startsAt, setStartsAt] = useState(() => defaultStart(matchDayDate, dayStartsAt));
   const [busy, setBusy] = useState(false);
   const [pinOpen, setPinOpen] = useState(false);
   const [pin, setPin] = useState("");
@@ -100,9 +109,17 @@ export function GenerateScheduleForm({
     // Required count comes from the format, not a constant: a 6-team format
     // needs 6, and hardcoding 8 here blocked the emergency downsize at the
     // last step even though everything behind it supported it.
-    if (teamCount !== shape.numTeams) {
+    if (blockedReason) {
+      toast.error(blockedReason);
+      return;
+    }
+    if (numTeams === null) {
+      toast.error("賽事設定無法組成賽制，請先到賽事設定修正。");
+      return;
+    }
+    if (teamCount !== numTeams) {
       toast.error(
-        `賽事設定為 ${shape.numTeams} 隊,目前是 ${teamCount} 隊。請先重新分隊,或到賽事設定改隊伍數。`,
+        `賽事設定為 ${numTeams} 隊,目前是 ${teamCount} 隊。請先重新分隊,或到賽事設定改隊伍數。`,
       );
       return;
     }

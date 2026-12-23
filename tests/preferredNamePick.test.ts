@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 // Imports the PRODUCTION alias list, not a copy. A local copy would keep
 // passing if someone re-added the bare "preferred" alias upstream, which is
 // precisely the regression these cases exist to catch.
-import { pick, PREFERRED_NAME_ALIASES } from "../app/api/form-webhook/route";
+import { pick, PREFERRED_NAME_ALIASES } from "../lib/forms/parse";
 
 describe("pick(preferred_name aliases)", () => {
   it("returns nickname when set on the intended field", () => {
