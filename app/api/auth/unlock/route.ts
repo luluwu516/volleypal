@@ -3,7 +3,7 @@ import { z } from "zod";
 import { findAdminByPin } from "@/lib/auth/pin";
 import { getAdminSession } from "@/lib/auth/getSession";
 import { assertSessionConfigured } from "@/lib/auth/session";
-import { tryRateLimit, clientIp } from "@/lib/rateLimit";
+import { tryRateLimit, tryPinGuessBudget, clientIp } from "@/lib/rateLimit";
 
 const Body = z.object({ pin: z.string().min(4).max(32) });
 
@@ -25,6 +25,12 @@ export async function POST(req: Request) {
     if (!(await tryRateLimit(`unlock:${ip}`, 5, 60))) {
       return NextResponse.json(
         { error: "嘗試次數過多,請稍後再試" },
+        { status: 429 },
+      );
+    }
+    if (!(await tryPinGuessBudget())) {
+      return NextResponse.json(
+        { error: "PIN 嘗試次數過多，請稍後再試（最多一小時）" },
         { status: 429 },
       );
     }

@@ -2,7 +2,7 @@ import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { getIronSession } from "iron-session";
-import { sessionOptions, type AdminSession } from "./session";
+import { sessionExpired, sessionOptions, type AdminSession } from "./session";
 import { supabaseAdmin } from "../supabase/server";
 
 /**
@@ -27,13 +27,13 @@ const adminIsActive = cache(async (adminId: string): Promise<boolean> => {
 });
 
 /**
- * The admin session from the cookie, with `adminId` cleared if that admin
- * has since been disabled or deleted (D18).
+ * The admin session from the cookie, with `adminId` cleared if the login is
+ * more than a day old, or that admin has since been disabled or deleted
+ * (D18).
  *
- * v1 trusted the cookie alone, so a removed admin kept working until it
- * expired (24h). Every route and page reads the session through here and
- * already treats a missing `adminId` as logged out, so checking here makes
- * disabling take effect on the very next request everywhere.
+ * Every route and page reads the session through here and already treats a
+ * missing `adminId` as logged out, so checking here makes both take effect
+ * on the very next request everywhere.
  *
  * The cookie itself isn't destroyed — Server Components can't write cookies.
  * It's harmless: it no longer authenticates, and the next login replaces it.
@@ -41,12 +41,16 @@ const adminIsActive = cache(async (adminId: string): Promise<boolean> => {
 export async function getAdminSession() {
   const store = await cookies();
   const sess = await getIronSession<AdminSession>(store, sessionOptions);
-  if (sess.adminId && !(await adminIsActive(sess.adminId))) {
+  if (
+    sess.adminId &&
+    (sessionExpired(sess.loggedInAt, Date.now()) || !(await adminIsActive(sess.adminId)))
+  ) {
     const s = sess as Partial<AdminSession>;
     delete s.adminId;
     delete s.adminName;
     delete s.locked;
     delete s.lockedMatchId;
+    delete s.loggedInAt;
   }
   return sess;
 }
@@ -55,10 +59,15 @@ export async function getAdminSession() {
  * For admin pages. proxy.ts only checks that a cookie exists (it can't
  * decrypt it on the edge), so without this a disabled admin's cookie would
  * still render pages full of registrations.
+ *
+ * A locked phone (referee mode) is in a player's hands, so it only gets the
+ * scoring pages, which pass `allowLocked`. Every other admin page sends it
+ * to the match list: they show registrations' emails and phone numbers.
  */
-export async function requireAdminPage() {
+export async function requireAdminPage(opts: { allowLocked?: boolean } = {}) {
   const sess = await getAdminSession();
   if (!sess.adminId) redirect("/admin/login");
+  if (sess.locked && !opts.allowLocked) redirect("/admin/score");
   return sess as typeof sess & AdminSession;
 }
 
@@ -75,18 +84,6 @@ export async function requireUnlockedAdmin(): Promise<AdminSession> {
   const sess = await requireAdminSession();
   if (sess.locked) {
     throw new Response("Locked", { status: 403 });
-  }
-  return sess;
-}
-
-// Scoring endpoints — allowed when locked, but if locked-to-match is set,
-// the request's matchId must match.
-export async function requireMatchScoringSession(
-  matchId: string,
-): Promise<AdminSession> {
-  const sess = await requireAdminSession();
-  if (sess.locked && sess.lockedMatchId && sess.lockedMatchId !== matchId) {
-    throw new Response("Locked to another match", { status: 403 });
   }
   return sess;
 }

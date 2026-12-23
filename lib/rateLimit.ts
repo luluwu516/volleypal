@@ -1,4 +1,5 @@
 import { supabaseAdmin } from "@/lib/supabase/server";
+import { ipRateLimitKey } from "@/lib/ipKey";
 
 /**
  * Server-side rate limit backed by Supabase Postgres.
@@ -32,13 +33,24 @@ export async function tryRateLimit(
 }
 
 /**
- * Best-effort extract client IP from the request. Vercel populates
- * x-forwarded-for; behind other proxies it may not exist, so we fall back
- * to a shared "unknown" bucket which is fine — everyone hitting from an
- * unknown IP shares a rate-limit ceiling.
+ * The client's rate-limit key: its IP, or for IPv6 its /64 network
+ * (ipRateLimitKey). Vercel populates x-forwarded-for; behind other proxies
+ * it may not exist, so we fall back to a shared "unknown" bucket which is
+ * fine — everyone hitting from an unknown IP shares a rate-limit ceiling.
  */
 export function clientIp(req: Request): string {
   const xff = req.headers.get("x-forwarded-for");
-  if (xff) return xff.split(",")[0]?.trim() || "unknown";
-  return req.headers.get("x-real-ip") ?? "unknown";
+  const ip = (xff ? xff.split(",")[0]?.trim() : req.headers.get("x-real-ip")) || "unknown";
+  return ipRateLimitKey(ip);
+}
+
+/**
+ * Login and unlock both accept a bare PIN, so together they get one
+ * site-wide ceiling on top of the per-IP one: an attacker spread over many
+ * networks still gets at most this many guesses an hour. Legitimate use is a
+ * handful of admins logging in a few times a day. The flip side: someone
+ * burning it locks every admin out of login for up to an hour.
+ */
+export function tryPinGuessBudget(): Promise<boolean> {
+  return tryRateLimit("pin-guess:all", 100, 3600);
 }

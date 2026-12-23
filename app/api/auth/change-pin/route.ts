@@ -4,6 +4,7 @@ import { getAdminSession } from "@/lib/auth/getSession";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { hashPin, newPinProblem, pinInUse, verifyAdminPin } from "@/lib/auth/pin";
 import { tryRateLimit, clientIp } from "@/lib/rateLimit";
+import { errorText } from "@/lib/auth/guard";
 
 /**
  * An admin changes their own PIN (D18): old PIN + new PIN. Only your own —
@@ -58,10 +59,6 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error("change pin failed", e);
-    const message =
-      typeof e === "object" && e && "message" in e
-        ? String((e as { message: unknown }).message)
-        : "error";
-    return NextResponse.json({ error: message }, { status: 400 });
+    return NextResponse.json({ error: errorText(e) }, { status: 400 });
   }
 }

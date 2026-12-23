@@ -7,6 +7,7 @@ import {
 } from "@/lib/db/repository";
 import { AdminScoreboard } from "./_components/AdminScoreboard";
 import { requireAdminPage } from "@/lib/auth/getSession";
+import { LockedBanner } from "@/components/LockedBanner";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +16,7 @@ interface Props {
 }
 
 export default async function ScoreEditPage({ params }: Props) {
-  await requireAdminPage();
+  const sess = await requireAdminPage({ allowLocked: true });
   const { matchId } = await params;
   const tournament = await getCurrentTournament().catch(() => null);
   if (!tournament) return notFound();
@@ -28,6 +29,7 @@ export default async function ScoreEditPage({ params }: Props) {
   ]);
   return (
     <div className="flex flex-col gap-4">
+      {sess.locked && <LockedBanner />}
       <h1 className="text-xl font-bold">計分</h1>
       <AdminScoreboard
         match={match}
