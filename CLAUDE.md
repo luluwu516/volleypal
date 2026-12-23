@@ -10,7 +10,7 @@
 
 - **球員 / 觀眾**：手機看公開頁面，不用登入
 - **主辦（admin）**：PIN 登入後台，比賽當天多半用手機操作
-- **代班計分的球員**：主辦把手機「鎖定」到某一場比賽後交給他們計分（裁判模式）
+- **代班計分的球員**：主辦把手機「鎖定」後交給他們計分（裁判模式）。鎖定的手機只能打開計分頁，可以計所有比賽
 
 UI 文字一律繁體中文。程式碼、註解、commit message 用英文。
 
@@ -154,12 +154,18 @@ public/sw.js, manifest.webmanifest, offline.html   PWA
 
 - **`proxy.ts`**：每個 request 產生 CSP nonce（`strict-dynamic`）；沒有 `volleypal_admin` cookie 的 `/admin/*` 直接導去登入。這裡只檢查 cookie 是否存在，真正的驗證在 Node runtime。
 - **後台 API 都要經過** [lib/auth/getSession.ts](lib/auth/getSession.ts) 的 `getAdminSession()`（它也負責 D18 的「停用立即失效」）：
-  - **既有的 route** 都直接呼叫 `getAdminSession()`，自己檢查：沒有 `adminId` 回 401；一般後台寫入在 `sess.locked`（裁判模式）時回 403；計分 route 在鎖定時只允許被鎖定的那場（`sess.lockedMatchId`），其他場回 403
-  - 同一個檔案裡的 `requireUnlockedAdmin()`（一般寫入）、`requireMatchScoringSession(matchId)`（計分）、`requireAdminSession()`（只要登入）把上面的檢查包成函式，失敗時**拋出** `Response`（401 / 403）。Route handler 不會自動處理拋出的 `Response`，所以新 route 使用時要接住並回傳它：`try { sess = await requireUnlockedAdmin(); } catch (e) { if (e instanceof Response) return e; throw e; }`。[lib/auth/guard.ts](lib/auth/guard.ts) 的 `unlockedAdminOr()` 把這段包好了，回傳 `{ sess }` 或要回傳的 `{ response }`（D9 的 route 用它；隊伍審核的 route 是直接寫 try/catch）
+  - **既有的 route** 都直接呼叫 `getAdminSession()`，自己檢查：沒有 `adminId` 回 401；一般後台寫入在 `sess.locked`（裁判模式）時回 403；計分 route（`app/api/match/[matchId]/**` 的 score / serving / status）在鎖定時照常可用。這幾個 route 還留著「鎖定到某一場（`sess.lockedMatchId`）時，其他場回 403」的檢查，但**目前沒有任何畫面會設定 `lockedMatchId`**（唯一的鎖定按鈕在 `/admin`，不帶場次），所以實際上鎖定不限場次
+  - 同一個檔案裡的 `requireUnlockedAdmin()`（一般寫入）、`requireAdminSession()`（只要登入）把上面的檢查包成函式，失敗時**拋出** `Response`（401 / 403）。Route handler 不會自動處理拋出的 `Response`，所以新 route 使用時要接住並回傳它：`try { sess = await requireUnlockedAdmin(); } catch (e) { if (e instanceof Response) return e; throw e; }`。[lib/auth/guard.ts](lib/auth/guard.ts) 的 `unlockedAdminOr()` 把這段包好了，回傳 `{ sess }` 或要回傳的 `{ response }`（D9 的 route 用它；隊伍審核的 route 是直接寫 try/catch）
 - **PIN 二次確認**（`PinConfirmDialog` + 後端再驗 PIN + rate limit）用在不可逆或影響大的操作：重新分隊（已有隊伍時）、重新產生賽程（已有賽程時）、刪除未配對 waiver、匯入備份，以及 v2 的隊伍報名「以新名單取代」（會刪除被移除隊員的報名）和「刪除隊伍」（會刪除全隊的報名）。新增這類操作時沿用同樣模式。**可以復原的操作不需要 PIN。**
 - **登入只輸入 PIN，沒有帳號名稱**：[lib/auth/pin.ts](lib/auth/pin.ts) 拿 PIN 逐一和每位 admin 的 hash 比對，第一個相符的就是登入者。所以 PIN 本身就是身分，**PIN 不得重複**。
-- **RLS**：anon key 只能讀 tournaments / matches / match_sets / announcements；teams / team_members 要到 `teams_public_at` 才能讀；registrations（個資）、admins、score_edits 完全不開放。所有寫入都走 API route + service role。
-- Session 24 小時過期（一個比賽日）。每次請求都會檢查 admin 是否已停用，停用立即失效（D18）。
+- **RLS**：anon key 只能讀 tournaments（不含回應試算表 ID 和 `tie_orders`，用欄位權限藏起來；authenticated 也一樣）/ matches / match_sets / announcements；teams / team_members 要到 `teams_public_at` 才能讀；registrations（個資）、admins、score_edits 完全不開放。所有寫入都走 API route + service role。
+- **Session 從登入算起 24 小時過期**（一個比賽日）。`getAdminSession()` 看 session 裡的 `loggedInAt`：超過 24 小時或沒有這個值，就和已停用的 admin 一樣當成未登入（`sessionExpired()`，[lib/auth/session.ts](lib/auth/session.ts)）。只靠 cookie 的期限不夠：iron-session 每次 `save()`（例如進入裁判模式）都會重新發一個新期限的 cookie，加密內容本身也有自己的有效期限。同一處也會檢查 admin 是否已停用，停用立即失效（D18）。改 PIN 不會讓其他手機登出；要讓某支手機立刻失效，只能停用那位 admin
+- **後台頁面**一律呼叫 `requireAdminPage()`：未登入就導到登入頁；**鎖定（裁判模式）時導到 `/admin/score`**，只有兩個計分頁（`/admin/score`、`/admin/score/[matchId]`）傳 `{ allowLocked: true }`。理由：鎖定的手機在球員手上，其他後台頁面有報名者的 email 和電話。解鎖的入口（`LockedBanner`）在計分頁上
+- **登入後的 `next`** 只接受站內路徑（[lib/auth/safeNext.ts](lib/auth/safeNext.ts)），其他一律回 `/admin`，避免有人用登入連結把剛登入的主辦導到假網站
+- **限流**（[lib/rateLimit.ts](lib/rateLimit.ts)）：`clientIp()` 的 key 是 IPv4 的完整位址、**IPv6 的前 64 位元**（[lib/ipKey.ts](lib/ipKey.ts)）。一個網路通常分到一整段 /64，用完整位址的話，每次請求換一個位址就能繞過每個 IP 的限制
+  - **猜 PIN 的全站上限**：登入（`/api/auth/pin`）和解鎖（`/api/auth/unlock`）除了每個 IP 每分鐘 5 次，還共用一個全站上限 `pin-guess:all`，**每小時 100 次**（`tryPinGuessBudget()`）。代價：有人故意用光它時，所有主辦最多一小時無法登入
+  - 錯誤回報（`/api/report-error`）：每個 IP 每分鐘 10 次，加上全站每小時 20 次，避免灌爆告警信的額度
+- **緊急廣播只在比賽日當天開放**（依 `NEXT_PUBLIC_APP_TZ` 判斷今天是不是 `match_day_date`，[lib/matchDay.ts](lib/matchDay.ts)）。沒填比賽日時一律不開放。其他日子球員端不顯示按鈕，API 也回 403。比賽日當天可以用設定頁的「開放球員緊急廣播」關掉。每個 IP 每 10 分鐘最多 5 則（場館 WiFi 下大家共用同一個 IP），全站每 30 分鐘超過 3 則後降級成一般公告
 - 新增 admin 在後台「管理員與 PIN」操作。`node scripts/hash-pin.mjs <pin> <name>` 只在沒有任何人能登入時使用（例如全新的資料庫），把輸出的 INSERT 貼到 SQL editor。
 
 ---
@@ -171,6 +177,7 @@ Migration 在 [supabase/migrations/](supabase/migrations/)，用 `npm run migrat
 | 檔案 | 內容 |
 |---|---|
 | `0001_init.sql` | v2 基準：所有 enum、資料表、RLS、grant 和 RPC（v1 的 0001–0006 已整併進來並刪除） |
+| `0002_lock_down_rpcs.sql` | 撤銷 `bump_match_score`、`import_tournament_payload`、`try_rate_limit`、`purge_stale_rate_limits` 對 public / anon / authenticated 的執行權限（只有 service role 能用）；tournaments 的隱藏欄位（回應試算表 ID、`tie_orders`）對 authenticated 也藏起來，做法同 0001 對 anon |
 
 ### 主要資料表
 
@@ -192,6 +199,7 @@ Migration 在 [supabase/migrations/](supabase/migrations/)，用 `npm run migrat
 
 - **只新增 migration 檔案**（`0002_xxx.sql`…），**不再修改 `0001` 或任何已套用的檔案**（腳本會比對 checksum 擋下）。規則見〈v2 設計 · D3〉：新欄位要有預設值，刪除或改名分兩次發版
 - **新建的表要在同一個檔案裡開 RLS**（見〈正式環境〉：專案會自動把新表的權限給 anon）
+- **新建的函式要在同一個檔案裡 `revoke execute ... from public, anon, authenticated`**：Postgres 預設讓 PUBLIC 執行新函式，anon key 就能透過 Data API 呼叫（0002 補上了 0001 漏掉的四支）
 - 正式環境的 migration 由開發者在自己的終端機執行 `npm run migrate -- up`（連線清單 `.migrate-targets.json` 只在開發者電腦上）
 
 - **部署順序**：程式碼用明確欄位清單查詢（`.select("id, num_teams")`）時，欄位不存在會出錯，所以 **SQL 要比部署先跑**。`select("*")` 則能容忍缺欄位（值為 `undefined`）。
@@ -392,7 +400,7 @@ Tiebreak：勝場 → 總得分 → 局數比 → 分數比（已改為 D24，�
 
 - 加減分一律走 `bump_match_score()` RPC（`INSERT ... ON CONFLICT DO UPDATE`），避免兩支手機同時計分時遺失更新；發球權轉換在同一交易內。**不要改成先 SELECT 再 UPDATE。**
 - 每場每個 admin + IP 每分鐘最多 60 次寫入
-- 裁判模式：`/api/auth/lock` 把 session 鎖到某一場，解鎖要重新輸入 PIN
+- 裁判模式：`/api/auth/lock` 把 session 鎖定，鎖定後可以計所有比賽，其他後台操作和頁面都被擋下（見〈權限與安全〉），解鎖要重新輸入 PIN
 
 ### `/admin/teams` 的區塊
 
@@ -655,7 +663,7 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 **D18 已實作**：
 - 頁面在 `/admin/admins`，從賽事設定頁的「管理員與 PIN」進入。API：`POST /api/admin/admins`（新增）、`POST /api/admin/admins/[id]/disable`、`POST /api/auth/change-pin`，三者共用 `admin-mgmt:<ip>` 限流（每分鐘 5 次）
 - **停用立即失效的做法**：[getAdminSession()](lib/auth/getSession.ts) 每次都查一次該 admin 是否仍有效，無效就把 session 當成未登入。所有 route 和頁面本來就經過它，所以不必逐一修改。查詢失敗時放行（同限流的理由：資料庫掛掉時本來就寫不進去）
-- `proxy.ts` 只檢查 cookie 是否存在，所以**後台頁面一律呼叫 `requireAdminPage()`**，未登入或已停用就導回登入頁。新增後台頁面時要記得加
+- `proxy.ts` 只檢查 cookie 是否存在，所以**後台頁面一律呼叫 `requireAdminPage()`**，未登入或已停用就導回登入頁，鎖定時導到 `/admin/score`（見〈權限與安全〉）。新增後台頁面時要記得加
 - 「不能停用自己 / 最後一位」在 RPC `disable_admin()` 裡檢查，鎖住 `admins` 表，避免兩位主辦同時停用對方而一個都不剩。已撤銷 anon 的執行權限
 - **停用也要輸入 PIN**：後台沒有「重新啟用」，停用後只能重新新增，所以比照不可逆操作
 - 新 PIN 的規則在 [lib/auth/pinRules.ts](lib/auth/pinRules.ts)：6–12 位數字。重複檢查也會比對已停用的 admin。v1 的 4 位數 PIN 仍可登入
