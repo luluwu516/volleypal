@@ -102,6 +102,22 @@ export async function countActiveRegistrations(
   return count ?? 0;
 }
 
+/**
+ * Whether any registration or team exists, waitlisted and unconfirmed ones
+ * included. Once one does, the registration mode is fixed (D6): the rows
+ * already have the other mode's shape. Head counts only, no rows.
+ */
+export async function hasRegistrationsOrTeams(tournamentId: string): Promise<boolean> {
+  const db = supabaseAdmin();
+  const [regs, teams] = await Promise.all([
+    db.from("registrations").select("id", { count: "exact", head: true }).eq("tournament_id", tournamentId),
+    db.from("teams").select("id", { count: "exact", head: true }).eq("tournament_id", tournamentId),
+  ]);
+  if (regs.error) throw regs.error;
+  if (teams.error) throw teams.error;
+  return (regs.count ?? 0) > 0 || (teams.count ?? 0) > 0;
+}
+
 /** D25: the logo's cache key, from its updated_at. */
 export function logoVersion(updatedAt: string): number {
   return new Date(updatedAt).getTime();

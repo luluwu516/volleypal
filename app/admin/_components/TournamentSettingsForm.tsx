@@ -42,10 +42,11 @@ interface Props {
   missingCounts: Record<ClassifierKey, number>;
   activeCount: number;
   /**
-   * Registration has opened, so the mode can't change (D6). Worked out on
-   * the server — the PATCH route enforces the same rule.
+   * Why the mode can't change, or null (D6: registration has opened, or
+   * registrations / teams exist). Worked out on the server — the PATCH
+   * route enforces the same rule.
    */
-  modeLocked: boolean;
+  modeLock: string | null;
   disabled?: boolean;
 }
 
@@ -53,7 +54,7 @@ export function TournamentSettingsForm({
   tournament,
   missingCounts,
   activeCount,
-  modeLocked,
+  modeLock,
   disabled = false,
 }: Props) {
   const router = useRouter();
@@ -266,7 +267,7 @@ export function TournamentSettingsForm({
         <RegistrationModeField
           mode={regMode}
           onMode={setRegMode}
-          locked={modeLocked}
+          lock={modeLock}
           minTeamSize={minTeamSize}
           onMinTeamSize={setMinTeamSize}
           maxTeamSize={maxTeamSize}
@@ -973,14 +974,14 @@ function StrategyField({
 }
 
 /**
- * 報名方式 (D6). Fixed once registration opens: the forms already out there
- * decide what each submission means. Team size bounds (D7) only matter in
- * team mode, so they only show there.
+ * 報名方式 (D6). Fixed once registration opens or anything is registered
+ * (lib/registrationMode). Team size bounds (D7) only matter in team mode, so
+ * they only show there.
  */
 function RegistrationModeField({
   mode,
   onMode,
-  locked,
+  lock,
   minTeamSize,
   onMinTeamSize,
   maxTeamSize,
@@ -988,7 +989,8 @@ function RegistrationModeField({
 }: {
   mode: RegistrationMode;
   onMode: (m: RegistrationMode) => void;
-  locked: boolean;
+  /** Why it can't be switched, or null. */
+  lock: string | null;
   minTeamSize: number;
   onMinTeamSize: (n: number) => void;
   maxTeamSize: number;
@@ -1002,16 +1004,14 @@ function RegistrationModeField({
           id="regMode"
           className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-60"
           value={mode}
-          disabled={locked}
+          disabled={lock !== null}
           onChange={(e) => onMode(e.target.value as RegistrationMode)}
         >
           <option value="individual">個人報名（主辦分隊）</option>
           <option value="team">隊伍報名（隊長代報整隊）</option>
         </select>
         <p className="text-[11px] text-muted-foreground mt-1">
-          {locked
-            ? "報名已經開始，不能再切換。"
-            : "報名開始後就不能切換。"}
+          {lock ?? "報名開始後，或已有任何報名資料時，就不能切換。"}
         </p>
       </div>
       {mode === "team" && (

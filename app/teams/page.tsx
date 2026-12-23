@@ -8,6 +8,10 @@ import {
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { getAdminSession } from "@/lib/auth/getSession";
 import { EmptyState } from "@/components/EmptyState";
+// A server component, and it must stay one: it is handed whole registration
+// rows (email, phone, birthday) and picks the public fields itself. Marked
+// "use client", every row would be serialized to every visitor's browser.
+import { PublicTeamRoster } from "./_components/PublicTeamRoster";
 
 const TZ = process.env.NEXT_PUBLIC_APP_TZ || "America/Los_Angeles";
 
@@ -67,12 +71,6 @@ export default async function PublicTeamsPage({
           .from("team_members")
           .select("team_id, registration_id")
           .in("team_id", teamIds);
-
-  // Lazy-load the client-safe component; skipping full import at top so this
-  // module stays plain server code.
-  const { PublicTeamRoster } = await import(
-    "./_components/PublicTeamRoster"
-  );
 
   return (
     <div className="flex flex-col gap-4">

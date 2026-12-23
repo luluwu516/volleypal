@@ -135,9 +135,19 @@ describe("rosterActionCheck: each action's refusal, or stale", () => {
     expect(rosterActionCheck({ action: "set_captain", registration_id: "r1" }, snap())?.kind).toBe("refused");
   });
 
-  it("adding goes through the upper bound — on a confirmed team too", () => {
+  it("adding goes through the upper bound only — a foreigner joins a confirmed team even past the quota", () => {
     const m = { name: "新人", email: "n@x.com", phone: null, gender: "male" as const, is_taiwanese: false };
-    expect(rosterActionCheck({ action: "add_member", member: m }, snap({ confirmed: true }))).toBeNull();
+    // Team scope: the team already has 1 foreigner against a cap of 0.
+    expect(
+      rosterActionCheck({ action: "add_member", member: m }, snap({ confirmed: true, scope: "team", max_foreign: 0 })),
+    ).toBeNull();
+    // Tournament scope, already full with the confirmed teams' foreigners.
+    expect(
+      rosterActionCheck(
+        { action: "add_member", member: m },
+        snap({ confirmed: true, scope: "tournament", max_foreign: 3, confirmed_foreign_elsewhere: 3 }),
+      ),
+    ).toBeNull();
     expect(rosterActionCheck({ action: "add_member", member: m }, snap({ max: 3 }))?.kind).toBe("refused");
   });
 
@@ -228,6 +238,13 @@ describe("seed order for scheduling (team mode has no skill seeds)", () => {
     const out = shuffled(["a", "b", "c", "d", "e"], () => seq[i++ % seq.length]);
     expect([...out].sort()).toEqual(["a", "b", "c", "d", "e"]);
     expect(out).not.toEqual(["a", "b", "c", "d", "e"]);
+  });
+
+  it("shuffled can leave every item in place (a fair draw can)", () => {
+    // rand → just under 1 picks j = i at every step: nothing moves. The
+    // classic slip Math.floor(rand() * i) can never pick i, so it always
+    // moves every item (Sattolo's cycle, not a fair shuffle) and fails here.
+    expect(shuffled(["a", "b", "c", "d", "e"], () => 0.999)).toEqual(["a", "b", "c", "d", "e"]);
   });
 });
 

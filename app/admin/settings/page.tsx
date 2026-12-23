@@ -1,4 +1,9 @@
-import { getCurrentTournament, getLogoSrc, listRegistrations } from "@/lib/db/repository";
+import {
+  getCurrentTournament,
+  getLogoSrc,
+  hasRegistrationsOrTeams,
+  listRegistrations,
+} from "@/lib/db/repository";
 import { missingDataCounts } from "@/lib/classifiers";
 import { registrationModeLocked } from "@/lib/registrationMode";
 import { TournamentSettingsForm } from "../_components/TournamentSettingsForm";
@@ -20,9 +25,15 @@ export default async function SettingsPage() {
   const sess = await requireAdminPage();
   const locked = Boolean(sess.locked);
   const logoSrc = tournament ? await getLogoSrc(tournament.id) : null;
-  const active = tournament
-    ? (await listRegistrations(tournament.id)).filter((r) => r.is_active)
-    : [];
+  const registrations = tournament ? await listRegistrations(tournament.id) : [];
+  const active = registrations.filter((r) => r.is_active);
+  // The teams count is only needed when no registration already locks it.
+  const modeLock = tournament
+    ? registrationModeLocked(
+        tournament.registration_opens_at,
+        registrations.length > 0 || (await hasRegistrationsOrTeams(tournament.id)),
+      )
+    : null;
   return (
     <div className="flex flex-col gap-4">
       {locked && <LockedBanner />}
@@ -58,7 +69,7 @@ export default async function SettingsPage() {
             tournament={tournament}
             missingCounts={missingDataCounts(active)}
             activeCount={active.length}
-            modeLocked={registrationModeLocked(tournament.registration_opens_at)}
+            modeLock={modeLock}
             disabled={locked}
           />
           <section className="mt-2">

@@ -6,6 +6,7 @@ import { supabaseAdmin } from "@/lib/supabase/server";
 import { MAX_TEAMS, MIN_TEAMS, TierOptionsSchema, isValidTeamCount } from "@/lib/tournamentFormat";
 import { GROUPING_STRATEGIES } from "@/lib/classifiers";
 import { registrationModeLocked } from "@/lib/registrationMode";
+import { hasRegistrationsOrTeams } from "@/lib/db/repository";
 import type { GroupingStrategy } from "@/lib/db/types";
 import { THEME_KEYS } from "@/lib/theme";
 
@@ -122,8 +123,9 @@ export async function PATCH(
     body[field] = sheetId;
   }
   // D6: the settings form sends the mode on every save, so only an actual
-  // change is refused — and only by the server's clock and stored opening
-  // time, not by whatever the page believed when it rendered.
+  // change is refused (and only then are the rows counted) — by the
+  // server's clock, the stored opening time and the rows in the database,
+  // not by whatever the page believed when it rendered.
   if (body.registration_mode !== undefined || body.min_team_size !== undefined || body.max_team_size !== undefined) {
     const { data: current, error: curErr } = await supabaseAdmin()
       .from("tournaments")
@@ -134,13 +136,15 @@ export async function PATCH(
     if (
       body.registration_mode !== undefined &&
       current &&
-      body.registration_mode !== current.registration_mode &&
-      registrationModeLocked(current.registration_opens_at)
+      body.registration_mode !== current.registration_mode
     ) {
-      return NextResponse.json(
-        { error: "報名已經開始，不能切換個人 / 隊伍報名" },
-        { status: 409 },
+      const lock = registrationModeLocked(
+        current.registration_opens_at,
+        await hasRegistrationsOrTeams(id),
       );
+      if (lock) {
+        return NextResponse.json({ error: lock }, { status: 409 });
+      }
     }
     const min = body.min_team_size ?? current?.min_team_size ?? 6;
     const max = body.max_team_size ?? current?.max_team_size ?? 12;
