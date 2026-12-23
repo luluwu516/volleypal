@@ -151,25 +151,52 @@ export function normalizeNationality(raw: string | null): boolean {
 
 /**
  * Google Forms date answers come in the form's locale: 2026-06-15,
- * 6/15/2026, 2026/06/15, 15/6/2026 (which JS won't parse), Jun 15, 2026.
- * Native parsing first, then D/M/Y by hand. Null if unparseable.
+ * 6/15/2026, 2026/06/15, 15/6/2026, Jun 15, 2026. Null if unparseable.
+ *
+ * Never through `new Date(raw)` for these: it reads "1990/06/15" or
+ * "6/15/1990" as local midnight, so anywhere east of UTC (a laptop in
+ * Taiwan) the date came back a day early. Numbers are picked out and built
+ * with Date.UTC; month names get an explicit " UTC" before parsing.
+ *
+ * The rules are the ones the native parser applied before (on a UTC
+ * server), kept so no stored answer changes meaning:
+ *   y/m/d          month 1–12, day 1–31; a day past the month's end rolls
+ *                  over (1990/02/30 → 1990-03-02)
+ *   a/b/y          month/day/year when a ≤ 12 and b ≤ 31 (2-digit year:
+ *                  < 50 → 20xx); otherwise day/month/year (2-digit year:
+ *                  < 30 → 20xx), rolling over likewise
+ * Separators: / - .
  */
 export function parseBirthday(raw: string | null): string | null {
-  if (!raw) return null;
-  const native = new Date(raw);
-  if (!Number.isNaN(native.getTime())) {
-    return native.toISOString().slice(0, 10);
+  const s = raw?.trim();
+  if (!s) return null;
+  const utc = (y: number, m: number, d: number) => {
+    const date = new Date(Date.UTC(y, m - 1, d));
+    return Number.isNaN(date.getTime()) ? null : date.toISOString().slice(0, 10);
+  };
+
+  const ymd = s.match(/^(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})$/);
+  if (ymd) {
+    const [y, m, d] = [+ymd[1], +ymd[2], +ymd[3]];
+    return m >= 1 && m <= 12 && d >= 1 && d <= 31 ? utc(y, m, d) : null;
   }
-  const m = raw.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/);
-  if (m) {
-    const day = parseInt(m[1], 10);
-    const month = parseInt(m[2], 10);
-    let year = parseInt(m[3], 10);
-    if (year < 100) year += year < 30 ? 2000 : 1900;
-    const d = new Date(Date.UTC(year, month - 1, day));
-    if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+
+  const abY = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/);
+  if (abY) {
+    const [a, b, yRaw] = [+abY[1], +abY[2], abY[3]];
+    const y = +yRaw;
+    if (a >= 1 && a <= 12 && b >= 1 && b <= 31) {
+      return utc(yRaw.length === 2 ? y + (y < 50 ? 2000 : 1900) : y, a, b);
+    }
+    return utc(yRaw.length === 2 ? y + (y < 30 ? 2000 : 1900) : y, b, a);
   }
-  return null;
+
+  // Month names (Jun 15, 1990 / 15 Jun 1990): pinned to UTC.
+  const named = new Date(`${s} UTC`);
+  if (!Number.isNaN(named.getTime())) return named.toISOString().slice(0, 10);
+  // Anything carrying its own time zone (1990-06-15T00:00:00Z).
+  const native = new Date(s);
+  return Number.isNaN(native.getTime()) ? null : native.toISOString().slice(0, 10);
 }
 
 // ---------------------------------------------------------------------------

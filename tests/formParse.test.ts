@@ -3,7 +3,9 @@ import {
   extractRegistration,
   extractWaiver,
   normalizeEmail,
+  normalizePosition,
   normalizeResponses,
+  parseBirthday,
   registrationUpdatePatch,
 } from "../lib/forms/parse";
 
@@ -34,6 +36,52 @@ describe("normalizeResponses", () => {
       b: [],
       c: ["1", ""],
     });
+  });
+});
+
+describe("parseBirthday", () => {
+  // These used to go through new Date(raw), which reads them as local
+  // midnight: run with TZ=Asia/Taipei and every one came back a day early.
+  it("reads the formats Google Forms uses, the same in every time zone", () => {
+    expect(parseBirthday("1990-06-15")).toBe("1990-06-15");
+    expect(parseBirthday("1990/06/15")).toBe("1990-06-15");
+    expect(parseBirthday("6/15/1990")).toBe("1990-06-15");
+    expect(parseBirthday("15/6/1990")).toBe("1990-06-15");
+    expect(parseBirthday("Jun 15, 1990")).toBe("1990-06-15");
+    expect(parseBirthday(" 1/1/2000 ")).toBe("2000-01-01");
+  });
+
+  it("first number ≤ 12 is month/day/year; otherwise day/month/year", () => {
+    expect(parseBirthday("6/5/1990")).toBe("1990-06-05");
+    expect(parseBirthday("13/5/1990")).toBe("1990-05-13");
+  });
+
+  it("two-digit years: < 50 is 20xx for month/day, < 30 for day/month", () => {
+    expect(parseBirthday("6/15/90")).toBe("1990-06-15");
+    expect(parseBirthday("6/15/45")).toBe("2045-06-15");
+    expect(parseBirthday("15/6/45")).toBe("1945-06-15");
+    expect(parseBirthday("15/6/29")).toBe("2029-06-15");
+  });
+
+  it("a day past the month's end rolls over, as before; impossible months are null", () => {
+    expect(parseBirthday("2/30/1990")).toBe("1990-03-02");
+    expect(parseBirthday("1990/02/30")).toBe("1990-03-02");
+    expect(parseBirthday("Feb 30, 1990")).toBe("1990-03-02");
+    expect(parseBirthday("1990/13/01")).toBeNull();
+    expect(parseBirthday("abc")).toBeNull();
+    expect(parseBirthday("")).toBeNull();
+  });
+});
+
+describe("normalizePosition", () => {
+  // A setter word with a negation is NOT a setter. This shipped broken once:
+  // 「千萬不要讓我舉球」 was filed as a setter.
+  it("reads the registration form's own options and negated setter answers", () => {
+    expect(normalizePosition("舉球員 (Setter)")).toBe("setter");
+    expect(normalizePosition("非舉球員 (Non-setter)")).toBe("any");
+    expect(normalizePosition("千萬不要讓我舉球")).toBe("any");
+    expect(normalizePosition("please don't make me setter")).toBe("any");
+    expect(normalizePosition("主攻")).toBe("outside");
   });
 });
 
