@@ -4,11 +4,7 @@ import { useState } from "react";
 import { X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-
-export interface Option {
-  name: string;
-  url: string;
-}
+import { isHttpUrl, parseOptions, serializeOptions, type Option } from "@/lib/optionList";
 
 interface Props {
   value: string; // raw "Name | URL\nName\n..." serialized form (what DB stores)
@@ -20,23 +16,6 @@ interface Props {
 // DB stays as the same "Name | URL" multiline text so VenueOptionList and
 // existing rows keep working. This component just gives the admin a
 // structured two-field UI instead of forcing them to type the pipe syntax.
-export function parseOptions(raw: string): Option[] {
-  return raw
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const [name, ...rest] = line.split("|");
-      return { name: name.trim(), url: rest.join("|").trim() };
-    });
-}
-
-export function serializeOptions(options: Option[]): string {
-  return options
-    .map((o) => (o.url ? `${o.name} | ${o.url}` : o.name))
-    .join("\n");
-}
-
 export function OptionListEditor({
   value,
   onChange,
@@ -47,21 +26,34 @@ export function OptionListEditor({
   const [draftName, setDraftName] = useState("");
   const [draftUrl, setDraftUrl] = useState("");
 
-  function push(next: Option[]) {
-    setItems(next);
-    onChange(serializeOptions(next));
+  // A typed-in option counts even before 加入 is pressed: organizers fill
+  // in the fields and hit 儲存, and that option used to be dropped silently.
+  // So the value reported up is the list plus the draft.
+  function report(list: Option[], name: string, url: string) {
+    const n = name.trim();
+    onChange(serializeOptions(n ? [...list, { name: n, url: url.trim() }] : list));
+  }
+
+  function setDraft(name: string, url: string) {
+    setDraftName(name);
+    setDraftUrl(url);
+    report(items, name, url);
   }
 
   function add() {
     const name = draftName.trim();
     if (!name) return;
-    push([...items, { name, url: draftUrl.trim() }]);
+    const next = [...items, { name, url: draftUrl.trim() }];
+    setItems(next);
     setDraftName("");
     setDraftUrl("");
+    report(next, "", "");
   }
 
   function remove(idx: number) {
-    push(items.filter((_, i) => i !== idx));
+    const next = items.filter((_, i) => i !== idx);
+    setItems(next);
+    report(next, draftName, draftUrl);
   }
 
   return (
@@ -98,7 +90,7 @@ export function OptionListEditor({
           <Input
             placeholder={namePlaceholder}
             value={draftName}
-            onChange={(e) => setDraftName(e.target.value)}
+            onChange={(e) => setDraft(e.target.value, draftUrl)}
             className="flex-1"
             autoCapitalize="off"
             autoCorrect="off"
@@ -115,7 +107,7 @@ export function OptionListEditor({
           <Input
             placeholder={urlPlaceholder}
             value={draftUrl}
-            onChange={(e) => setDraftUrl(e.target.value)}
+            onChange={(e) => setDraft(draftName, e.target.value)}
             className="flex-1"
             onKeyDown={(e) => {
               if (e.key === "Enter") {
@@ -134,6 +126,16 @@ export function OptionListEditor({
             加入
           </Button>
         </div>
+        {draftName.trim() && (
+          <p className="text-[11px] text-amber-300">
+            還沒按「加入」：按下方「儲存」時，這一筆也會一起存入。
+          </p>
+        )}
+        {draftUrl.trim() && !isHttpUrl(draftUrl.trim()) && (
+          <p className="text-[11px] text-amber-300">
+            網址要以 http:// 或 https:// 開頭，否則首頁只會顯示文字、不會變成連結。
+          </p>
+        )}
       </div>
     </div>
   );
