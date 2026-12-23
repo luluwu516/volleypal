@@ -176,6 +176,24 @@ describe("reconcile", () => {
     expect(r.missing).toEqual([]);
   });
 
+  it("an edited response: the sheet row (now at the edit time) matches the edit; the original is extra", () => {
+    // Google rewrites the row in place and moves its timestamp to the edit.
+    // Both submissions are stored (Apps Script keys them by response ID +
+    // submit time), so nothing shows as missing.
+    const r = reconcile(
+      [S(2, "2027-01-11T09:30:00.000Z", "cap@x.com")],
+      [
+        D("original", "2027-01-10T18:00:00.412Z", "applied", "cap@x.com"),
+        D("edit", "2027-01-11T09:30:00.731Z", "needs_review", "cap@x.com"),
+      ],
+    );
+    expect(r.matched.map((m) => [m.sheet.rowNumber, m.db.id])).toEqual([[2, "edit"]]);
+    expect(r.missing).toEqual([]);
+    expect(r.extra.map((d) => d.id)).toEqual(["original"]);
+    // Until an admin handles it (e.g. 以新名單取代), the edit is listed as not applied.
+    expect(r.notApplied.map((d) => d.id)).toEqual(["edit"]);
+  });
+
   it("not applied: every stored submission that isn't applied, matched or not", () => {
     const r = reconcile(
       [S(2, "2026-12-22T07:39:05.000Z")],

@@ -6,9 +6,10 @@
  * caller writes back onto the form_submissions row. "Can't decide" is
  * `needs_review` with a reason, never an HTTP error and never a silent drop.
  *
- * Admins re-run this from the review list ("套用") with `force`, which
- * overrides the checks a human can legitimately overrule (see
- * FORCEABLE_REASONS in ./review).
+ * Admins re-run this from the review list ("套用") with `overrides`: the
+ * review reason they are answering, whose check is then skipped (see
+ * FORCEABLE_REASONS in ./review). Only that one — 套用 on a processing error
+ * still runs every check, so a retry can't quietly overwrite someone.
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -18,6 +19,8 @@ import {
   extractWaiver,
   normalizeResponses,
   registrationUpdatePatch,
+  sameName,
+  type ResponseMap,
 } from "./parse";
 import {
   extractTeamRegistration,
@@ -42,34 +45,38 @@ export interface ProcessContext {
   registrationMode: RegistrationMode;
   /** Roster bounds for team registrations (D7). */
   teamSize: { min: number; max: number };
-  /** Admin override from the review list. */
-  force?: boolean;
   /**
-   * The admin pressed 套用 on a duplicate_team item: replace that team's
-   * roster with this submission's (D7). Only then — a retry of a processing
-   * error that happens to find a duplicate must not replace anything.
+   * The review reason the admin pressed 套用 on; its check is skipped:
+   *   possible_duplicate → add the registration anyway
+   *   email_shared       → update the registration with that email anyway
+   *   duplicate_team     → replace that team's roster with this one (D7)
+   * Any other reason (processing_error, stuck) is a plain retry.
    */
-  replaceTeam?: boolean;
+  overrides?: string;
 }
 
 type DB = SupabaseClient;
+
+const NOT_A_RESPONSE_MAP: Outcome = {
+  status: "needs_review",
+  reason: "parse_error",
+  detail: "送出的內容不是表單回應格式。",
+};
+
+/** The stored responses as a ResponseMap, or null if they aren't an object. */
+function responsesOf(sub: SubmissionToProcess): ResponseMap | null {
+  return sub.responses && typeof sub.responses === "object" && !Array.isArray(sub.responses)
+    ? normalizeResponses(sub.responses as Record<string, unknown>)
+    : null;
+}
 
 export async function processSubmission(
   db: DB,
   sub: SubmissionToProcess,
   ctx: ProcessContext,
 ): Promise<Outcome> {
-  const responses =
-    sub.responses && typeof sub.responses === "object" && !Array.isArray(sub.responses)
-      ? normalizeResponses(sub.responses as Record<string, unknown>)
-      : null;
-  if (!responses) {
-    return {
-      status: "needs_review",
-      reason: "parse_error",
-      detail: "送出的內容不是表單回應格式。",
-    };
-  }
+  const responses = responsesOf(sub);
+  if (!responses) return NOT_A_RESPONSE_MAP;
 
   switch (sub.form_type) {
     case "registration":
@@ -89,7 +96,7 @@ export async function processSubmission(
 async function processTeamRegistration(
   db: DB,
   sub: SubmissionToProcess,
-  responses: ReturnType<typeof normalizeResponses>,
+  responses: ResponseMap,
   ctx: ProcessContext,
 ): Promise<Outcome> {
   if (ctx.registrationMode !== "team") {
@@ -108,7 +115,7 @@ async function processTeamRegistration(
   const { data, error } = await db.rpc("apply_team_submission", {
     p_submission_id: sub.id,
     p_team: team,
-    p_replace: Boolean(ctx.replaceTeam),
+    p_replace: ctx.overrides === "duplicate_team",
   });
   if (error) throw error;
   const r = data as TeamRpcResult;
@@ -158,13 +165,8 @@ export async function previewTeamReplacement(
   db: DB,
   sub: SubmissionToProcess,
 ): Promise<ReplacementPreview> {
-  const responses =
-    sub.responses && typeof sub.responses === "object" && !Array.isArray(sub.responses)
-      ? normalizeResponses(sub.responses as Record<string, unknown>)
-      : null;
-  if (!responses) {
-    return { ok: false, outcome: { status: "needs_review", reason: "parse_error", detail: "送出的內容不是表單回應格式。" } };
-  }
+  const responses = responsesOf(sub);
+  if (!responses) return { ok: false, outcome: NOT_A_RESPONSE_MAP };
   const extracted = extractTeamRegistration(responses);
   if (!extracted.ok) {
     return { ok: false, outcome: { status: "needs_review", reason: extracted.reason, detail: extracted.detail } };
@@ -224,7 +226,7 @@ interface TeamRpcResult {
 async function processRegistration(
   db: DB,
   sub: SubmissionToProcess,
-  responses: ReturnType<typeof normalizeResponses>,
+  responses: ResponseMap,
   ctx: ProcessContext,
 ): Promise<Outcome> {
   if (ctx.registrationMode === "team") {
@@ -233,6 +235,21 @@ async function processRegistration(
       reason: "wrong_form_for_mode",
       detail: "這個賽事是隊伍報名，但收到的是個人報名表。",
     };
+  }
+
+  // Re-running a submission that already wrote its registration (套用 on a
+  // stuck row whose first run got as far as the insert) must not add a
+  // second one: 仍要新增 skips the same-name-and-birthday check below, so
+  // without this an email-less registration would be inserted twice. An
+  // edit-resubmission also stamps its submission_id on the row it updated.
+  const { data: done, error: doneErr } = await db
+    .from("registrations")
+    .select("id")
+    .eq("submission_id", sub.id)
+    .limit(1);
+  if (doneErr) throw doneErr;
+  if (done && done.length > 0) {
+    return { status: "applied", detail: "這筆報名已經寫入過" };
   }
 
   const extracted = extractRegistration(responses);
@@ -244,11 +261,25 @@ async function processRegistration(
   if (f.email) {
     const { data: existing, error } = await db
       .from("registrations")
-      .select("id")
+      .select("id, name")
       .eq("tournament_id", sub.tournament_id)
       .eq("email", f.email)
       .maybeSingle();
     if (error) throw error;
+
+    if (existing && ctx.overrides !== "email_shared" && !sameName(existing.name, f.name)) {
+      // Same email, different name: most likely two people sharing one
+      // address (a couple, a parent and child). Updating would silently turn
+      // the registered person into the new one, so an admin decides
+      // (2026-12 decision). 套用 = update anyway (it was a name change).
+      return {
+        status: "needs_review",
+        reason: "email_shared",
+        detail:
+          `這個 email（${f.email}）已經有人報名：已報名「${existing.name}」，這筆送出的是「${f.name}」。` +
+          "如果是同一人改名字，按「照樣更新」；如果是不同的人，請新送出的人改用自己的 email 重新報名，再忽略這筆。",
+      };
+    }
 
     if (existing) {
       // An edit-resubmission (or the same person submitting twice). Update
@@ -265,7 +296,7 @@ async function processRegistration(
         detail: `更新既有報名${linked ? `，並配對 ${linked} 份 waiver` : ""}`,
       };
     }
-  } else if (f.birthday && !ctx.force) {
+  } else if (f.birthday && ctx.overrides !== "possible_duplicate") {
     // No email to key on: same legal name + birthday is very likely the same
     // person resubmitting. Likely, not certain — so a human decides.
     const { data: twin, error } = await db
@@ -317,7 +348,7 @@ async function processRegistration(
 async function processWaiver(
   db: DB,
   sub: SubmissionToProcess,
-  responses: ReturnType<typeof normalizeResponses>,
+  responses: ResponseMap,
 ): Promise<Outcome> {
   // Re-running a submission that already produced its waiver (an admin
   // pressing 套用 on a row whose earlier attempt half-finished) must not

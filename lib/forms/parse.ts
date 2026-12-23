@@ -68,6 +68,20 @@ export const PREFERRED_NAME_ALIASES = [
 ];
 
 /**
+ * The legal name. "name" is a substring of 「暱稱 / Preferred Name」 and
+ * "Nickname", so on a form that asks the nickname first, a plain
+ * pick(NAME_ALIASES) returned the nickname. Nickname titles are skipped
+ * first; only when nothing else answers is every title tried — a legal-name
+ * title can itself contain an alias, e.g. 「姓名（中文或英文名）」.
+ */
+export function pickName(responses: ResponseMap): string | null {
+  const isNickname = (title: string) =>
+    PREFERRED_NAME_ALIASES.some((a) => title.toLowerCase().includes(a.toLowerCase()));
+  const others = Object.fromEntries(Object.entries(responses).filter(([k]) => !isNickname(k)));
+  return pick(others, NAME_ALIASES) ?? pick(responses, NAME_ALIASES);
+}
+
+/**
  * Lower-cased and trimmed. Emails are matched by equality on this form
  * everywhere — waiver ↔ registration, duplicate detection — so they're
  * stored this way too. (v1 matched with ILIKE, where `_` in an address is a
@@ -186,7 +200,7 @@ export type Extracted<T> =
   | { ok: false; reason: string; detail: string };
 
 export function extractRegistration(r: ResponseMap): Extracted<RegistrationFields> {
-  const name = pick(r, NAME_ALIASES);
+  const name = pickName(r);
   if (!name) {
     return {
       ok: false,
@@ -247,7 +261,19 @@ export interface WaiverFields {
  */
 export function extractWaiver(r: ResponseMap): WaiverFields {
   return {
-    name: pick(r, NAME_ALIASES),
+    name: pickName(r),
     email: normalizeEmail(pick(r, EMAIL_ALIASES)),
   };
+}
+
+/**
+ * Whether two submitted names are the same person's, as far as a
+ * registration's email key goes: trimmed, inner whitespace collapsed, case
+ * ignored. A different name on an email already registered is most likely a
+ * second person sharing the address (a couple, a parent and child), not an
+ * edit — see email_shared in ./review.
+ */
+export function sameName(a: string, b: string): boolean {
+  const norm = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
+  return norm(a) === norm(b);
 }

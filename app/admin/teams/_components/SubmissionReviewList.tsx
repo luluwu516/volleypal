@@ -7,12 +7,7 @@ import { formatInTimeZone } from "date-fns-tz";
 import type { FormSubmission } from "@/lib/db/types";
 import { Button } from "@/components/ui/button";
 import { ReplaceRosterDialog, type ReplacePreview } from "./ReplaceRosterDialog";
-import {
-  EMAIL_ALIASES,
-  NAME_ALIASES,
-  normalizeResponses,
-  pick,
-} from "@/lib/forms/parse";
+import { EMAIL_ALIASES, normalizeResponses, pick, pickName } from "@/lib/forms/parse";
 import {
   FORCEABLE_REASONS,
   FORM_TYPE_LABEL,
@@ -101,7 +96,7 @@ function SubmissionRow({
   const captainName = isTeam ? pick(responses, ["隊長姓名"]) : null;
   const name = isTeam
     ? teamName && `${teamName}${captainName ? `（隊長 ${captainName}）` : ""}`
-    : pick(responses, NAME_ALIASES);
+    : pickName(responses);
   const email = isTeam ? pick(responses, ["隊長 email", "隊長email"]) : pick(responses, EMAIL_ALIASES);
   const reason = sub.review_reason ?? "stuck";
   const isIgnored = sub.status === "ignored";
@@ -245,9 +240,11 @@ function SubmissionRow({
               >
                 {reason === "possible_duplicate"
                   ? "仍要新增"
-                  : reason === "duplicate_team"
-                    ? "以新名單取代"
-                    : "重新套用"}
+                  : reason === "email_shared"
+                    ? "照樣更新"
+                    : reason === "duplicate_team"
+                      ? "以新名單取代"
+                      : "重新套用"}
               </Button>
             )}
             <Button
