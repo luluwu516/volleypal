@@ -25,12 +25,10 @@ export function PublishTimePicker({
   tournamentId,
   initialIso,
   matchDayDate,
-  disabled = false,
 }: {
   tournamentId: string;
   initialIso: string | null;
   matchDayDate: string | null; // "YYYY-MM-DD" from Postgres date column
-  disabled?: boolean;
 }) {
   const router = useRouter();
   const [value, setValue] = useState<string>(toDatetimeLocal(initialIso));
@@ -104,11 +102,11 @@ export function PublishTimePicker({
           className="flex-1 min-w-0 rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
           value={value}
           onChange={(e) => setValue(e.target.value)}
-          disabled={disabled || busy}
+          disabled={busy}
         />
         <Button
           size="sm"
-          disabled={disabled || busy || !dirty}
+          disabled={busy || !dirty}
           onClick={() => void save(fromDatetimeLocal(value))}
         >
           儲存
@@ -119,7 +117,7 @@ export function PublishTimePicker({
           <Button
             size="sm"
             variant="outline"
-            disabled={disabled || busy}
+            disabled={busy}
             onClick={setMatchDay7am}
           >
             比賽當天 07:00
@@ -128,7 +126,7 @@ export function PublishTimePicker({
         <Button
           size="sm"
           variant="outline"
-          disabled={disabled || busy}
+          disabled={busy}
           onClick={setNow}
         >
           立刻公開
@@ -137,7 +135,7 @@ export function PublishTimePicker({
           <Button
             size="sm"
             variant="outline"
-            disabled={disabled || busy}
+            disabled={busy}
             onClick={clear}
           >
             取消公開

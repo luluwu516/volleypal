@@ -23,14 +23,12 @@ export function TeamReviewBoard({
   members,
   settings,
   numGroups,
-  disabled,
 }: {
   teams: Team[];
   registrations: Registration[];
   members: { team_id: string; registration_id: string }[];
   settings: ReviewSettings;
   numGroups: number;
-  disabled: boolean;
 }) {
   const { signedAt } = useWaiverStore();
   const regById = new Map(registrations.map((r) => [r.id, r]));
@@ -80,7 +78,6 @@ export function TeamReviewBoard({
       t={t}
       all={all}
       settings={settings}
-      disabled={disabled}
     />
   );
 
@@ -156,7 +153,6 @@ export function TeamReviewBoard({
           key={confirmedTeams.map((t) => t.team.id).join(",")}
           teams={confirmedTeams.map((t) => t.team)}
           numGroups={numGroups}
-          disabled={disabled}
         />
       )}
     </div>
@@ -171,15 +167,17 @@ export function TeamReviewBoard({
 function SeedOrder({
   teams,
   numGroups,
-  disabled,
 }: {
   teams: Team[];
   numGroups: number;
-  disabled: boolean;
 }) {
   const router = useRouter();
-  const [, startTransition] = useTransition();
+  // `pending` covers the refresh after a save: until the new order is back,
+  // `ids` is the old one, and a move computed from it would silently undo
+  // the save that just went through (the server only checks the set).
+  const [pending, startTransition] = useTransition();
   const [busy, setBusy] = useState(false);
+  const blocked = busy || pending;
   const ids = teams.map((t) => t.id);
   const nameOf = new Map(teams.map((t) => [t.id, t.name]));
   const countIssue = scheduleTeamCountIssue(teams.length, numGroups);
@@ -218,7 +216,7 @@ function SeedOrder({
         <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
           分組順序
         </h2>
-        <Button size="sm" variant="outline" onClick={() => save("draw", ids)} disabled={disabled || busy}>
+        <Button size="sm" variant="outline" onClick={() => save("draw", ids)} disabled={blocked}>
           <Shuffle className="size-4" />
           隨機抽籤
         </Button>
@@ -237,7 +235,7 @@ function SeedOrder({
               className="size-7"
               aria-label="往上"
               onClick={() => move(i, -1)}
-              disabled={disabled || busy || i === 0}
+              disabled={blocked || i === 0}
             >
               <ArrowUp className="size-4" />
             </Button>
@@ -247,7 +245,7 @@ function SeedOrder({
               className="size-7"
               aria-label="往下"
               onClick={() => move(i, 1)}
-              disabled={disabled || busy || i === ids.length - 1}
+              disabled={blocked || i === ids.length - 1}
             >
               <ArrowDown className="size-4" />
             </Button>

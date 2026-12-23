@@ -37,17 +37,18 @@ export function TeamReviewCard({
   t,
   all,
   settings,
-  disabled,
 }: {
   t: ReviewTeam;
   all: ReviewTeam[];
   settings: ReviewSettings;
-  disabled: boolean;
 }) {
   const router = useRouter();
   const { signedAt } = useWaiverStore();
-  const [, startTransition] = useTransition();
-  const [busy, setBusy] = useState(false);
+  // Held until the refresh after an action lands: a second tap before then
+  // would send the old roster as `expected` and get a confusing 409.
+  const [pending, startTransition] = useTransition();
+  const [busyRequest, setBusy] = useState(false);
+  const busy = busyRequest || pending;
   const [showUnsigned, setShowUnsigned] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [newName, setNewName] = useState(t.team.name);
@@ -134,7 +135,7 @@ export function TeamReviewCard({
               type="button"
               aria-label="改隊名"
               onClick={() => setRenaming(true)}
-              disabled={disabled}
+              disabled={busy}
               className="shrink-0 text-muted-foreground hover:text-foreground disabled:opacity-50"
             >
               <Pencil className="size-3.5" />
@@ -189,7 +190,7 @@ export function TeamReviewCard({
               r={r}
               isCaptain={r.id === team.captain_registration_id}
               signed={Boolean(signedAt(r.id))}
-              disabled={disabled || busy}
+              disabled={busy}
               onCaptain={() => act({ action: "set_captain", registration_id: r.id }, `隊長改為 ${r.name}`)}
               onRemove={() => setRemoveTarget(r)}
             />
@@ -211,7 +212,7 @@ export function TeamReviewCard({
             size="sm"
             variant="outline"
             onClick={() => setAdding(true)}
-            disabled={disabled || busy || full}
+            disabled={busy || full}
             className="self-start"
           >
             <Plus className="size-4" />
@@ -225,7 +226,7 @@ export function TeamReviewCard({
               size="sm"
               variant="outline"
               onClick={() => act({ action: "unconfirm" }, `已取消確認「${team.name}」`)}
-              disabled={disabled || busy}
+              disabled={busy}
             >
               <Undo2 className="size-4" />
               取消確認
@@ -237,7 +238,7 @@ export function TeamReviewCard({
                 onClick={() =>
                   act({ action: "confirm" }, `已確認「${team.name}」，${roster.length} 人進入正式名單`)
                 }
-                disabled={disabled || busy || blocked !== null}
+                disabled={busy || blocked !== null}
               >
                 <Check className="size-4" />
                 確認付款
@@ -249,7 +250,7 @@ export function TeamReviewCard({
             size="sm"
             variant="ghost"
             onClick={() => setWithdrawOpen(true)}
-            disabled={disabled || busy}
+            disabled={busy}
             className="self-end h-7 text-xs text-muted-foreground hover:text-red-300"
           >
             <Trash2 className="size-3.5" />

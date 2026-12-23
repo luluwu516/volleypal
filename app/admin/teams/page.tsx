@@ -15,7 +15,6 @@ import { TeamsBoard } from "./_components/TeamsBoard";
 import { UnassignedPlayers } from "./_components/UnassignedPlayers";
 import { SkillStoreProvider } from "./_components/SkillStore";
 import { clampTeamCount } from "@/lib/tournamentFormat";
-import { LockedBanner } from "@/components/LockedBanner";
 import { EmptyState } from "@/components/EmptyState";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { requireAdminPage } from "@/lib/auth/getSession";
@@ -32,7 +31,9 @@ export default async function TeamsPage() {
   // Let DB errors bubble to error.tsx (with retry). null → not-yet-created,
   // show the shared empty state with a nudge toward settings.
   const tournament = await getCurrentTournament();
-  const sess = await requireAdminPage();
+  // Locked (referee mode) never gets here: requireAdminPage() sends it to
+  // /admin/score, so nothing below needs a locked state.
+  await requireAdminPage();
   if (!tournament) {
     return (
       <div className="flex flex-col gap-4">
@@ -46,7 +47,6 @@ export default async function TeamsPage() {
       </div>
     );
   }
-  const locked = Boolean(sess.locked);
 
   const db = supabaseAdmin();
   const [teams, registrations, waiversRes, adminsRes, reviewRes] = await Promise.all([
@@ -101,7 +101,6 @@ export default async function TeamsPage() {
     );
     return (
       <div className="flex flex-col gap-4">
-        {locked && <LockedBanner />}
         <header>
           <h1 className="text-xl font-bold">隊伍審核</h1>
           <p className="text-xs text-muted-foreground">
@@ -116,7 +115,6 @@ export default async function TeamsPage() {
           tournamentId={tournament.id}
           initialIso={tournament.teams_public_at}
           matchDayDate={tournament.match_day_date}
-          disabled={locked}
         />
         <WaiverStoreProvider waivers={waivers} adminNames={adminNames}>
           <SubmissionReviewList open={reviewOpen} ignored={reviewIgnored} />
@@ -137,7 +135,6 @@ export default async function TeamsPage() {
               maxForeign: tournament.max_non_taiwanese,
             }}
             numGroups={tournament.num_groups}
-            disabled={locked}
           />
         </WaiverStoreProvider>
       </div>
@@ -158,7 +155,6 @@ export default async function TeamsPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      {locked && <LockedBanner />}
       <header>
         <h1 className="text-xl font-bold">分隊</h1>
         <p className="text-xs text-muted-foreground">
@@ -174,7 +170,6 @@ export default async function TeamsPage() {
         tournamentId={tournament.id}
         initialIso={tournament.teams_public_at}
         matchDayDate={tournament.match_day_date}
-        disabled={locked}
       />
 
       <ActiveRosterHeader
@@ -213,7 +208,6 @@ export default async function TeamsPage() {
                 registrations={registrations}
                 initialMembers={members ?? []}
                 strategy={tournament.grouping_strategy}
-                disabled={locked}
               />
             </section>
           )}
@@ -222,7 +216,6 @@ export default async function TeamsPage() {
             players={unassigned}
             teams={teams}
             members={members ?? []}
-            disabled={locked}
           />
 
           <SubmissionReviewList open={reviewOpen} ignored={reviewIgnored} />
@@ -233,7 +226,7 @@ export default async function TeamsPage() {
             registrations={registrations}
           />
 
-          <RegistrationTabs registrations={registrations} disabled={locked} />
+          <RegistrationTabs registrations={registrations} />
         </SkillStoreProvider>
       </WaiverStoreProvider>
 
@@ -247,7 +240,6 @@ export default async function TeamsPage() {
           strategy={tournament.grouping_strategy}
           teamCount={numTeams}
           teamsPublicAt={tournament.teams_public_at}
-          disabled={locked}
         />
         {!canGenerate && (
           <p className="text-xs text-amber-400 text-center">
@@ -258,7 +250,6 @@ export default async function TeamsPage() {
           <CancelTeamsButton
             tournamentId={tournament.id}
             teamCount={teams.length}
-            disabled={locked}
           />
         )}
       </section>
