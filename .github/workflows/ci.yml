@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [main]
 
+# The checks only read the code. Anything that later tries to write to the
+# repo from CI (a new step, a compromised action) gets refused.
+permissions:
+  contents: read
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -34,4 +39,11 @@ jobs:
           FORM_WEBHOOK_SHARED_SECRET: "placeholder8"
         run: npm run build
       - name: Test
+        run: npm test
+      # Again in a zone ahead of UTC. Vercel and this runner are UTC, so a
+      # date parsed in local time (new Date("1990/06/15")) passes here and
+      # shifts a day elsewhere; a parseBirthday bug hid exactly like that.
+      - name: Test (Asia/Taipei)
+        env:
+          TZ: Asia/Taipei
         run: npm test
