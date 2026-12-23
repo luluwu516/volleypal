@@ -4,7 +4,7 @@ import type {
   Team,
   Match,
   MatchSet,
-  Announcement,
+  AnnouncementItem,
   Registration,
 } from "./types";
 
@@ -58,19 +58,20 @@ export async function listMatchSets(matchIds: string[]): Promise<MatchSet[]> {
   return (data ?? []) as MatchSet[];
 }
 
-export async function listAnnouncements(
-  tournamentId: string,
-): Promise<Announcement[]> {
-  const db = supabaseAdmin();
-  const { data, error } = await db
+/**
+ * Announcements not yet expired, newest first. No tournament filter: a
+ * database holds one tournament (D1), and the public poll calls this every
+ * few seconds per phone, so it skips the tournament lookup and the
+ * tournament_id column.
+ */
+export async function listAnnouncements(): Promise<AnnouncementItem[]> {
+  const { data, error } = await supabaseAdmin()
     .from("announcements")
-    .select("*")
-    .eq("tournament_id", tournamentId)
+    .select("id, body, level, source, created_at, expires_at")
+    .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
     .order("created_at", { ascending: false });
   if (error) throw error;
-  return ((data ?? []) as Announcement[]).filter(
-    (a) => !a.expires_at || new Date(a.expires_at) > new Date(),
-  );
+  return (data ?? []) as AnnouncementItem[];
 }
 
 export async function listRegistrations(

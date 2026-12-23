@@ -95,7 +95,7 @@ app/
     auth/**              pin 登入、lock / unlock、logout
     form-webhook/        Google 表單進件
     emergency-broadcast/ 球員端緊急廣播（公開、多層限流）
-    scores, live-status, announcements, health, report-error
+    scores, announcements, health, report-error
 components/
   ui/                    shadcn 基礎元件
   admin/                 後台共用（ScheduleList、PinConfirmDialog、RefereePicker…）
@@ -166,6 +166,11 @@ public/sw.js, manifest.webmanifest, offline.html   PWA
   - **猜 PIN 的全站上限**：登入（`/api/auth/pin`）和解鎖（`/api/auth/unlock`）除了每個 IP 每分鐘 5 次，還共用一個全站上限 `pin-guess:all`，**每小時 100 次**（`tryPinGuessBudget()`）。代價：有人故意用光它時，所有主辦最多一小時無法登入
   - 錯誤回報（`/api/report-error`）：每個 IP 每分鐘 10 次，加上全站每小時 20 次，避免灌爆告警信的額度
 - **緊急廣播只在比賽日當天開放**（依 `NEXT_PUBLIC_APP_TZ` 判斷今天是不是 `match_day_date`，[lib/matchDay.ts](lib/matchDay.ts)）。沒填比賽日時一律不開放。其他日子球員端不顯示按鈕，API 也回 403。比賽日當天可以用設定頁的「開放球員緊急廣播」關掉。每個 IP 每 10 分鐘最多 5 則（場館 WiFi 下大家共用同一個 IP），全站每 30 分鐘超過 3 則後降級成一般公告
+- **公開輪詢與免費額度**：Vercel Hobby（每月 100 萬次函式呼叫、100 萬次 CDN 請求，快取命中也算）和 Supabase Free（每月 5GB egress）都以月計，比賽日一天的輪詢就可能用完。所以：
+  - 公告每 10 秒輪詢一次（`/api/announcements`，同一個回應帶 `hasLive` 給底部選單的「進行中」紅點，底部選單不另外輪詢）；`/live` 的即時比分每 5 秒（`/api/scores`，失敗時退避到最多 60 秒）
+  - 兩個端點成功時回 `Cache-Control: public, s-maxage=3`：Vercel CDN 3 秒內把同一份給所有手機，資料庫每 3 秒最多被查一次。錯誤回應不快取。**這兩個回應不能含任何依使用者而不同、或不公開的資料**（`/api/scores` 只回 tournament 的 `num_courts` 和 `group_stage_time_limit_min`，隊伍只回 id 和名稱），也不能讀寫 cookie
+  - 頁面在背景時（鎖螢幕、切到別的 App）不輪詢，回到前景立刻抓一次（[lib/pollWhileVisible.ts](lib/pollWhileVisible.ts)）
+  - 所以緊急廣播最慢約 13 秒送到所有開著的頁面（10 秒輪詢 + 3 秒快取，主辦接受）
 - 新增 admin 在後台「管理員與 PIN」操作。`node scripts/hash-pin.mjs <pin> <name>` 只在沒有任何人能登入時使用（例如全新的資料庫），把輸出的 INSERT 貼到 SQL editor。
 
 ---
@@ -501,7 +506,7 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
   - 檢查順序：表單格式 → 同一隊 → email 在別隊 → 寫入 → 人數
 - **模式不符**：個人模式的部署收到隊伍報名、或反過來，都列為 `wrong_form_for_mode`，不寫入
 - **個人模式的流程不碰隊伍模式**：一鍵分隊、取消分隊、個人確認、退回候補、在隊伍間移動球員，這些 API 在隊伍模式回 409（[lib/auth/individualModeOnly.ts](lib/auth/individualModeOnly.ts)）。`/admin/teams` 在隊伍模式是「隊伍審核」，見下一段
-- **設定頁**：報名方式、每隊人數上下限（隊伍模式才顯示），隊伍模式下隱藏分隊策略。報名方式的鎖定看兩件事（[lib/registrationMode.ts](lib/registrationMode.ts) 的 `registrationModeLocked()`，回傳鎖住的原因或 null）：已有任何 registrations 或 teams（`hasRegistrationsOrTeams()`，含候補和未確認的），或已到 `registration_opens_at`。兩者都沒有才能切換；開始新一屆清空報名時也會清掉開始時間，所以兩個都會解開。設定頁在欄位下方顯示原因。PATCH route 只在「真的改變」時（表單每次儲存都會送目前的模式）才查一次 registrations 和 teams 的數量，用資料庫的值再擋一次，回 409 和同一句原因。下限大於上限時回 400
+- **設定頁**：報名方式、每隊人數上下限（隊伍模式才顯示），隊伍模式下隱藏分隊策略。報名方式的鎖定看兩件事（[lib/registrationMode.ts](lib/registrationMode.ts) 的 `registrationModeLocked()`，回傳鎖住的原因或 null）：已有任何 registrations 或 teams（`hasRegistrationsOrTeams()`，含候補和未確認的），或已到 `registration_opens_at`。兩者都沒有才能切換；開始新一屆清空報名時也會清掉開始時間，所以兩個都會解開。設定頁在欄位下方顯示原因。PATCH route 只在「真的改變」時才查一次 registrations 和 teams 的數量，用資料庫的值再擋一次，回 409 和同一句原因。下限大於上限時回 400
 - **隊伍模式的外籍名額**：確認隊伍時檢查，規則是 [lib/foreignQuota.ts](lib/foreignQuota.ts) 的 `teamConfirmForeignIssue()`：`tournament` 範圍 = 已確認隊伍的非台灣人 + 這隊的非台灣人 ≤ 上限，這隊沒有非台灣人時一律不擋；`team` 範圍 = 這隊的非台灣人 ≤ 上限
 
 **D7 隊伍審核已實作**：
@@ -649,7 +654,7 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 - 設定預設保留；可另外勾選清空「場地與餐廳資訊」「規則與表單連結（含回應試算表 ID）」。賽事名稱、賽制、場地數、比賽時間一律保留，之後在設定頁修改
 - 「保留 admins」的另一個選項是「停用其他管理員」（停用而非刪除，同 D18），執行者自己一定保留
 - 一律清空：報名開始 / 截止、比賽日，以及**隊伍公開時間**（去年的時間已經過了，不清掉的話新的隊伍一產生就會公開）
-- 「強制重新填寫」的做法：設定頁新增獨立儲存的「日期」區塊（[SeasonDatesForm.tsx](app/admin/settings/_components/SeasonDatesForm.tsx)），有空白時顯示琥珀色提醒。不阻擋其他操作。獨立儲存是因為現有的大表單還會送 v1 的 `skip_*` 欄位
+- 「強制重新填寫」的做法：設定頁新增獨立儲存的「日期」區塊（[SeasonDatesForm.tsx](app/admin/settings/_components/SeasonDatesForm.tsx)），有空白時顯示琥珀色提醒。不阻擋其他操作。日期分開儲存，是因為開始新一屆會清空它們，主辦接下來就是要填這幾個
 - 確認方式：自己的 PIN + 輸入賽事名稱（去頭尾空白、連續空白視為一個）。請求帶「頁面上看到的年份」，RPC 鎖住 tournament 列後比對，重複送出或兩位主辦同時執行時，後到的回 409，不會加兩年
 
 **D18. Admin 管理。**
@@ -684,7 +689,7 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 - 規則只有一條：每級從每組取 4/G 個名次；2 組且組內隊數為奇數時，最後剩下的一個名次組成 2 隊的級別
 - v1 的 `tournamentShape()` / `FormatSettings` / `TournamentShape` 已刪除（D20 那一步）。`formatOfTournament(row)` 從 tournaments 列推導，設定無效時回 null，給頁面用
 - `teamCountOptions` / `isValidTeamCount` / `clampTeamCount` / `maxConcurrentMatches` / `refereeCoverage` 多了 `numGroups` 參數（預設 2）。`minSlotCount(format, courts)` 已支援 G 組
-- **設定頁**：分組（2 / 4 組）可選，隊伍數選項跟著變（換組數時自動改成最接近、能平均分組的隊數）；每級一列「進行」「季軍戰」勾選（金級固定進行，2 隊的級別沒有季軍戰）。`tier_options` 只存和預設不同的項目。PATCH `/api/admin/tournament/[id]` 會用 `isValidTeamCount()` 檢查隊伍數能不能平均分組（沒送的那一半讀資料庫的值），不合格回 400
+- **設定頁**：分組（2 / 4 組）可選，隊伍數選項跟著變（換組數時自動改成最接近、能平均分組的隊數）；每級一列「進行」「季軍戰」勾選（金級固定進行，2 隊的級別沒有季軍戰）。`tier_options` 只存和預設不同的項目。PATCH `/api/admin/tournament/[id]` 會用 `isValidTeamCount()` 檢查隊伍數能不能平均分組（沒送的那一半讀資料庫的值），不合格回 400。跨欄位規則（人數上下限、分組、外籍名額、報名開始早於截止）都在 [lib/tournamentSettings.ts](lib/tournamentSettings.ts) 的 `settingsIssue()`（`tests/tournamentSettings.test.ts`）。**大表單只送出改過的欄位**（和頁面載入時的值比較）：舊畫面儲存時不會把別人剛改的值（例如關掉的「開放球員緊急廣播」、產生賽程時寫入的 `num_teams`）蓋回去
 - **預估結束時間**（D11）：`estimateDayEnd(format, courts, duration, startTime)` = 開打時間 + `minSlotCount` × 每場長度，不計休息。超過 `LATE_FINISH_MIN`（18:00）時整塊變琥珀色並提示怎麼縮短。用尚未儲存的值即時計算
 - **開打時間**：新增 `tournaments.day_starts_at time`（null = 09:00，主辦決定加在設定頁並存進資料庫）。產生賽程的預設開始時間 = 比賽日 + 開打時間。開始新一屆時保留
 
@@ -775,8 +780,8 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 **D25 已實作**：
 - **色盤**在 [lib/theme.ts](lib/theme.ts)：橘（預設，目前的顏色）、綠、青綠、天藍、藍、靛藍、紫、粉紅，共 8 色（2026-12 主辦選定）。刻意不放琥珀 / 黃（警告、金級）和紅（刪除、錯誤）。每色有 4 個色階（按鈕、漸層起點、漸層終點、小字強調），`tests/theme.test.ts` 檢查每個色階在背景和卡片上的對比都 ≥ 4.5:1，按鈕上的深色字也是
 - **主題色**存在 `tournaments.theme_color`（色盤的 key，資料庫 CHECK 只接受這 8 個）。根 layout 把 `themeStyle()` 的 CSS 變數（`--primary`、`--ring`、`--brand-strong`、`--brand-to`、`--brand-soft`）寫在 `<html>` 的 inline style，`generateViewport()` 把 `theme-color` 換成主題色。主題色相關的 class 一律用這些變數（`bg-primary`、`text-brand-soft`、`from-brand-strong to-brand-to`…），**不要再寫死 `orange-*`**。銅級標示的橘色不是主題色，維持不變；`global-error.tsx` 讀不到資料庫，維持橘色
-- **logo 另外存一張表 `tournament_logos`**（2026-12 決定，不放在 tournaments）：tournaments 每次都用 `select *` 讀，連每支手機每 5 秒一次的公告輪詢也是，270KB 的欄位放在那裡會讓資料庫流量爆掉。內容存 base64，跟著備份匯出、匯入。RLS 開啟、沒有 policy
-- **顯示**：頁面用 `/api/logo?v=<updated_at 毫秒>`（`getLogoSrc()` 只讀 `updated_at`）。同網域，CSP 的 `img-src 'self'` 本來就允許，`proxy.ts` 沒有改。`v` 是目前版本時，瀏覽器和 Vercel CDN 都快取一年（`s-maxage`；換 logo 就換網址），其他情況要重新驗證；回應帶 `nosniff` 和 `sandbox` CSP。沒上傳 logo 時用 VolleyPal 的 `/logo.png`
+- **logo 另外存一張表 `tournament_logos`**（2026-12 決定，不放在 tournaments）：tournaments 在頁面和 API 裡大多用 `select *` 讀，270KB 的欄位放在那裡會讓資料庫流量爆掉。內容存 base64，跟著備份匯出、匯入。RLS 開啟、沒有 policy
+- **顯示**：頁面用 `/api/logo?v=<updated_at 毫秒>`（`getLogoSrc()` 只讀 `updated_at`）。同網域，CSP 的 `img-src 'self'` 本來就允許，`proxy.ts` 沒有改。`v` 是目前版本時才讀圖片，瀏覽器和 Vercel CDN 都快取一年（`s-maxage`；換 logo 就換網址）；其他 `v`（舊網址、沒帶、亂填）只讀 `updated_at`，回 307 轉到目前版本的網址，轉址本身不快取，所以用亂填的 `v` 不能讓每次請求都從資料庫讀整張圖；回應帶 `nosniff` 和 `sandbox` CSP。沒上傳 logo 時用 VolleyPal 的 `/logo.png`
 - **上傳**：`POST /api/admin/logo`（multipart 的 `file`）/ `DELETE` 移除，`requireUnlockedAdmin()`，不需要 PIN（重新上傳就能復原）。檔案類型**看檔案開頭的位元組**（[lib/logo.ts](lib/logo.ts) 的 `sniffImage()`），不看檔名和瀏覽器送的類型，所以改名成 .png 的 SVG 會被擋。超過 200KB 回 413
 - **標題列**（[AppHeader.tsx](components/nav/AppHeader.tsx)，2026-12 決定）：首頁是 logo + 盃賽名稱；其他頁面是 logo + 兩行（上面小字盃賽名稱、下面原本的頁面標題或返回連結），返回頁面整塊都是返回連結。首頁 Hero 有盃賽 logo 就用它，名稱的漸層跟著主題色
 - **設定頁**：「主題色和 logo」卡片（[BrandingForm.tsx](app/admin/settings/_components/BrandingForm.tsx)），點色塊立即儲存；logo 可上傳、更換、移除（移除要按兩次確認）

@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Home, Trophy, Tv, Settings, Lock } from "lucide-react";
@@ -9,32 +8,7 @@ import {
   EmergencyBroadcastButton,
   type EmergencyBroadcastConfig,
 } from "@/components/EmergencyBroadcastButton";
-
-const LIVE_POLL_MS = 15_000;
-
-function useHasLiveMatch() {
-  const [hasLive, setHasLive] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    const fetchOnce = async () => {
-      try {
-        const res = await fetch("/api/live-status", { cache: "no-store" });
-        if (!res.ok) return;
-        const j = (await res.json()) as { hasLive?: boolean };
-        if (alive) setHasLive(Boolean(j.hasLive));
-      } catch {
-        // network blip — keep last-known value
-      }
-    };
-    fetchOnce();
-    const id = setInterval(fetchOnce, LIVE_POLL_MS);
-    return () => {
-      alive = false;
-      clearInterval(id);
-    };
-  }, []);
-  return hasLive;
-}
+import { useAnnouncements } from "@/components/AnnouncementsProvider";
 
 export interface BottomNavProps {
   isAdmin?: boolean;
@@ -76,7 +50,8 @@ export function BottomNav({
   emergency = null,
 }: BottomNavProps) {
   const pathname = usePathname() || "/";
-  const hasLive = useHasLiveMatch();
+  // From the announcements poll, which already runs on every page.
+  const { hasLive } = useAnnouncements();
   const adminTab = locked
     ? {
         href: lockedMatchId ? `/admin/score/${lockedMatchId}` : "/admin/score",
