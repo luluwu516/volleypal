@@ -39,9 +39,9 @@ import {
  * off but leaves already-published broadcasts alone. Turning it off in the
  * middle of an incident does not retroactively silence.
  *
- * The composed body always carries the `🆘 球員廣播:` prefix so the display
- * layer (banner, modal, admin history) can distinguish player-authored
- * announcements even when only reading `body`.
+ * The composed body always starts with `🆘 球員廣播:`, so a reader sees at a
+ * glance that a player sent it. The UI tells player broadcasts apart by the
+ * row's `source = 'player'`, not by this text.
  */
 
 // Free-text fields need a sane cap and stripped control chars — anonymous

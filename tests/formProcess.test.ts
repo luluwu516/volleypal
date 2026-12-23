@@ -206,7 +206,7 @@ describe("processSubmission: edits of one Google response", () => {
 
   it("another response with the same email and another name is still email_shared", async () => {
     const tables: Record<string, Row[]> = {
-      // RESP-A vs RESPXA: equal under LIKE's `_` wildcard, but not the same response.
+      // A different response that registered this email first.
       form_submissions: submissions(["sub-0", "2_RESP-A:1000"], ["sub-1", "2_RESPXA:2000"]),
       registrations: [{ id: "reg-a", tournament_id: T, submission_id: "sub-0", name: "Wang Xiaoming", email: "w@example.com" }],
       waivers: [],
@@ -233,13 +233,22 @@ describe("processSubmission: edits of one Google response", () => {
 
   it("an edited waiver archives the earlier, unmatched version of the same response", async () => {
     const tables: Record<string, Row[]> = {
-      form_submissions: submissions(["w-0", "2_W_A:1000"], ["w-x", "2_W_B:1000"], ["w-1", "2_W_A:2000"]),
+      form_submissions: submissions(
+        ["w-0", "2_W_A:1000"],
+        ["w-x", "2_W_B:1000"],
+        // Another response whose id differs from 2_W_A only where 2_W_A has a
+        // `_`: LIKE '2_W_A:%' matches it (checked in Postgres), so only the
+        // exact re-check keeps it out.
+        ["w-y", "2xW_A:1000"],
+        ["w-1", "2_W_A:2000"],
+      ),
       registrations: [{ id: "reg-a", tournament_id: T, name: "Wang Xiaoming", email: "w@example.com" }],
       waivers: [
         // The typo'd first version: unmatched.
         { id: "old", tournament_id: T, submission_id: "w-0", email: "w@exmaple.com", registration_id: null, archived_at: null },
         // Somebody else's unmatched waiver: untouched.
         { id: "other", tournament_id: T, submission_id: "w-x", email: "x@example.com", registration_id: null, archived_at: null },
+        { id: "lookalike", tournament_id: T, submission_id: "w-y", email: "y@example.com", registration_id: null, archived_at: null },
       ],
     };
     const out = await processSubmission(fakeDb(tables), sub("w-1", waiverForm("w@example.com"), "2_W_A:2000", "waiver"), ctx);
@@ -248,6 +257,7 @@ describe("processSubmission: edits of one Google response", () => {
     const byId = Object.fromEntries(tables.waivers.map((w) => [w.id, w]));
     expect(byId.old.archived_at).not.toBeNull();
     expect(byId.other.archived_at).toBeNull();
+    expect(byId.lookalike.archived_at).toBeNull();
     const fresh = tables.waivers.find((w) => w.submission_id === "w-1")!;
     expect(fresh.registration_id).toBe("reg-a");
     expect(fresh.archived_at ?? null).toBeNull();
