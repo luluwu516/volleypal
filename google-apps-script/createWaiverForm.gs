@@ -141,19 +141,27 @@ function onFormSubmit(e) {
 
   var lastErr = null;
   for (var attempt = 0; attempt < 3; attempt++) {
+    var code = 0;
     try {
       var res = UrlFetchApp.fetch(url, options);
-      var code = res.getResponseCode();
+      code = res.getResponseCode();
       if (code >= 200 && code < 300) return;
       lastErr = 'HTTP ' + code + ': ' + res.getContentText();
     } catch (err) {
       lastErr = String(err);
     }
-    Utilities.sleep(1000 * (attempt + 1));
+    // 401 = SHARED_SECRET doesn't match the server's: retrying can't help.
+    if (code === 401) break;
+    if (attempt < 2) Utilities.sleep(1000 * (attempt + 1));
   }
-  Logger.log('waiver-webhook failed after 3 attempts: ' + lastErr);
+  Logger.log('waiver-webhook failed: ' + lastErr);
   Logger.log('payload was: ' + JSON.stringify(payload));
   logError_(payload, lastErr);
+  // Fail the execution, so Google emails the trigger's owner (see README:
+  // failure notifications). Returning quietly left a broken trigger
+  // unnoticed for weeks in 2026. The response is still in the Sheet;
+  // reconciliation finds it.
+  throw new Error('VolleyPal webhook failed: ' + lastErr);
 }
 
 function testOnFormSubmit() {
@@ -213,13 +221,14 @@ function getResponsesSheet_() {
   return null;
 }
 
-// Google's ID for this response. The webhook stores every submission and
-// uses this to recognise a retry of one it already has, so the 3-attempt
-// retry loop above can never create duplicates. Null for the mocked
-// testOnFormSubmit event and for spreadsheet-bound triggers.
+// This response's key: Google's response ID + ':' + its submission time in
+// ms. The webhook stores every submission once per key, so the retry loop
+// above can never create duplicates. The time is part of it because an
+// edited response keeps its ID: with the ID alone, an edit would look like
+// a retry and be dropped. Null for the mocked testOnFormSubmit event.
 function responseId_(e) {
   if (e && e.response && typeof e.response.getId === 'function') {
-    return e.response.getId();
+    return e.response.getId() + ':' + e.response.getTimestamp().getTime();
   }
   return null;
 }
