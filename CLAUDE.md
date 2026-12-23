@@ -158,7 +158,7 @@ public/sw.js, manifest.webmanifest, offline.html   PWA
   - 同一個檔案裡的 `requireUnlockedAdmin()`（一般寫入）、`requireAdminSession()`（只要登入）把上面的檢查包成函式，失敗時**拋出** `Response`（401 / 403）。Route handler 不會自動處理拋出的 `Response`，所以新 route 使用時要接住並回傳它：`try { sess = await requireUnlockedAdmin(); } catch (e) { if (e instanceof Response) return e; throw e; }`。[lib/auth/guard.ts](lib/auth/guard.ts) 的 `unlockedAdminOr()` 把這段包好了，回傳 `{ sess }` 或要回傳的 `{ response }`（D9 的 route 用它；隊伍審核的 route 是直接寫 try/catch）
 - **PIN 二次確認**（`PinConfirmDialog` + 後端再驗 PIN + rate limit）用在不可逆或影響大的操作：重新分隊（已有隊伍時）、重新產生賽程（已有賽程時）、刪除未配對 waiver、匯入備份，以及 v2 的隊伍報名「以新名單取代」（會刪除被移除隊員的報名）和「刪除隊伍」（會刪除全隊的報名）。新增這類操作時沿用同樣模式。**可以復原的操作不需要 PIN。**
 - **登入只輸入 PIN，沒有帳號名稱**：[lib/auth/pin.ts](lib/auth/pin.ts) 拿 PIN 逐一和每位 admin 的 hash 比對，第一個相符的就是登入者。所以 PIN 本身就是身分，**PIN 不得重複**。
-- **RLS**：anon key 只能讀 tournaments（不含回應試算表 ID 和 `tie_orders`，用欄位權限藏起來；authenticated 也一樣）/ matches / match_sets / announcements；teams / team_members 要到 `teams_public_at` 才能讀；registrations（個資）、admins、score_edits 完全不開放。所有寫入都走 API route + service role。
+- **RLS**：anon key 只能讀 tournaments（不含回應試算表 ID 和 `tie_orders`，用欄位權限藏起來；authenticated 也一樣）/ matches / match_sets / announcements；teams / team_members 要到 `teams_public_at` 才能讀，隊伍模式只限已確認的隊伍（`0003`）；registrations（個資）、admins、score_edits 完全不開放。所有寫入都走 API route + service role。
 - **Session 從登入算起 24 小時過期**（一個比賽日）。`getAdminSession()` 看 session 裡的 `loggedInAt`：超過 24 小時或沒有這個值，就和已停用的 admin 一樣當成未登入（`sessionExpired()`，[lib/auth/session.ts](lib/auth/session.ts)）。只靠 cookie 的期限不夠：iron-session 每次 `save()`（例如進入裁判模式）都會重新發一個新期限的 cookie，加密內容本身也有自己的有效期限。同一處也會檢查 admin 是否已停用，停用立即失效（D18）。改 PIN 不會讓其他手機登出；要讓某支手機立刻失效，只能停用那位 admin
 - **後台頁面**一律呼叫 `requireAdminPage()`：未登入就導到登入頁；**鎖定（裁判模式）時導到 `/admin/score`**，只有兩個計分頁（`/admin/score`、`/admin/score/[matchId]`）傳 `{ allowLocked: true }`。理由：鎖定的手機在球員手上，其他後台頁面有報名者的 email 和電話。解鎖的入口（`LockedBanner`）在計分頁上
 - **登入後的 `next`** 只接受站內路徑（[lib/auth/safeNext.ts](lib/auth/safeNext.ts)），其他一律回 `/admin`，避免有人用登入連結把剛登入的主辦導到假網站
@@ -178,6 +178,7 @@ Migration 在 [supabase/migrations/](supabase/migrations/)，用 `npm run migrat
 |---|---|
 | `0001_init.sql` | v2 基準：所有 enum、資料表、RLS、grant 和 RPC（v1 的 0001–0006 已整併進來並刪除） |
 | `0002_lock_down_rpcs.sql` | 撤銷 `bump_match_score`、`import_tournament_payload`、`try_rate_limit`、`purge_stale_rate_limits` 對 public / anon / authenticated 的執行權限（只有 service role 能用）；tournaments 的隱藏欄位（回應試算表 ID、`tie_orders`）對 authenticated 也藏起來，做法同 0001 對 anon |
+| `0003_public_teams_confirmed_only.sql` | 重建 teams / team_members 的公開讀取 policy：除了到 `teams_public_at`，隊伍模式還要 `confirmed_at is not null`（個人模式的隊伍沒有 `confirmed_at`，不受影響）。公開頁本來就只列已確認的隊伍，這是讓 anon key 直接查詢也一樣 |
 
 ### 主要資料表
 
