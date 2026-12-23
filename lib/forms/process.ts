@@ -27,6 +27,7 @@ import {
   teamSizeIssue,
   type ReplacementPlan,
 } from "./teamForm";
+import { googleResponseId } from "./envelope";
 
 export type Outcome =
   | { status: "applied"; detail: string }
@@ -39,6 +40,8 @@ export interface SubmissionToProcess {
   responses: unknown;
   submitted_at: string | null;
   received_at: string;
+  /** Apps Script's "<response id>:<submit ms>", a sheet-row key, or null. */
+  form_response_id?: string | null;
 }
 
 export interface ProcessContext {
@@ -261,17 +264,24 @@ async function processRegistration(
   if (f.email) {
     const { data: existing, error } = await db
       .from("registrations")
-      .select("id, name")
+      .select("id, name, submission_id")
       .eq("tournament_id", sub.tournament_id)
       .eq("email", f.email)
       .maybeSingle();
     if (error) throw error;
 
-    if (existing && ctx.overrides !== "email_shared" && !sameName(existing.name, f.name)) {
-      // Same email, different name: most likely two people sharing one
-      // address (a couple, a parent and child). Updating would silently turn
-      // the registered person into the new one, so an admin decides
-      // (2026-12 decision). 套用 = update anyway (it was a name change).
+    if (
+      existing &&
+      ctx.overrides !== "email_shared" &&
+      !sameName(existing.name, f.name) &&
+      !(await sameGoogleResponse(db, existing.submission_id, sub))
+    ) {
+      // Same email, different name, from another response: most likely two
+      // people sharing one address (a couple, a parent and child). Updating
+      // would silently turn the registered person into the new one, so an
+      // admin decides (2026-12 decision). 套用 = update anyway (it was a
+      // name change). An edit of the response that made the registration
+      // is the same person fixing their name, and just updates.
       return {
         status: "needs_review",
         reason: "email_shared",
@@ -389,12 +399,80 @@ async function processWaiver(
   });
   if (insErr) throw insErr;
 
+  const superseded = await archiveEarlierUnmatchedWaivers(db, sub, now);
+
   // Unmatched isn't a review item: it shows in the 未配對 waiver list, which
   // is where an admin places it.
   return {
     status: "applied",
-    detail: registrationId ? "依 email 配對到報名者" : "找不到對應報名，列入未配對 waiver",
+    detail:
+      (registrationId ? "依 email 配對到報名者" : "找不到對應報名，列入未配對 waiver") +
+      (superseded ? `；同一份回覆編輯前的 ${superseded} 份未配對 waiver 已自動忽略（可復原）` : ""),
   };
+}
+
+/**
+ * Stored submissions (other than `sub`) that came from the same Google
+ * response as `sub` — its earlier versions, before the respondent edited it.
+ * Matched on the exact response id: LIKE alone would treat the `_` that
+ * Google ids contain as a wildcard.
+ */
+async function earlierVersionsOf(db: DB, sub: SubmissionToProcess): Promise<string[]> {
+  const rid = googleResponseId(sub.form_response_id);
+  if (!rid) return [];
+  const { data, error } = await db
+    .from("form_submissions")
+    .select("id, form_response_id")
+    .eq("tournament_id", sub.tournament_id)
+    .like("form_response_id", `${rid}:%`)
+    .neq("id", sub.id);
+  if (error) throw error;
+  return (data ?? [])
+    .filter((r) => googleResponseId(r.form_response_id as string | null) === rid)
+    .map((r) => r.id as string);
+}
+
+/** Whether the submission `submissionId` and `sub` are versions of one Google response. */
+async function sameGoogleResponse(
+  db: DB,
+  submissionId: string | null,
+  sub: SubmissionToProcess,
+): Promise<boolean> {
+  const rid = googleResponseId(sub.form_response_id);
+  if (!rid || !submissionId) return false;
+  const { data, error } = await db
+    .from("form_submissions")
+    .select("form_response_id")
+    .eq("id", submissionId)
+    .maybeSingle();
+  if (error) throw error;
+  return googleResponseId(data?.form_response_id as string | null | undefined) === rid;
+}
+
+/**
+ * A waiver response the signer edited (say, to fix a mistyped email)
+ * arrives as a new waiver. The earlier version, if it never matched anyone,
+ * would sit in the 未配對 list as a stray only the admin can clear, so it is
+ * archived (2026-12 decision; 復原 brings it back). A matched earlier
+ * version is left alone: it is somebody's signature, and taking it away
+ * is an admin's call. Returns how many were archived.
+ */
+async function archiveEarlierUnmatchedWaivers(
+  db: DB,
+  sub: SubmissionToProcess,
+  now: string,
+): Promise<number> {
+  const earlier = await earlierVersionsOf(db, sub);
+  if (earlier.length === 0) return 0;
+  const { data, error } = await db
+    .from("waivers")
+    .update({ archived_at: now })
+    .in("submission_id", earlier)
+    .is("registration_id", null)
+    .is("archived_at", null)
+    .select("id");
+  if (error) throw error;
+  return data?.length ?? 0;
 }
 
 /**

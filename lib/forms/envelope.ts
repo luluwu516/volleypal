@@ -27,3 +27,17 @@ export const Envelope = z.object({
 });
 
 export type EnvelopeData = z.infer<typeof Envelope>;
+
+/**
+ * The Google response a submission came from: the part of its
+ * form_response_id before the last ':' (Apps Script sends
+ * "<response id>:<submit time ms>"). Every edit of one response shares it.
+ * Null for keys that aren't Apps Script's: none at all (manual add, the
+ * mocked test event) or a sheet row brought in by reconciliation
+ * ("sheet:<form>:<hash>", where the prefix is shared by every row).
+ */
+export function googleResponseId(key: string | null | undefined): string | null {
+  if (!key || key.startsWith("sheet:")) return null;
+  const i = key.lastIndexOf(":");
+  return i > 0 ? key.slice(0, i) : null;
+}
