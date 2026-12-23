@@ -50,61 +50,49 @@ describe("locationLabel", () => {
 });
 
 describe("composeBody", () => {
-  it("prefixes all messages so the display layer can recognise player source from body alone", () => {
-    const body = composeBody({
-      issue: "equipment",
-      location_key: "court_1",
-      item_keys: ["whistle"],
-    });
-    expect(body.startsWith("🆘 球員廣播:")).toBe(true);
+  // The whole sentence every phone shows, compared exactly: a missing
+  // location, a stray "null" or a broken separator should all fail here.
+  it("equipment, several items, on a court", () => {
+    expect(
+      composeBody({ issue: "equipment", location_key: "court_2", item_keys: ["whistle", "scoresheet"] }),
+    ).toBe("🆘 球員廣播: 缺少比賽器材 · 需要 哨子、記錄單 · 地點 場地2");
   });
 
-  it("renders equipment issue with multi-item list", () => {
-    const body = composeBody({
-      issue: "equipment",
-      location_key: "court_2",
-      item_keys: ["whistle", "scoresheet"],
-    });
-    expect(body).toContain("缺少比賽器材");
-    expect(body).toContain("哨子");
-    expect(body).toContain("記錄單");
-    expect(body).toContain("場地2");
+  it("injury, one item, at the sideline", () => {
+    expect(composeBody({ issue: "injury", location_key: "sideline", item_keys: ["ice"] })).toBe(
+      "🆘 球員廣播: 有人受傷 需要急救用品 · 需要 冰塊 · 地點 場邊",
+    );
   });
 
-  it("renders injury issue with ice request at sideline", () => {
-    const body = composeBody({
-      issue: "injury",
-      location_key: "sideline",
-      item_keys: ["ice"],
-    });
-    expect(body).toContain("有人受傷");
-    expect(body).toContain("冰塊");
-    expect(body).toContain("場邊");
+  it("no items: the 需要 part is left out", () => {
+    expect(composeBody({ issue: "equipment", location_key: "entrance", item_keys: [] })).toBe(
+      "🆘 球員廣播: 缺少比賽器材 · 地點 入口處",
+    );
   });
 
-  it("passes 'other' free-text through for both item and location", () => {
-    const body = composeBody({
-      issue: "injury",
-      location_key: "other",
-      location_other: "停車場",
-      item_keys: ["other"],
-      item_other: "止痛藥",
-    });
-    expect(body).toContain("止痛藥");
-    expect(body).toContain("停車場");
+  it("'other' carries its free text, trimmed, for both item and location", () => {
+    expect(
+      composeBody({
+        issue: "injury",
+        location_key: "other",
+        location_other: " 停車場 ",
+        item_keys: ["other"],
+        item_other: "止痛藥 ",
+      }),
+    ).toBe("🆘 球員廣播: 有人受傷 需要急救用品 · 需要 其他: 止痛藥 · 地點 其他: 停車場");
   });
 
-  it("gracefully renders 'other' with no free-text (server-side would 400, but the function itself shouldn't crash)", () => {
-    // Defensive: composeBody must not throw on empty free-text, even though
-    // the API route rejects such payloads. Keeps the fallback safe if a
-    // reader ever re-uses the composer for admin-authored broadcasts.
-    const body = composeBody({
-      issue: "injury",
-      location_key: "other",
-      location_other: "",
-      item_keys: ["other"],
-      item_other: null,
-    });
-    expect(body).toContain("其他");
+  it("'other' with no free text reads 其他, never 'null' or an empty suffix", () => {
+    // The API route rejects an empty item_other, but the composer must still
+    // produce a clean sentence if it ever gets one.
+    expect(
+      composeBody({
+        issue: "injury",
+        location_key: "other",
+        location_other: "",
+        item_keys: ["other"],
+        item_other: null,
+      }),
+    ).toBe("🆘 球員廣播: 有人受傷 需要急救用品 · 需要 其他 · 地點 其他");
   });
 });

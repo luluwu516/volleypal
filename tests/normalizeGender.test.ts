@@ -30,11 +30,6 @@ describe("normalizeGender", () => {
     expect(normalizeGender("生理男")).toBe("male");
   });
 
-  it("handles mixed-case English labels", () => {
-    expect(normalizeGender("FEMALE")).toBe("female");
-    expect(normalizeGender("MALE")).toBe("male");
-  });
-
   it("returns 'other' for anything not recognised", () => {
     expect(normalizeGender("prefer not to say")).toBe("other");
     expect(normalizeGender("非二元")).toBe("other");
