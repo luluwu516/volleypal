@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/sheet";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { fmtDateTime, fmtTime } from "@/lib/formatTime";
 
 function formatRelative(iso: string): string {
   const created = new Date(iso).getTime();
@@ -22,14 +23,7 @@ function formatRelative(iso: string): string {
   if (hr < 24) return `${hr} 小時前`;
   const day = Math.floor(hr / 24);
   if (day < 7) return `${day} 天前`;
-  return new Date(iso).toLocaleDateString();
-}
-
-function formatTimestamp(iso: string): string {
-  return new Date(iso).toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return fmtDateTime(iso);
 }
 
 export function NotificationBell() {
@@ -125,9 +119,9 @@ export function NotificationBell() {
                     </div>
                     <span
                       className="text-xs text-muted-foreground shrink-0"
-                      title={new Date(a.created_at).toLocaleString()}
+                      title={fmtDateTime(a.created_at)}
                     >
-                      {formatTimestamp(a.created_at)} · {formatRelative(a.created_at)}
+                      {fmtTime(a.created_at)} · {formatRelative(a.created_at)}
                     </span>
                   </div>
                   <p className="text-sm whitespace-pre-line leading-snug">

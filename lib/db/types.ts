@@ -232,6 +232,9 @@ export interface Announcement {
   expires_at: string | null;
 }
 
+/** An announcement as pages and the poll get it (listAnnouncements). */
+export type AnnouncementItem = Omit<Announcement, "tournament_id">;
+
 /** D25: the cup's logo, at most one per tournament. `data` is base64. */
 export interface TournamentLogo {
   tournament_id: string;

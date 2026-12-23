@@ -4,20 +4,14 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { formatInTimeZone } from "date-fns-tz";
-import type { Announcement } from "@/lib/db/types";
+import type { AnnouncementItem } from "@/lib/db/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/EmptyState";
 
 const TZ = process.env.NEXT_PUBLIC_APP_TZ || "America/Los_Angeles";
 
-export function AnnouncementList({
-  announcements,
-  disabled = false,
-}: {
-  announcements: Announcement[];
-  disabled?: boolean;
-}) {
+export function AnnouncementList({ announcements }: { announcements: AnnouncementItem[] }) {
   const router = useRouter();
   // Rolling 24h count for the audit strip — enough context for admin to
   // spot abuse ("wait, we've had 8 player broadcasts today?") without a
@@ -102,7 +96,6 @@ export function AnnouncementList({
                 size="sm"
                 variant="ghost"
                 onClick={() => dismiss(a.id)}
-                disabled={disabled}
               >
                 刪除
               </Button>

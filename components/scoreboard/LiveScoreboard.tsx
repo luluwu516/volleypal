@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { WifiOff } from "lucide-react";
-import type { Match, MatchSet, Team, Tournament } from "@/lib/db/types";
+import type { Match, MatchSet, Tournament } from "@/lib/db/types";
+import { pollWhileVisible } from "@/lib/pollWhileVisible";
 import type { Source } from "@/lib/tournamentFormat";
 import { matchLabel, refereeLabel, teamOrSource } from "@/lib/matchLabels";
 import { MatchTimer } from "@/components/MatchTimer";
@@ -30,9 +31,12 @@ function useOnline(): boolean {
   return online;
 }
 
+type TeamName = { id: string; name: string };
+
+// /api/scores sends only these columns (it is public and CDN-cached).
 interface ApiPayload {
-  tournament: Tournament | null;
-  teams: Team[];
+  tournament: Pick<Tournament, "num_courts" | "group_stage_time_limit_min"> | null;
+  teams: TeamName[];
   matches: Match[];
   sets: MatchSet[];
 }
@@ -54,24 +58,19 @@ export function LiveScoreboard() {
   useEffect(() => {
     let alive = true;
     let failCount = 0;
-    let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
-    const schedule = () => {
-      // Exponential backoff on repeated failures so we don't hammer the server
-      // during a real outage; snap back to 5s once we get one good response.
-      const delay = Math.min(
-        BASE_POLL_MS * Math.max(1, failCount ** 2),
-        MAX_POLL_MS,
-      );
-      timeoutId = setTimeout(fetchOnce, delay);
-    };
+    // Exponential backoff on repeated failures so we don't hammer the server
+    // during a real outage; snap back to 5s once we get one good response.
+    // Paused while the page is hidden (pollWhileVisible).
+    const nextDelay = () =>
+      Math.min(BASE_POLL_MS * Math.max(1, failCount ** 2), MAX_POLL_MS);
 
-    const fetchOnce = async () => {
+    const fetchOnce = async (): Promise<number> => {
       try {
         const res = await fetch("/api/scores", { cache: "no-store" });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const json = await res.json();
-        if (!alive) return;
+        if (!alive) return nextDelay();
         if (json.error) throw new Error(json.error);
         // Keep last-good data on the screen; only replace after a successful fetch
         setData(json);
@@ -80,7 +79,7 @@ export function LiveScoreboard() {
         hasDataRef.current = true;
         failCount = 0;
       } catch (e) {
-        if (!alive) return;
+        if (!alive) return nextDelay();
         failCount += 1;
         // On the very first fetch, we have no data to fall back to — surface the
         // error. On subsequent failures, keep whatever's on screen and flag stale.
@@ -88,14 +87,13 @@ export function LiveScoreboard() {
         if (!hasDataRef.current) {
           setInitialError(e instanceof Error ? e.message : "fetch failed");
         }
-      } finally {
-        if (alive) schedule();
       }
+      return nextDelay();
     };
-    fetchOnce();
+    const stop = pollWhileVisible(fetchOnce);
     return () => {
       alive = false;
-      if (timeoutId) clearTimeout(timeoutId);
+      stop();
     };
     // retryTick is included so pressing "再試一次" while offline actually
     // re-runs the fetch loop from scratch.
@@ -255,7 +253,7 @@ export function LiveScoreboard() {
 function teamName(
   id: string | null,
   source: Source | null,
-  teams: Team[],
+  teams: TeamName[],
 ): string {
   return teamOrSource(id, source, teams);
 }
@@ -278,7 +276,7 @@ function ScoreCard({
   timeLimitMin,
 }: {
   match: Match;
-  teams: Team[];
+  teams: TeamName[];
   sets: MatchSet[];
   timeLimitMin: number | null;
 }) {

@@ -1,27 +1,11 @@
 import { ExternalLink } from "lucide-react";
-
-/**
- * Parse a multiline option block. Each line is one item.
- * Format per line:  Name
- *              or:  Name | https://url
- */
-function parse(input: string) {
-  return input
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const [name, ...rest] = line.split("|");
-      const url = rest.join("|").trim();
-      return { name: name.trim(), url: url || null };
-    });
-}
+import { parseOptions } from "@/lib/optionList";
 
 export function VenueOptionList({ raw }: { raw: string | null | undefined }) {
   if (!raw?.trim()) {
     return <p className="text-sm text-muted-foreground">尚未提供</p>;
   }
-  const items = parse(raw);
+  const items = parseOptions(raw);
   if (items.length === 0)
     return <p className="text-sm text-muted-foreground">尚未提供</p>;
   return (

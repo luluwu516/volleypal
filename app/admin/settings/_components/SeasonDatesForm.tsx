@@ -32,14 +32,12 @@ export function SeasonDatesForm({
   opensAt,
   closesAt,
   matchDay,
-  disabled,
 }: {
   tournamentId: string;
   year: number;
   opensAt: string | null;
   closesAt: string | null;
   matchDay: string | null;
-  disabled: boolean;
 }) {
   const router = useRouter();
   const [opens, setOpens] = useState(toLocal(opensAt));
@@ -91,7 +89,7 @@ export function SeasonDatesForm({
           尚未填寫：{missing.join("、")}
         </p>
       )}
-      <fieldset disabled={disabled || busy} className="flex flex-col gap-3 min-w-0 disabled:opacity-60">
+      <fieldset disabled={busy} className="flex flex-col gap-3 min-w-0 disabled:opacity-60">
         <div>
           <Label htmlFor="reg-opens">報名開始</Label>
           <Input id="reg-opens" type="datetime-local" value={opens} onChange={(e) => setOpens(e.target.value)} />

@@ -9,15 +9,21 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import type { Announcement } from "@/lib/db/types";
+import type { AnnouncementItem } from "@/lib/db/types";
+import { pollWhileVisible } from "@/lib/pollWhileVisible";
 
 const STORAGE_KEY = "volleypal-dismissed-announcements";
 const STORAGE_EVENT = "volleypal:dismissed-changed";
-// 5s poll. Chosen for the player-side emergency broadcast: a real incident
-// should reach the rest of the court in <10s, not the ≤30s the old cadence
-// allowed. Endpoint is two indexed lookups so the extra load stays cheap
-// (100 users × 720 req/hr ≈ 72k/hr, well within Vercel Hobby).
-const POLL_MS = 5_000;
+// 10 s poll; /api/announcements is CDN-cached for 3 s, so an emergency
+// broadcast reaches every open page within about 13 s (accepted by the
+// organizers). The budget is the free plans, counted per month: Vercel Hobby
+// allows 1M function invocations and 1M CDN requests (cache hits count),
+// Supabase Free 5 GB of egress. At the old 5 s, uncached and never paused,
+// 100 phones made ~576k requests in an 8 h match day from this poll alone,
+// each one two database queries. Now the CDN cache holds the database to
+// about one round per 3 s whatever the crowd, and pollWhileVisible stops
+// phones that are locked or in the background from counting at all.
+const POLL_MS = 10_000;
 const EMPTY_DISMISSED = new Set<string>();
 
 const subscribeNoop = () => () => {};
@@ -61,12 +67,14 @@ function subscribeDismissed(onChange: () => void) {
   };
 }
 
-function isExpired(a: Announcement): boolean {
+function isExpired(a: AnnouncementItem): boolean {
   return Boolean(a.expires_at && new Date(a.expires_at).getTime() <= Date.now());
 }
 
 interface AnnouncementsContextValue {
-  items: Announcement[];
+  items: AnnouncementItem[];
+  /** A match is live right now (the bottom nav's dot), from the same poll. */
+  hasLive: boolean;
   dismissed: Set<string>;
   unreadCount: number;
   /** True after 2+ consecutive poll failures. UI can flag that displayed
@@ -82,18 +90,19 @@ const AnnouncementsContext = createContext<AnnouncementsContextValue | null>(
 );
 
 interface ProviderProps {
-  initial: Announcement[];
+  initial: AnnouncementItem[];
   children: ReactNode;
 }
 
 /**
  * Single source of truth for announcement data + dismissed state.
- * - Polls /api/announcements every 30s.
+ * - Polls /api/announcements every 10 s while the page is visible.
  * - dismissed IDs live in localStorage, synced across the component tree via
  *   useSyncExternalStore so AnnouncementCenter and NotificationBell stay in lock-step.
  */
 export function AnnouncementsProvider({ initial, children }: ProviderProps) {
-  const [items, setItems] = useState<Announcement[]>(initial);
+  const [items, setItems] = useState<AnnouncementItem[]>(initial);
+  const [hasLive, setHasLive] = useState(false);
   const [stale, setStale] = useState(false);
   // useSyncExternalStore's server snapshot for `dismissedRaw` is "" because
   // localStorage isn't reachable at SSR, so the first client render before
@@ -117,13 +126,18 @@ export function AnnouncementsProvider({ initial, children }: ProviderProps) {
   useEffect(() => {
     let cancelled = false;
     let failCount = 0;
-    const fetchOnce = async () => {
+    // Runs once on mount too: the live dot isn't in the server render.
+    const stop = pollWhileVisible(async () => {
       try {
         const res = await fetch("/api/announcements", { cache: "no-store" });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = (await res.json()) as { announcements: Announcement[] };
-        if (cancelled) return;
+        const data = (await res.json()) as {
+          announcements: AnnouncementItem[];
+          hasLive?: boolean;
+        };
+        if (cancelled) return POLL_MS;
         setItems(data.announcements ?? []);
+        setHasLive(Boolean(data.hasLive));
         setStale(false);
         failCount = 0;
       } catch {
@@ -132,11 +146,11 @@ export function AnnouncementsProvider({ initial, children }: ProviderProps) {
         failCount++;
         if (!cancelled && failCount >= 2) setStale(true);
       }
-    };
-    const id = setInterval(fetchOnce, POLL_MS);
+      return POLL_MS;
+    });
     return () => {
       cancelled = true;
-      clearInterval(id);
+      stop();
     };
   }, []);
 
@@ -161,6 +175,7 @@ export function AnnouncementsProvider({ initial, children }: ProviderProps) {
     <AnnouncementsContext.Provider
       value={{
         items: visibleItems,
+        hasLive,
         dismissed,
         unreadCount,
         stale,

@@ -10,6 +10,7 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { useAnnouncements } from "@/components/AnnouncementsProvider";
+import { fmtTime } from "@/lib/formatTime";
 
 /**
  * Site-wide announcement display, driven by AnnouncementsProvider context:
@@ -99,10 +100,7 @@ export function AnnouncementCenter() {
                 URGENT
               </Badge>
               <span className="text-xs text-muted-foreground">
-                {new Date(urgent.created_at).toLocaleTimeString([], {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
+                {fmtTime(urgent.created_at)}
               </span>
             </div>
             <DialogTitle className="sr-only">緊急廣播</DialogTitle>

@@ -14,7 +14,7 @@ import {
   getLogoSrc,
   listAnnouncements,
 } from "@/lib/db/repository";
-import type { Announcement } from "@/lib/db/types";
+import type { AnnouncementItem } from "@/lib/db/types";
 import { cache } from "react";
 import { themeOf, themeStyle } from "@/lib/theme";
 import { isMatchDay } from "@/lib/matchDay";
@@ -90,7 +90,7 @@ export default async function RootLayout({
   } catch {
     // Session cookie not configured yet — keep nav as public
   }
-  let initialAnnouncements: Announcement[] = [];
+  let initialAnnouncements: AnnouncementItem[] = [];
   let emergencyConfig: {
     tournamentId: string;
     numCourts: number;
@@ -107,7 +107,7 @@ export default async function RootLayout({
   }
   try {
     if (tournament) {
-      initialAnnouncements = await listAnnouncements(tournament.id);
+      initialAnnouncements = await listAnnouncements();
       // The emergency button only exists on the match day; the broadcast
       // route refuses other days too. Turned off on the day, it still shows
       // (greyed) so players know it's there and paused.

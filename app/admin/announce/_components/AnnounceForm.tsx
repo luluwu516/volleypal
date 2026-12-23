@@ -53,13 +53,7 @@ const LEVEL_OPTIONS: Array<{
   },
 ];
 
-export function AnnounceForm({
-  tournamentId,
-  disabled = false,
-}: {
-  tournamentId: string;
-  disabled?: boolean;
-}) {
+export function AnnounceForm({ tournamentId }: { tournamentId: string }) {
   const router = useRouter();
   const [body, setBody] = useState("");
   const [level, setLevel] = useState<"info" | "warn" | "urgent">("info");
@@ -97,10 +91,7 @@ export function AnnounceForm({
   }
   return (
     <form onSubmit={submit} className="rounded-lg border p-3">
-      <fieldset
-        disabled={disabled}
-        className="flex flex-col gap-3 min-w-0 disabled:opacity-60"
-      >
+      <fieldset className="flex flex-col gap-3 min-w-0">
         <Label htmlFor="body">訊息</Label>
         <Input
           id="body"

@@ -7,7 +7,6 @@ import {
 import { missingDataCounts } from "@/lib/classifiers";
 import { registrationModeLocked } from "@/lib/registrationMode";
 import { TournamentSettingsForm } from "../_components/TournamentSettingsForm";
-import { LockedBanner } from "@/components/LockedBanner";
 import { EmptyState } from "@/components/EmptyState";
 import { requireAdminPage } from "@/lib/auth/getSession";
 import { ExportButton } from "./_components/ExportButton";
@@ -22,8 +21,7 @@ export const dynamic = "force-dynamic";
 
 export default async function SettingsPage() {
   const tournament = await getCurrentTournament();
-  const sess = await requireAdminPage();
-  const locked = Boolean(sess.locked);
+  await requireAdminPage();
   const logoSrc = tournament ? await getLogoSrc(tournament.id) : null;
   const registrations = tournament ? await listRegistrations(tournament.id) : [];
   const active = registrations.filter((r) => r.is_active);
@@ -36,7 +34,6 @@ export default async function SettingsPage() {
     : null;
   return (
     <div className="flex flex-col gap-4">
-      {locked && <LockedBanner />}
       <h1 className="text-xl font-bold">賽事設定</h1>
       {/* Outside the tournament check: managing admins doesn't need one. */}
       <Link
@@ -57,20 +54,17 @@ export default async function SettingsPage() {
             opensAt={tournament.registration_opens_at}
             closesAt={tournament.registration_closes_at}
             matchDay={tournament.match_day_date}
-            disabled={locked}
           />
           <BrandingForm
             tournamentId={tournament.id}
             themeColor={tournament.theme_color}
             logoSrc={logoSrc}
-            disabled={locked}
           />
           <TournamentSettingsForm
             tournament={tournament}
             missingCounts={missingDataCounts(active)}
             activeCount={active.length}
             modeLock={modeLock}
-            disabled={locked}
           />
           <section className="mt-2">
             <h2 className="text-xs font-semibold mb-2 text-muted-foreground uppercase tracking-wider">
@@ -79,7 +73,7 @@ export default async function SettingsPage() {
             <div className="flex flex-col gap-3">
               <div className="flex flex-col gap-2">
                 <ExportButton />
-                {!locked && <ImportButton />}
+                <ImportButton />
                 <Link
                   href="/admin/archive"
                   className="flex items-center justify-between rounded-lg border border-border/40 px-3 py-2.5 text-sm hover:bg-white/5"
@@ -102,26 +96,24 @@ export default async function SettingsPage() {
               PIN 確認。
             </p>
           </section>
-          {!locked && (
-            <section className="mt-2">
-              <h2 className="text-xs font-semibold mb-2 text-muted-foreground uppercase tracking-wider">
-                新一屆
-              </h2>
-              <Link
-                href="/admin/new-season"
-                className="flex items-center justify-between rounded-lg border border-red-500/40 px-3 py-2.5 text-sm text-red-300 hover:bg-red-500/10"
-              >
-                <span>開始新一屆（清空報名、隊伍、賽程）</span>
-                <ChevronRight className="size-4" aria-hidden />
-              </Link>
-            </section>
-          )}
+          <section className="mt-2">
+            <h2 className="text-xs font-semibold mb-2 text-muted-foreground uppercase tracking-wider">
+              新一屆
+            </h2>
+            <Link
+              href="/admin/new-season"
+              className="flex items-center justify-between rounded-lg border border-red-500/40 px-3 py-2.5 text-sm text-red-300 hover:bg-red-500/10"
+            >
+              <span>開始新一屆（清空報名、隊伍、賽程）</span>
+              <ChevronRight className="size-4" aria-hidden />
+            </Link>
+          </section>
         </>
       ) : (
         <EmptyState
           glyph="🗂"
           title="尚未建立賽事"
-          body="請到 Supabase Table Editor 建立一筆 tournaments 資料，或從備份 JSON 匯入。"
+          body="還沒有賽事資料，請聯絡開發者建立。"
         />
       )}
     </div>
