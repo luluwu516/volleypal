@@ -555,3 +555,41 @@ describe("finalPlacements", () => {
     expect(places.map((p) => p.places)).toEqual([[5, 5], [6, 6], [7, 7], [8, 8]]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// That year's theme color and logo (D25)
+// ---------------------------------------------------------------------------
+
+describe("branding", () => {
+  const PNG_B64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]).toString("base64");
+  const withBranding = (theme: unknown, logos: unknown) => {
+    const raw = v2Raw();
+    (raw.tournament as Record<string, unknown>).theme_color = theme;
+    raw.tournament_logos = logos;
+    return JSON.stringify(raw);
+  };
+  const tid = () => (v2Raw().tournament as { id: string }).id;
+
+  it("files from before branding existed show the default orange and no logo", () => {
+    for (const text of [V1_TEXT, V2_TEXT]) {
+      const a = load(text);
+      expect(a.theme).toBe("orange");
+      expect(a.logo).toBeNull();
+    }
+  });
+
+  it("shows the file's own color and logo", () => {
+    const a = load(withBranding("teal", [{ tournament_id: tid(), mime: "image/png", data: PNG_B64 }]));
+    expect(a.theme).toBe("teal");
+    expect(a.logo).toBe(`data:image/png;base64,${PNG_B64}`);
+  });
+
+  it("the logo table survives redaction; an unknown color or a bad logo only loses the branding", () => {
+    expect(Object.keys(redactBackup(JSON.parse(withBranding("teal", []))))).toContain("tournament_logos");
+    const svg = Buffer.from("<svg/>").toString("base64");
+    const a = load(withBranding("chartreuse", [{ tournament_id: tid(), mime: "image/svg+xml", data: svg }]));
+    expect(a.theme).toBe("orange");
+    expect(a.logo).toBeNull();
+    expect(load(withBranding("teal", "not a list")).logo).toBeNull();
+  });
+});

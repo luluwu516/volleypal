@@ -379,7 +379,7 @@ function MemberRow({
         </PopoverContent>
       </Popover>
       {isCaptain && (
-        <span className="shrink-0 rounded bg-orange-500/20 px-1 text-[10px] text-orange-200">隊長</span>
+        <span className="shrink-0 rounded bg-primary/20 px-1 text-[10px] text-brand-soft">隊長</span>
       )}
       {!r.is_taiwanese && (
         <span className="shrink-0 rounded bg-sky-500/20 px-1 text-[10px] text-sky-200">非台灣</span>

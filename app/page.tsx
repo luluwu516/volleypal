@@ -28,6 +28,7 @@ import {
 import { NavigateButton } from "@/components/NavigateButton";
 import { VenueOptionList } from "@/components/VenueOptionList";
 import { RosterCountdown } from "@/components/RosterCountdown";
+import { getLogoSrc } from "@/lib/db/repository";
 
 const TZ = process.env.NEXT_PUBLIC_APP_TZ || "America/Los_Angeles";
 
@@ -46,6 +47,7 @@ export default async function HomePage() {
   const teamCount = tournament
     ? await safe(async () => (await listTeams(tournament.id)).length, 0)
     : 0;
+  const logoSrc = tournament ? await safe(() => getLogoSrc(tournament.id), null) : null;
 
   // Roster-full notice on the registration link. The cap is only enforced at
   // the admin-confirm step — the Google Form itself never closes — so a full
@@ -79,7 +81,7 @@ export default async function HomePage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <Hero title={tournament?.name ?? "Setup pending"} />
+      <Hero title={tournament?.name ?? "Setup pending"} logoSrc={logoSrc} />
 
       {!tournament && (
         <Card>
@@ -106,7 +108,7 @@ values ('星座盃 2026', 2026, 'zodiac', 3, 30);`}
               <AccordionItem value="rules">
                 <AccordionTrigger className="px-4">
                   <span className="flex items-center gap-2">
-                    <FileText className="size-4 text-amber-400" />
+                    <FileText className="size-4 text-brand-strong" />
                     競賽規章
                   </span>
                 </AccordionTrigger>
@@ -129,7 +131,7 @@ values ('星座盃 2026', 2026, 'zodiac', 3, 30);`}
               <AccordionItem value="registration">
                 <AccordionTrigger className="px-4">
                   <span className="flex items-center gap-2">
-                    <ClipboardList className="size-4 text-amber-400" />
+                    <ClipboardList className="size-4 text-brand-strong" />
                     報名連結
                   </span>
                 </AccordionTrigger>
@@ -160,7 +162,7 @@ values ('星座盃 2026', 2026, 'zodiac', 3, 30);`}
               <AccordionItem value="roster">
                 <AccordionTrigger className="px-4">
                   <span className="flex items-center gap-2">
-                    <Users className="size-4 text-amber-400" />
+                    <Users className="size-4 text-brand-strong" />
                     隊伍名單
                   </span>
                 </AccordionTrigger>
@@ -233,7 +235,7 @@ values ('星座盃 2026', 2026, 'zodiac', 3, 30);`}
               <AccordionItem value="waiver">
                 <AccordionTrigger className="px-4">
                   <span className="flex items-center gap-2">
-                    <ShieldCheck className="size-4 text-amber-400" />
+                    <ShieldCheck className="size-4 text-brand-strong" />
                     場館 Waiver
                   </span>
                 </AccordionTrigger>
@@ -243,7 +245,7 @@ values ('星座盃 2026', 2026, 'zodiac', 3, 30);`}
                       href={tournament.waiver_url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-amber-300 hover:text-amber-200 underline"
+                      className="inline-flex items-center gap-1 text-brand-soft hover:text-foreground underline"
                     >
                       簽署場館 Waiver
                       <ExternalLink className="size-3.5" />
@@ -277,7 +279,7 @@ values ('星座盃 2026', 2026, 'zodiac', 3, 30);`}
               <AccordionItem value="dinner">
                 <AccordionTrigger className="px-4">
                   <span className="flex items-center gap-2">
-                    <Utensils className="size-4 text-amber-400" />
+                    <Utensils className="size-4 text-brand-strong" />
                     晚餐餐廳
                     {tournament.dinner_venue_name && (
                       <span className="text-xs text-muted-foreground">

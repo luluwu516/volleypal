@@ -43,7 +43,7 @@ function MatchCard({
         isCanceled
           ? "border-dashed border-red-500/40 bg-red-500/5 opacity-70"
           : isLive
-            ? "border-orange-500/50 bg-orange-500/5"
+            ? "border-primary/50 bg-primary/5"
             : isFinished
               ? `${accentBorder} opacity-80`
               : accentBorder

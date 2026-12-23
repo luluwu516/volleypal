@@ -11,9 +11,12 @@ import { AnnouncementCenter } from "@/components/AnnouncementCenter";
 import { AnnouncementsProvider } from "@/components/AnnouncementsProvider";
 import {
   getCurrentTournament,
+  getLogoSrc,
   listAnnouncements,
 } from "@/lib/db/repository";
 import type { Announcement } from "@/lib/db/types";
+import { cache } from "react";
+import { themeOf, themeStyle } from "@/lib/theme";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -47,13 +50,28 @@ export const metadata: Metadata = {
   formatDetection: { telephone: false },
 };
 
-export const viewport: Viewport = {
-  themeColor: "#020617",
-  width: "device-width",
-  initialScale: 1,
-  viewportFit: "cover",
-  userScalable: false,
-};
+// One read per request, shared by generateViewport and the layout.
+const currentTournament = cache(async () => {
+  try {
+    return await getCurrentTournament();
+  } catch {
+    return null; // DB unavailable — default branding
+  }
+});
+
+// The browser's theme-color follows the cup's theme color (D25). The PWA
+// manifest's theme_color and icons stay VolleyPal: installed home-screen
+// icons are cached by the phone and wouldn't follow a change anyway.
+export async function generateViewport(): Promise<Viewport> {
+  const tournament = await currentTournament();
+  return {
+    themeColor: themeOf(tournament?.theme_color).primary,
+    width: "device-width",
+    initialScale: 1,
+    viewportFit: "cover",
+    userScalable: false,
+  };
+}
 
 export default async function RootLayout({
   children,
@@ -75,8 +93,16 @@ export default async function RootLayout({
     numCourts: number;
     allowed: boolean;
   } | null = null;
+  const tournament = await currentTournament();
+  let logoSrc: string | null = null;
   try {
-    const tournament = await getCurrentTournament();
+    if (tournament) {
+      logoSrc = await getLogoSrc(tournament.id);
+    }
+  } catch {
+    // No logo is better than no page.
+  }
+  try {
     if (tournament) {
       initialAnnouncements = await listAnnouncements(tournament.id);
       emergencyConfig = {
@@ -93,6 +119,9 @@ export default async function RootLayout({
       lang="zh-Hant"
       suppressHydrationWarning
       className={`${geistSans.variable} ${geistMono.variable} h-dvh antialiased dark`}
+      // D25: the cup's theme color, as CSS variables every themed class
+      // reads. Inline styles are allowed by the CSP (style-src 'unsafe-inline').
+      style={themeStyle(tournament?.theme_color) as React.CSSProperties}
     >
       <body
         // Grammarly / LanguageTool / other page-modifying extensions inject
@@ -105,7 +134,7 @@ export default async function RootLayout({
       >
         <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false}>
           <AnnouncementsProvider initial={initialAnnouncements}>
-            <AppHeader />
+            <AppHeader cupName={tournament?.name ?? null} logoSrc={logoSrc} />
             <main
               className="flex-1 mx-auto w-full max-w-md"
               style={{

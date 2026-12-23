@@ -18,7 +18,7 @@ export function NavigateButton({ address }: { address: string }) {
         href={googleUrl}
         target="_blank"
         rel="noopener noreferrer"
-        className="flex items-center justify-center gap-2 rounded-xl py-3 px-4 font-semibold text-slate-950 bg-gradient-to-br from-orange-500 to-amber-400 shadow-lg shadow-orange-500/20 active:scale-[0.98] transition-transform"
+        className="flex items-center justify-center gap-2 rounded-xl py-3 px-4 font-semibold text-slate-950 bg-gradient-to-br from-primary to-brand-to shadow-lg shadow-primary/20 active:scale-[0.98] transition-transform"
       >
         <MapPin className="size-5" />
         一鍵導航至場館

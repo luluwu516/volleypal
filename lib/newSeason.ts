@@ -23,6 +23,8 @@ export interface ResetChoice {
   venue: boolean;
   /** Rules doc, form URLs, response sheet IDs. */
   links: boolean;
+  /** Theme color back to the default, logo removed (D25). */
+  branding: boolean;
 }
 
 export const DEFAULT_CLEAR: ClearChoice = {
@@ -32,7 +34,7 @@ export const DEFAULT_CLEAR: ClearChoice = {
   announcements: true,
 };
 
-export const DEFAULT_RESET: ResetChoice = { venue: false, links: false };
+export const DEFAULT_RESET: ResetChoice = { venue: false, links: false, branding: false };
 
 /**
  * Clearing something clears what's built on top of it:

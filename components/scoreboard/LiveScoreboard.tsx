@@ -308,14 +308,14 @@ function ScoreCard({
     <div
       className={`rounded-2xl border p-4 flex flex-col gap-4 ${
         isLive
-          ? "border-orange-500/40 bg-orange-500/5"
+          ? "border-primary/40 bg-primary/5"
           : "border-border/50"
       }`}
     >
       <div className="flex items-center justify-between text-xs">
         <span
           className={`font-semibold uppercase tracking-wider ${
-            isLive ? "text-orange-400" : "text-muted-foreground"
+            isLive ? "text-brand-strong" : "text-muted-foreground"
           }`}
         >
           {isLive ? "● Live" : match.status} · Court {match.court ?? "?"} · Set{" "}
@@ -358,11 +358,11 @@ function ScoreCard({
 
       {/* Current set big score */}
       <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3">
-        <p className="text-center text-6xl font-bold tabular-nums bg-gradient-to-br from-orange-500 to-amber-400 bg-clip-text text-transparent">
+        <p className="text-center text-6xl font-bold tabular-nums bg-gradient-to-br from-primary to-brand-to bg-clip-text text-transparent">
           {currentSet.score_a}
         </p>
         <p className="text-3xl text-muted-foreground">:</p>
-        <p className="text-center text-6xl font-bold tabular-nums bg-gradient-to-br from-orange-500 to-amber-400 bg-clip-text text-transparent">
+        <p className="text-center text-6xl font-bold tabular-nums bg-gradient-to-br from-primary to-brand-to bg-clip-text text-transparent">
           {currentSet.score_b}
         </p>
       </div>
@@ -378,7 +378,7 @@ function ScoreCard({
                   key={s.set_no}
                   className={`text-center font-normal py-1 ${
                     s.set_no === currentSet.set_no && isLive
-                      ? "text-orange-400"
+                      ? "text-brand-strong"
                       : ""
                   }`}
                 >
@@ -399,7 +399,7 @@ function ScoreCard({
                     key={s.set_no}
                     className={`text-center tabular-nums py-1 ${
                       isCurrent
-                        ? "font-bold text-orange-300"
+                        ? "font-bold text-brand-soft"
                         : won
                           ? "font-semibold text-amber-300"
                           : "text-muted-foreground"
@@ -421,7 +421,7 @@ function ScoreCard({
                     key={s.set_no}
                     className={`text-center tabular-nums py-1 ${
                       isCurrent
-                        ? "font-bold text-orange-300"
+                        ? "font-bold text-brand-soft"
                         : won
                           ? "font-semibold text-amber-300"
                           : "text-muted-foreground"

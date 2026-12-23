@@ -34,7 +34,7 @@ const Body = z.object({
     matches: z.boolean(),
     announcements: z.boolean(),
   }),
-  reset: z.object({ venue: z.boolean(), links: z.boolean() }),
+  reset: z.object({ venue: z.boolean(), links: z.boolean(), branding: z.boolean() }),
   disable_other_admins: z.boolean(),
 });
 
@@ -123,6 +123,7 @@ export async function POST(req: Request) {
       p_clear_announcements: effective.announcements,
       p_reset_venue: body.reset.venue,
       p_reset_links: body.reset.links,
+      p_reset_branding: body.reset.branding,
       p_disable_other_admins: body.disable_other_admins,
     });
     if (error) throw error;

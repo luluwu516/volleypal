@@ -227,6 +227,13 @@ create table tournaments (
   dinner_venue_name text,
   dinner_venue_address text,
 
+  -- ---- Branding (D25) ----
+  -- One of the fixed palette in lib/theme.ts (each checked for contrast on
+  -- the dark background). The logo lives in tournament_logos, not here.
+  theme_color text not null default 'orange' check (theme_color in (
+    'orange', 'emerald', 'teal', 'sky', 'blue', 'indigo', 'violet', 'pink'
+  )),
+
   created_at timestamptz not null default now(),
 
   -- Equal groups of at least two. Upper bound 16 leaves room for four groups
@@ -245,6 +252,31 @@ create table tournaments (
 
 -- D1: at most one tournament row per database.
 create unique index tournaments_single_row on tournaments ((true));
+
+-- ============================================================================
+-- tournament_logos (D25)
+-- ============================================================================
+--
+-- The cup's logo, at most one per tournament. A table of its own rather than
+-- a column of tournaments: the tournament row is read with select * on
+-- every request, the announcement poll included (every phone, every 5 s),
+-- and a 270 KB column in it would blow through the database's egress.
+--
+-- Stored as base64 so it travels in the JSON backup like any other row and
+-- the archive viewer can show that year's logo. Pages load it from
+-- /api/logo (same origin, so the CSP's img-src 'self' covers it), cached
+-- under a URL that carries updated_at.
+--
+-- The upload route checks the bytes (PNG / JPEG / WebP by signature, never
+-- SVG, ≤ 200 KB); the checks here are the backstop.
+
+create table tournament_logos (
+  tournament_id uuid primary key references tournaments(id) on delete cascade,
+  mime text not null check (mime in ('image/png', 'image/jpeg', 'image/webp')),
+  -- base64 of at most 200 KB: ceil(204800 / 3) * 4.
+  data text not null check (length(data) between 1 and 273068),
+  updated_at timestamptz not null default now()
+);
 
 -- ============================================================================
 -- admins
@@ -654,6 +686,8 @@ alter table score_edits       enable row level security;
 alter table rate_limits       enable row level security;
 alter table import_backups    enable row level security;
 alter table schema_migrations enable row level security;
+-- No policy: served to the public by /api/logo with the service role.
+alter table tournament_logos  enable row level security;
 
 create policy "public read tournaments"   on tournaments   for select using (true);
 create policy "public read matches"       on matches       for select using (true);
@@ -691,7 +725,8 @@ grant select (
   match_day_date, day_starts_at, num_courts, match_duration_min,
   group_stage_time_limit_min, allow_player_broadcast, rules_doc_url, registration_form_url, waiver_url,
   venue_address, venue_transport, venue_nearby, venue_lunch_options,
-  venue_drink_options, dinner_venue_name, dinner_venue_address, created_at
+  venue_drink_options, dinner_venue_name, dinner_venue_address, theme_color,
+  created_at
 ) on tournaments to anon;
 
 -- ============================================================================
@@ -791,7 +826,8 @@ revoke execute on function disable_admin(uuid, uuid) from public, anon, authenti
 -- match day silently carrying over is the mistake this guards against, and
 -- a past teams_public_at would publish next year's rosters the moment teams
 -- exist. Name, format and match-day settings are always kept (editable in
--- settings); venue info and links are blanked only if asked.
+-- settings); venue info, links, and the theme color and logo (D25) are
+-- reset only if asked.
 --
 -- Returns {"status": "ok" | "stale" | "actor_disabled" | "no_tournament",
 --          "year": new year, "deleted": {table: rows}}.
@@ -805,6 +841,7 @@ create function start_new_season(
   p_clear_announcements boolean,
   p_reset_venue boolean,
   p_reset_links boolean,
+  p_reset_branding boolean,
   p_disable_other_admins boolean
 ) returns jsonb
 language plpgsql as $$
@@ -893,6 +930,11 @@ begin
       waiver_sheet_id = null
     where id = tid;
   end if;
+  -- D25: kept by default, like the other settings.
+  if p_reset_branding then
+    update tournaments set theme_color = 'orange' where id = tid;
+    delete from tournament_logos where tournament_id = tid;
+  end if;
 
   if p_disable_other_admins then
     update admins set disabled_at = now()
@@ -905,7 +947,7 @@ begin
 end;
 $$;
 revoke execute on function start_new_season(
-  uuid, int, boolean, boolean, boolean, boolean, boolean, boolean, boolean
+  uuid, int, boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean
 ) from public, anon, authenticated;
 
 -- ============================================================================
@@ -1482,8 +1524,14 @@ begin
   -- tournament-owned table with it.
   delete from tournaments where id in (select id from tournaments);
 
+  -- theme_color (D25) came after the first format-2 backups; those restore
+  -- with the default instead of failing on NOT NULL.
   insert into tournaments
-    select * from jsonb_populate_record(null::tournaments, payload->'tournament');
+    select * from jsonb_populate_record(null::tournaments,
+      jsonb_build_object('theme_color', 'orange') || (payload->'tournament'));
+  insert into tournament_logos
+    select * from jsonb_populate_recordset(null::tournament_logos,
+      coalesce(payload->'tournament_logos', '[]'::jsonb));
 
   -- FK order: submissions before the rows that cite them; registrations
   -- before teams (captain) and waivers; teams before members and matches.
@@ -1536,7 +1584,8 @@ begin
       'waivers',          jsonb_array_length(coalesce(payload->'waivers', '[]'::jsonb)),
       'matches',          jsonb_array_length(coalesce(payload->'matches', '[]'::jsonb)),
       'match_sets',       jsonb_array_length(coalesce(payload->'match_sets', '[]'::jsonb)),
-      'announcements',    jsonb_array_length(coalesce(payload->'announcements', '[]'::jsonb))
+      'announcements',    jsonb_array_length(coalesce(payload->'announcements', '[]'::jsonb)),
+      'tournament_logos', jsonb_array_length(coalesce(payload->'tournament_logos', '[]'::jsonb))
     )
   );
 end;

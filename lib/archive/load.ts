@@ -17,6 +17,8 @@ import { redactBackup } from "./redact";
 import { upgradeBackup } from "./upgrade";
 import type { RankOptions } from "../ranking";
 import { tieOrdersOf } from "../tieOrders";
+import { themeOf, type ThemeKey } from "../theme";
+import { logoDataUrl } from "../logo";
 
 /** A team member as the viewer has it: no phone, email or birthday at all. */
 export type ArchiveMember = Pick<
@@ -35,6 +37,11 @@ export interface Archive {
   /** How to rank its pools: version 1 by that year's rule (v1), which is
    *  what seeded its knockout; later ones by D24 with their tie orders. */
   rank: RankOptions;
+  /** That year's theme color and logo (D25). Files from before D25 have
+   *  neither: the default orange and no logo. */
+  theme: ThemeKey;
+  /** A data: URL, or null. */
+  logo: string | null;
   exportedAt: string | null;
   tournament: ArchiveTournament;
   teams: Team[];
@@ -172,6 +179,11 @@ export function loadArchive(text: string): LoadResult {
         up.fromVersion === 1
           ? { rule: "v1" }
           : { rule: "d24", tieOrders: tieOrdersOf(d.tournament as { tie_orders?: unknown }) },
+      theme: themeOf((d.tournament as { theme_color?: unknown }).theme_color).key,
+      // A bad logo only loses the logo, not the page.
+      logo: Array.isArray(redacted.tournament_logos)
+        ? logoDataUrl(redacted.tournament_logos[0])
+        : null,
       exportedAt: typeof redacted.exported_at === "string" ? redacted.exported_at : null,
       tournament: {
         name: d.tournament.name,

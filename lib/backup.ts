@@ -29,6 +29,8 @@ export interface BackupPayload {
   matches: unknown[];
   match_sets: unknown[];
   announcements: unknown[];
+  /** D25. Absent from backups made before it; read as none. */
+  tournament_logos: unknown[];
 }
 
 /** Null when there is no tournament yet. Throws on any read error: a backup
@@ -57,7 +59,7 @@ export async function buildBackupPayload(
     return data ?? [];
   };
 
-  const [formSubmissions, registrations, teams, waivers, matches, announcements] =
+  const [formSubmissions, registrations, teams, waivers, matches, announcements, logos] =
     await Promise.all([
       all("form_submissions"),
       all("registrations"),
@@ -65,6 +67,7 @@ export async function buildBackupPayload(
       all("waivers"),
       all("matches"),
       all("announcements"),
+      all("tournament_logos"),
     ]);
   const [teamMembers, matchSets] = await Promise.all([
     childrenOf("team_members", "team_id", teams.map((t) => t.id as string)),
@@ -82,5 +85,6 @@ export async function buildBackupPayload(
     matches,
     match_sets: matchSets,
     announcements,
+    tournament_logos: logos,
   };
 }

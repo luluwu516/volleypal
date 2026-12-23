@@ -745,6 +745,18 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 - **logo 在設定頁上傳，存在資料庫**，限 200KB 以內，接受 PNG、JPG、WebP。不接受 SVG（可以夾帶 script）。存在資料庫是為了讓 logo 跟著備份匯出，歷屆紀錄頁也能顯示當年的 logo 和主題色，而且不用另外設定檔案儲存空間
 - **套用範圍**：App 內的標題列（logo 和盃賽名稱）、按鈕和強調色、瀏覽器的 `theme-color`。**主畫面圖示（PWA manifest 的 icons）和 App 名稱固定是 VolleyPal**，因為手機系統會快取已安裝的圖示，換了也不會更新
 
+**D25 已實作**（`v2` 分支）：
+- **色盤**在 [lib/theme.ts](lib/theme.ts)：橘（預設，目前的顏色）、綠、青綠、天藍、藍、靛藍、紫、粉紅，共 8 色（2026-12 主辦選定）。刻意不放琥珀 / 黃（警告、金級）和紅（刪除、錯誤）。每色有 4 個色階（按鈕、漸層起點、漸層終點、小字強調），`tests/theme.test.ts` 檢查每個色階在背景和卡片上的對比都 ≥ 4.5:1，按鈕上的深色字也是
+- **主題色**存在 `tournaments.theme_color`（色盤的 key，資料庫 CHECK 只接受這 8 個）。根 layout 把 `themeStyle()` 的 CSS 變數（`--primary`、`--ring`、`--brand-strong`、`--brand-to`、`--brand-soft`）寫在 `<html>` 的 inline style，`generateViewport()` 把 `theme-color` 換成主題色。主題色相關的 class 一律用這些變數（`bg-primary`、`text-brand-soft`、`from-brand-strong to-brand-to`…），**不要再寫死 `orange-*`**。銅級標示的橘色不是主題色，維持不變；`global-error.tsx` 讀不到資料庫，維持橘色
+- **logo 另外存一張表 `tournament_logos`**（2026-12 決定，不放在 tournaments）：tournaments 每次都用 `select *` 讀，連每支手機每 5 秒一次的公告輪詢也是，270KB 的欄位放在那裡會讓資料庫流量爆掉。內容存 base64，跟著備份匯出、匯入。RLS 開啟、沒有 policy
+- **顯示**：頁面用 `/api/logo?v=<updated_at 毫秒>`（`getLogoSrc()` 只讀 `updated_at`）。同網域，CSP 的 `img-src 'self'` 本來就允許，`proxy.ts` 沒有改。`v` 是目前版本時，瀏覽器和 Vercel CDN 都快取一年（`s-maxage`；換 logo 就換網址），其他情況要重新驗證；回應帶 `nosniff` 和 `sandbox` CSP。沒上傳 logo 時用 VolleyPal 的 `/logo.png`
+- **上傳**：`POST /api/admin/logo`（multipart 的 `file`）/ `DELETE` 移除，`requireUnlockedAdmin()`，不需要 PIN（重新上傳就能復原）。檔案類型**看檔案開頭的位元組**（[lib/logo.ts](lib/logo.ts) 的 `sniffImage()`），不看檔名和瀏覽器送的類型，所以改名成 .png 的 SVG 會被擋。超過 200KB 回 413
+- **標題列**（[AppHeader.tsx](components/nav/AppHeader.tsx)，2026-12 決定）：首頁是 logo + 盃賽名稱；其他頁面是 logo + 兩行（上面小字盃賽名稱、下面原本的頁面標題或返回連結），返回頁面整塊都是返回連結。首頁 Hero 有盃賽 logo 就用它，名稱的漸層跟著主題色
+- **設定頁**：「主題色和 logo」卡片（[BrandingForm.tsx](app/admin/settings/_components/BrandingForm.tsx)），點色塊立即儲存；logo 可上傳、更換、移除（移除要按兩次確認）
+- **開始新一屆**：預設保留；勾選「主題色和 logo」才會改回橘色並刪除 logo（`start_new_season()` 的 `p_reset_branding`）
+- **備份**：`tournament_logos` 加進備份，`format_version` **沒有加 1**：v2 還沒上線，沒有真的格式 2 備份。比這更早的格式 2 備份（例如 `backup-v2-team.json`）沒有這兩項，匯入時主題色用橘色、沒有 logo；歷屆紀錄頁也一樣
+- **歷屆紀錄頁**：`Archive.theme` / `Archive.logo`。去個資時保留 `tournament_logos`；logo 用 data: URL 顯示（CSP 已允許），`logoDataUrl()` 再檢查一次檔案內容，不合格就不顯示 logo。主題色的 CSS 變數只套在檢視區塊上，所以後台用今年的顏色，檢視區塊用當年的顏色
+
 ## 新基準需要的 schema 變更
 
 新 `0001` 要包含的內容：
@@ -753,13 +765,14 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
   - 新增 `registration_mode`、`num_groups`、`min_team_size`、`max_team_size`、`foreign_quota_scope`、`tier_options`、對帳用的回應 Sheet ID（報名表、waiver 各一）、開打時間 `day_starts_at`（D11 的預估結束時間）
   - 外籍上限沿用 `max_non_taiwanese`，或改名為較中性的名稱（實作時決定）
   - 移除 `skip_third_place`、`skip_silver_bracket`、`skip_silver_third_place`（D19）
-  - 新增主題色和 logo（D25）；D24 主辦決定的同分順序 `tie_orders`（已加入）。新基準上線前要寫進 `0001`
+  - 主題色 `theme_color`（D25，logo 另外放在 `tournament_logos` 表）；D24 主辦決定的同分順序 `tie_orders`（都已加入）
 - `grouping_strategy` enum 加入 `balanced`，以及 D23 的生肖三合、血型各兩個值
 - `matches`：
   - `group_label` 改為文字（A–D）
   - 以 `stage` / `tier` / `round` / `slot` 取代 `phase`
   - 以 `team_a_from` / `team_b_from` / `referee_from` 取代 `team_a_source` / `team_b_source`（D20）
 - 新增 `form_submissions`（D21）
+- 新增 `tournament_logos`（D25，已加入）
 - 新增 `waivers`（含 `submission_id`、配對方式、封存狀態）；移除 `pending_waivers` 和 `registrations.waiver_signed_at`（D10）
 - `registrations`：新增 `submission_id` 和 `blood_type`（D23），移除 `raw_form_payload`。生日、MBTI 在 v1 已可為 null，不需要改；「選填」只牽涉報名表和分隊策略的檢查
 - `admins` 新增 `disabled_at`（D18）

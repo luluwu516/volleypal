@@ -170,6 +170,12 @@ export function NewSeasonWizard({
             detail="規則文件、報名表與 waiver 網址、回應試算表"
           />
           <Toggle
+            checked={reset.branding}
+            onChange={(v) => setReset({ ...reset, branding: v })}
+            label="主題色和 logo"
+            detail="主題色改回橘色，移除 logo"
+          />
+          <Toggle
             checked={disableOthers}
             onChange={setDisableOthers}
             label="停用其他管理員"

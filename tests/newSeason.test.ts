@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_CLEAR,
+  DEFAULT_RESET,
   applyClearImplications,
   confirmNameMatches,
 } from "@/lib/newSeason";
@@ -50,5 +51,11 @@ describe("confirmNameMatches", () => {
   });
   it("rejects empty input even against an empty name", () => {
     expect(confirmNameMatches("  ", "")).toBe(false);
+  });
+});
+
+describe("DEFAULT_RESET", () => {
+  it("keeps every setting by default, the theme color and logo included (D25)", () => {
+    expect(DEFAULT_RESET).toEqual({ venue: false, links: false, branding: false });
   });
 });

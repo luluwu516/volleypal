@@ -7,9 +7,12 @@ import { MAX_TEAMS, MIN_TEAMS, TierOptionsSchema, isValidTeamCount } from "@/lib
 import { GROUPING_STRATEGIES } from "@/lib/classifiers";
 import { registrationModeLocked } from "@/lib/registrationMode";
 import type { GroupingStrategy } from "@/lib/db/types";
+import { THEME_KEYS } from "@/lib/theme";
 
 const Body = z.object({
   name: z.string().min(1).max(120).optional(),
+  // D25: a key of the fixed palette.
+  theme_color: z.enum(THEME_KEYS).optional(),
   year: z.number().int().min(2000).max(2100).optional(),
   grouping_strategy: z
     .enum(GROUPING_STRATEGIES as [GroupingStrategy, ...GroupingStrategy[]])

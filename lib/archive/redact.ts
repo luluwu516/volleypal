@@ -30,6 +30,8 @@ const KEPT = [
   "registrations",
   "matches",
   "match_sets",
+  // That year's logo (D25): an image, no personal data.
+  "tournament_logos",
 ];
 
 const DROP = new Set<string>([...PII_KEYS, ...BLOB_KEYS]);

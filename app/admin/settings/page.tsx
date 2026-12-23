@@ -1,4 +1,4 @@
-import { getCurrentTournament, listRegistrations } from "@/lib/db/repository";
+import { getCurrentTournament, getLogoSrc, listRegistrations } from "@/lib/db/repository";
 import { missingDataCounts } from "@/lib/classifiers";
 import { registrationModeLocked } from "@/lib/registrationMode";
 import { TournamentSettingsForm } from "../_components/TournamentSettingsForm";
@@ -9,6 +9,7 @@ import { ExportButton } from "./_components/ExportButton";
 import { CsvExportButtons } from "./_components/CsvExportButtons";
 import { ImportButton } from "./_components/ImportButton";
 import { SeasonDatesForm } from "./_components/SeasonDatesForm";
+import { BrandingForm } from "./_components/BrandingForm";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 
@@ -18,6 +19,7 @@ export default async function SettingsPage() {
   const tournament = await getCurrentTournament();
   const sess = await requireAdminPage();
   const locked = Boolean(sess.locked);
+  const logoSrc = tournament ? await getLogoSrc(tournament.id) : null;
   const active = tournament
     ? (await listRegistrations(tournament.id)).filter((r) => r.is_active)
     : [];
@@ -44,6 +46,12 @@ export default async function SettingsPage() {
             opensAt={tournament.registration_opens_at}
             closesAt={tournament.registration_closes_at}
             matchDay={tournament.match_day_date}
+            disabled={locked}
+          />
+          <BrandingForm
+            tournamentId={tournament.id}
+            themeColor={tournament.theme_color}
+            logoSrc={logoSrc}
             disabled={locked}
           />
           <TournamentSettingsForm

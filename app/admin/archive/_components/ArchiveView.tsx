@@ -14,6 +14,8 @@ import { GroupStandings } from "@/components/ranking/GroupStandings";
 import { RoundRobinMatrix } from "@/components/ranking/RoundRobinMatrix";
 import { Bracket } from "@/components/ranking/Bracket";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import Image from "next/image";
+import { themeStyle } from "@/lib/theme";
 
 const MEDAL: Record<number, string> = { 1: "🥇", 2: "🥈", 3: "🥉" };
 
@@ -36,11 +38,27 @@ export function ArchiveView({ archive, file }: { archive: Archive; file: string 
   for (const m of members) byTeam.set(m.team_id, [...(byTeam.get(m.team_id) ?? []), m]);
 
   return (
-    <div className="flex flex-col gap-4">
-      <section className="rounded-lg border border-border/50 p-3">
-        <h2 className="text-lg font-bold">
-          {t.name}
-          <span className="ml-2 text-sm font-normal text-muted-foreground">{t.year}</span>
+    // That year's theme color (D25): the same CSS variables the live site
+    // sets on <html>, scoped to this view.
+    <div className="flex flex-col gap-4" style={themeStyle(archive.theme) as React.CSSProperties}>
+      <section className="rounded-lg border border-primary/40 p-3">
+        <h2 className="flex items-center gap-2 text-lg font-bold">
+          {archive.logo && (
+            // A data: URL from the file (CSP img-src allows data:), checked
+            // to be PNG / JPEG / WebP by loadArchive.
+            <Image
+              src={archive.logo}
+              alt=""
+              width={32}
+              height={32}
+              unoptimized
+              className="size-8 shrink-0 rounded object-contain"
+            />
+          )}
+          <span className="bg-gradient-to-br from-brand-strong to-brand-to bg-clip-text text-transparent">
+            {t.name}
+          </span>
+          <span className="text-sm font-normal text-muted-foreground">{t.year}</span>
         </h2>
         <p className="mt-1 text-xs text-muted-foreground">
           {[

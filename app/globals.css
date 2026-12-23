@@ -36,8 +36,15 @@
   --popover: oklch(0.208 0.042 265.755);
   --popover-foreground: oklch(0.984 0.003 247.858);
 
-  /* Primary: orange-500 (#f97316) */
+  /* Primary: orange-500 (#f97316). The cup's theme color (D25) overrides
+     --primary, --ring and the --brand-* shades below with an inline style
+     on <html> (lib/theme.ts themeStyle); these are the orange defaults. */
   --primary: oklch(0.705 0.213 47.604);
+  /* Gradient start / end and small accent text (orange-400, amber-400,
+     orange-300). */
+  --brand-strong: #fb923c;
+  --brand-to: #fbbf24;
+  --brand-soft: #fdba74;
   --primary-foreground: oklch(0.129 0.042 264.695);
 
   /* Secondary / muted: subtle slate tones */
@@ -78,6 +85,9 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-brand-strong: var(--brand-strong);
+  --color-brand-to: var(--brand-to);
+  --color-brand-soft: var(--brand-soft);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);

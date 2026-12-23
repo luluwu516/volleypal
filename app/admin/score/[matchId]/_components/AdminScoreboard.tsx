@@ -475,12 +475,12 @@ function Side({
         onClick={onPlus}
         disabled={disabled}
         aria-label={`${name} 得分 +1`}
-        className="relative w-full py-3 rounded-xl ring-1 ring-orange-500/40 bg-orange-500/5 hover:bg-orange-500/15 active:bg-orange-500/25 active:scale-[0.98] transition disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+        className="relative w-full py-3 rounded-xl ring-1 ring-primary/40 bg-primary/5 hover:bg-primary/15 active:bg-primary/25 active:scale-[0.98] transition disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-strong"
       >
-        <span className="absolute top-1.5 right-2 text-[10px] font-semibold uppercase tracking-wider text-orange-300/80">
+        <span className="absolute top-1.5 right-2 text-[10px] font-semibold uppercase tracking-wider text-brand-soft/80">
           點擊 +1
         </span>
-        <span className="block text-6xl font-bold tabular-nums bg-gradient-to-br from-orange-500 to-amber-400 bg-clip-text text-transparent">
+        <span className="block text-6xl font-bold tabular-nums bg-gradient-to-br from-primary to-brand-to bg-clip-text text-transparent">
           {score}
         </span>
       </button>

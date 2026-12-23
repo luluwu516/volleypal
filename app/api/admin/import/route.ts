@@ -36,6 +36,7 @@ const Body = z.object({
     matches: z.array(Row).default([]),
     match_sets: z.array(Row).default([]),
     announcements: z.array(Row).default([]),
+    tournament_logos: z.array(Row).default([]),
   }),
 });
 

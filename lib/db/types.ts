@@ -139,6 +139,8 @@ export interface Tournament {
   venue_drink_options: string | null;
   dinner_venue_name: string | null;
   dinner_venue_address: string | null;
+  /** D25: a key of THEME_COLORS (lib/theme.ts); read it through themeOf(). */
+  theme_color: string;
   created_at: string;
 }
 
@@ -228,4 +230,12 @@ export interface Announcement {
   source: AnnouncementSource;
   created_at: string;
   expires_at: string | null;
+}
+
+/** D25: the cup's logo, at most one per tournament. `data` is base64. */
+export interface TournamentLogo {
+  tournament_id: string;
+  mime: "image/png" | "image/jpeg" | "image/webp";
+  data: string;
+  updated_at: string;
 }
