@@ -8,16 +8,21 @@ import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/EmptyState";
 import { fmtDateTime } from "@/lib/formatTime";
 import { requireAdminPage } from "@/lib/auth/getSession";
+import { LockedBanner } from "@/components/LockedBanner";
 import { rawMatchLabel, teamOrSource } from "@/lib/matchLabels";
 
 export const dynamic = "force-dynamic";
 
 export default async function ScoreListPage() {
-  await requireAdminPage();
+  // Referee mode lands here from every other admin page, so this is where
+  // it's unlocked.
+  const sess = await requireAdminPage({ allowLocked: true });
+  const banner = sess.locked ? <LockedBanner /> : null;
   const tournament = await getCurrentTournament();
   if (!tournament) {
     return (
       <div className="flex flex-col gap-4">
+        {banner}
         <h1 className="text-xl font-bold">挑場比賽</h1>
         <EmptyState
           glyph="🗂"
@@ -38,6 +43,7 @@ export default async function ScoreListPage() {
   const matches = allMatches.filter((m) => m.status !== "canceled");
   return (
     <div className="flex flex-col gap-3">
+      {banner}
       <h1 className="text-xl font-bold">挑場比賽</h1>
       {matches.length === 0 && (
         <EmptyState

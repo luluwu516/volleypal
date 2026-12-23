@@ -17,6 +17,9 @@ import {
 import type { Announcement } from "@/lib/db/types";
 import { cache } from "react";
 import { themeOf, themeStyle } from "@/lib/theme";
+import { isMatchDay } from "@/lib/matchDay";
+
+const APP_TZ = process.env.NEXT_PUBLIC_APP_TZ || "America/Los_Angeles";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -105,11 +108,16 @@ export default async function RootLayout({
   try {
     if (tournament) {
       initialAnnouncements = await listAnnouncements(tournament.id);
-      emergencyConfig = {
-        tournamentId: tournament.id,
-        numCourts: tournament.num_courts,
-        allowed: tournament.allow_player_broadcast,
-      };
+      // The emergency button only exists on the match day; the broadcast
+      // route refuses other days too. Turned off on the day, it still shows
+      // (greyed) so players know it's there and paused.
+      if (isMatchDay(tournament.match_day_date, new Date(), APP_TZ)) {
+        emergencyConfig = {
+          tournamentId: tournament.id,
+          numCourts: tournament.num_courts,
+          allowed: tournament.allow_player_broadcast,
+        };
+      }
     }
   } catch {
     // DB unavailable — banner will hydrate from /api/announcements poll

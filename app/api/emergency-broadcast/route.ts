@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { tryRateLimit, clientIp } from "@/lib/rateLimit";
+import { isMatchDay } from "@/lib/matchDay";
 import {
   composeBody,
   isValidLocationKey,
@@ -16,7 +17,10 @@ import {
  *
  *   1. Client-side cooldown (localStorage, 10 min) — advisory. Best-effort
  *      because a private-browsing session can bypass it.
- *   2. Server per-IP throttle — 10 min, max 2. Authoritative.
+ *   2. Server per-IP throttle — 10 min, max 5. Authoritative. Not 1–2:
+ *      phones on the venue's WiFi all share one IP, and two pranks must not
+ *      leave a real emergency stuck in cooldown. Floods are what layer 3
+ *      is for.
  *   3. Global per-tournament ceiling — 30 min, max 3 player broadcasts. If
  *      breached, we DOWNGRADE the level from `urgent` (blocking modal) to
  *      `info` (dismissible banner) instead of blocking outright. The 4th
@@ -24,6 +28,12 @@ import {
  *      against noise from the first three. This preserves the promise "the
  *      first emergency always gets through as urgent" while capping the
  *      urgent-modal frequency.
+ *
+ * Only open on the match day (in NEXT_PUBLIC_APP_TZ); no match day set →
+ * closed. The button is on every page all year, and outside the event a tap
+ * would put a full-screen "someone is injured" alert in front of every
+ * visitor. The layout hides the button on other days; this is the check
+ * that counts.
  *
  * Kill switch (`tournaments.allow_player_broadcast`) blocks ALL sends when
  * off but leaves already-published broadcasts alone. Turning it off in the
@@ -55,6 +65,9 @@ const Body = z.object({
 const URGENT_EXPIRES_MIN = 45;
 const GLOBAL_CAP = 3;
 const GLOBAL_WINDOW_MIN = 30;
+const PER_IP_CAP = 5;
+const PER_IP_WINDOW_SEC = 600;
+const TZ = process.env.NEXT_PUBLIC_APP_TZ || "America/Los_Angeles";
 
 export async function POST(req: Request) {
   let parsed: z.infer<typeof Body>;
@@ -72,11 +85,17 @@ export async function POST(req: Request) {
   // Kill switch + num_courts check in a single query.
   const { data: tournament, error: tErr } = await db
     .from("tournaments")
-    .select("id, num_courts, allow_player_broadcast")
+    .select("id, num_courts, allow_player_broadcast, match_day_date")
     .eq("id", parsed.tournament_id)
     .maybeSingle();
   if (tErr || !tournament) {
     return NextResponse.json({ error: "tournament not found" }, { status: 404 });
+  }
+  if (!isMatchDay(tournament.match_day_date, new Date(), TZ)) {
+    return NextResponse.json(
+      { error: "緊急廣播只在比賽日當天開放" },
+      { status: 403 },
+    );
   }
   if (!tournament.allow_player_broadcast) {
     return NextResponse.json(
@@ -122,8 +141,8 @@ export async function POST(req: Request) {
   const ip = clientIp(req);
   const ok = await tryRateLimit(
     `emergency-broadcast:${parsed.tournament_id}:${ip}`,
-    2,
-    600,
+    PER_IP_CAP,
+    PER_IP_WINDOW_SEC,
   );
   if (!ok) {
     return NextResponse.json(
@@ -180,7 +199,7 @@ export async function POST(req: Request) {
     level,
     // Client uses this to gray the button until at least the per-IP
     // window has passed. Not authoritative — server still re-checks.
-    cooldown_until: new Date(Date.now() + 600 * 1000).toISOString(),
+    cooldown_until: new Date(Date.now() + PER_IP_WINDOW_SEC * 1000).toISOString(),
     downgraded: overCap,
   });
 }

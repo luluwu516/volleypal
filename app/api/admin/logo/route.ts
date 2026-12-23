@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireUnlockedAdmin } from "@/lib/auth/getSession";
+import { errorText } from "@/lib/auth/guard";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { getCurrentTournament } from "@/lib/db/repository";
 import { MAX_LOGO_BYTES, checkLogo, toBase64 } from "@/lib/logo";
@@ -11,12 +12,6 @@ import { MAX_LOGO_BYTES, checkLogo, toBase64 } from "@/lib/logo";
  * The type is decided by the file's bytes (lib/logo.ts), never by its name
  * or the Content-Type the browser claims, so a renamed SVG is refused.
  */
-
-function errorMessage(e: unknown): string {
-  return typeof e === "object" && e && "message" in e
-    ? String((e as { message: unknown }).message)
-    : String(e);
-}
 
 async function guard(): Promise<Response | null> {
   try {
@@ -71,7 +66,7 @@ export async function POST(req: Request) {
     if (error) throw error;
     return NextResponse.json({ ok: true, mime: check.mime, bytes: bytes.length });
   } catch (e) {
-    return NextResponse.json({ error: errorMessage(e) }, { status: 500 });
+    return NextResponse.json({ error: errorText(e) }, { status: 500 });
   }
 }
 
@@ -88,6 +83,6 @@ export async function DELETE() {
     if (error) throw error;
     return NextResponse.json({ ok: true });
   } catch (e) {
-    return NextResponse.json({ error: errorMessage(e) }, { status: 500 });
+    return NextResponse.json({ error: errorText(e) }, { status: 500 });
   }
 }

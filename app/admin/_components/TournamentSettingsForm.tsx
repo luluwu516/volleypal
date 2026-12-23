@@ -415,8 +415,9 @@ export function TournamentSettingsForm({
                 開放球員緊急廣播
               </span>
               <span className="block text-xs text-muted-foreground mt-0.5">
-                球員可從 App 底部 🚨 送出「缺器材 / 有人受傷」廣播。關閉後
-                新的廣播被擋,已發出的廣播照原本流程過期或手動刪除。
+                球員可從 App 底部 🚨 送出「缺器材 / 有人受傷」廣播。只在比賽日
+                當天開放（其他日子不顯示按鈕），沒填比賽日就不會開放。比賽日當天也
+                可以關閉：關閉後新的廣播被擋,已發出的廣播照原本流程過期或手動刪除。
               </span>
             </span>
           </label>

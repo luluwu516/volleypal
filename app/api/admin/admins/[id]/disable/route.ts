@@ -4,6 +4,7 @@ import { getAdminSession } from "@/lib/auth/getSession";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { verifyAdminPin } from "@/lib/auth/pin";
 import { tryRateLimit, clientIp } from "@/lib/rateLimit";
+import { errorText } from "@/lib/auth/guard";
 
 /**
  * Disable an admin (D18). Disabled rather than deleted, so confirmed_by,
@@ -65,10 +66,6 @@ export async function POST(
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error("disable admin failed", e);
-    const message =
-      typeof e === "object" && e && "message" in e
-        ? String((e as { message: unknown }).message)
-        : "error";
-    return NextResponse.json({ error: message }, { status: 400 });
+    return NextResponse.json({ error: errorText(e) }, { status: 400 });
   }
 }

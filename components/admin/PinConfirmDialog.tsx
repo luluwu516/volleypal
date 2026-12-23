@@ -100,7 +100,14 @@ export function PinConfirmDialog({
             <Button
               type="button"
               variant="outline"
-              onClick={onClose}
+              // Clear the PIN like Esc / tapping outside do. The component
+              // stays mounted while closed, so a PIN left here would be
+              // pre-filled the next time the dialog opens — one tap from
+              // confirming, which is what the PIN is meant to prevent.
+              onClick={() => {
+                reset();
+                onClose();
+              }}
               disabled={busy}
               className="flex-1"
             >
