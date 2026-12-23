@@ -343,7 +343,7 @@ function MemberRow({
             </p>
           </div>
           {waiversOf(r.id).map((w) => (
-            <WaiverDetail key={w.id} waiver={w} registration={r} disabled={disabled} />
+            <WaiverDetail key={w.id} waiver={w} registration={r} />
           ))}
           {!isCaptain && (
             <div className="flex gap-2">

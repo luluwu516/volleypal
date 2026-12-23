@@ -115,7 +115,6 @@ export function WaitlistTable({ waitlist, disabled = false }: Props) {
                 <div className="flex-1 min-w-0 flex items-center gap-2">
                   <RegistrationNameCell
                     registration={r}
-                    disabled={disabled}
                     showDeactivate={false}
                     onDeleteRequested={() => setPendingDelete(r)}
                     className="text-left font-medium truncate rounded px-1 -mx-1 hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-60 disabled:cursor-not-allowed min-w-0"

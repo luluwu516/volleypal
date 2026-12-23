@@ -30,12 +30,10 @@ const TZ = process.env.NEXT_PUBLIC_APP_TZ || "America/Los_Angeles";
 export function SubmissionReviewList({
   open,
   ignored,
-  disabled = false,
 }: {
   /** needs_review rows, plus stuck 'received' rows (reason null). */
   open: FormSubmission[];
   ignored: FormSubmission[];
-  disabled?: boolean;
 }) {
   if (open.length === 0 && ignored.length === 0) return null;
 
@@ -49,7 +47,7 @@ export function SubmissionReviewList({
           </h2>
           <ul className="flex flex-col divide-y divide-border/40 rounded-lg border border-amber-500/40 bg-amber-500/5">
             {open.map((s) => (
-              <SubmissionRow key={s.id} sub={s} disabled={disabled} />
+              <SubmissionRow key={s.id} sub={s} />
             ))}
           </ul>
           <p className="mt-1.5 text-[11px] text-muted-foreground">
@@ -64,7 +62,7 @@ export function SubmissionReviewList({
           </summary>
           <ul className="mt-1.5 flex flex-col divide-y divide-border/40 rounded-lg border border-border/40">
             {ignored.map((s) => (
-              <SubmissionRow key={s.id} sub={s} disabled={disabled} />
+              <SubmissionRow key={s.id} sub={s} />
             ))}
           </ul>
         </details>
@@ -73,13 +71,7 @@ export function SubmissionReviewList({
   );
 }
 
-function SubmissionRow({
-  sub,
-  disabled,
-}: {
-  sub: FormSubmission;
-  disabled: boolean;
-}) {
+function SubmissionRow({ sub }: { sub: FormSubmission }) {
   const router = useRouter();
   const [busy, setBusy] = useState<ReviewAction | null>(null);
   // 以新名單取代: the plan the PIN dialog shows; null = dialog closed.
@@ -224,7 +216,7 @@ function SubmissionRow({
             size="sm"
             variant="outline"
             onClick={() => act("reopen")}
-            disabled={disabled || busy !== null}
+            disabled={busy !== null}
           >
             復原
           </Button>
@@ -235,7 +227,7 @@ function SubmissionRow({
                 size="sm"
                 variant="outline"
                 onClick={() => (reason === "duplicate_team" ? openReplace() : act("apply"))}
-                disabled={disabled || busy !== null}
+                disabled={busy !== null}
                 className="flex-1"
               >
                 {reason === "possible_duplicate"
@@ -251,7 +243,7 @@ function SubmissionRow({
               size="sm"
               variant="outline"
               onClick={() => act("resolve")}
-              disabled={disabled || busy !== null}
+              disabled={busy !== null}
               className="flex-1"
             >
               已手動處理
@@ -260,7 +252,7 @@ function SubmissionRow({
               size="sm"
               variant="ghost"
               onClick={() => act("ignore")}
-              disabled={disabled || busy !== null}
+              disabled={busy !== null}
               className="text-muted-foreground"
             >
               忽略

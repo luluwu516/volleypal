@@ -119,13 +119,12 @@ export default async function TeamsPage() {
           disabled={locked}
         />
         <WaiverStoreProvider waivers={waivers} adminNames={adminNames}>
-          <SubmissionReviewList open={reviewOpen} ignored={reviewIgnored} disabled={locked} />
+          <SubmissionReviewList open={reviewOpen} ignored={reviewIgnored} />
           <PendingWaiverList
             open={unmatchedWaivers.open}
             archived={unmatchedWaivers.archived}
             registrations={registrations}
             teamNameOf={teamNameOf}
-            disabled={locked}
           />
           <TeamReviewBoard
             teams={teams}
@@ -226,17 +225,12 @@ export default async function TeamsPage() {
             disabled={locked}
           />
 
-          <SubmissionReviewList
-            open={reviewOpen}
-            ignored={reviewIgnored}
-            disabled={locked}
-          />
+          <SubmissionReviewList open={reviewOpen} ignored={reviewIgnored} />
 
           <PendingWaiverList
             open={unmatchedWaivers.open}
             archived={unmatchedWaivers.archived}
             registrations={registrations}
-            disabled={locked}
           />
 
           <RegistrationTabs registrations={registrations} disabled={locked} />

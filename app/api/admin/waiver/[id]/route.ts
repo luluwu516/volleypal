@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getAdminSession } from "@/lib/auth/getSession";
+import { errorText } from "@/lib/auth/guard";
 import { supabaseAdmin } from "@/lib/supabase/server";
 
 /**
@@ -124,12 +125,6 @@ export async function POST(
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error("waiver action failed", e);
-    const message =
-      e instanceof Error
-        ? e.message
-        : typeof e === "object" && e && "message" in e
-          ? String((e as { message: unknown }).message)
-          : "error";
-    return NextResponse.json({ error: message }, { status: 400 });
+    return NextResponse.json({ error: errorText(e) }, { status: 400 });
   }
 }
