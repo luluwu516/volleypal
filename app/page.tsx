@@ -44,8 +44,16 @@ export const revalidate = 30;
 
 export default async function HomePage() {
   const tournament = await safe(getCurrentTournament, null);
+  const teamMode = tournament?.registration_mode === "team";
+  // Team mode: a team exists as soon as its form arrives, but only confirmed
+  // teams are ever shown (/teams), so only they count here.
   const teamCount = tournament
-    ? await safe(async () => (await listTeams(tournament.id)).length, 0)
+    ? await safe(
+        async () =>
+          (await listTeams(tournament.id)).filter((t) => !teamMode || t.confirmed_at)
+            .length,
+        0,
+      )
     : 0;
   const logoSrc = tournament ? await safe(() => getLogoSrc(tournament.id), null) : null;
 
@@ -53,12 +61,14 @@ export default async function HomePage() {
   // the admin-confirm step — the Google Form itself never closes — so a full
   // roster means "you'll land on the waitlist", not "don't bother". Falls
   // back to not-full on a count error so we never wrongly discourage a
-  // signup.
-  const activeCount = tournament
-    ? await safe(() => countActiveRegistrations(tournament.id), 0)
-    : 0;
+  // signup. Individual mode only: team mode has no player cap (confirming a
+  // team makes all its members active, past any max_active_participants).
+  const activeCount =
+    tournament && !teamMode
+      ? await safe(() => countActiveRegistrations(tournament.id), 0)
+      : 0;
   const rosterFull = Boolean(
-    tournament && activeCount >= tournament.max_active_participants,
+    tournament && !teamMode && activeCount >= tournament.max_active_participants,
   );
 
   // Roster gate: derive one of four states for the accordion body so the
@@ -163,18 +173,26 @@ export default async function HomePage() {
                 </AccordionTrigger>
                 <AccordionContent className="px-4 text-sm text-muted-foreground flex flex-col gap-2">
                   {rosterState === "no-teams" && (
-                    <p>尚未分隊,請等待主辦公布時間。</p>
+                    <p>
+                      {teamMode
+                        ? "還沒有確認的隊伍,請等待主辦公布時間。"
+                        : "尚未分隊,請等待主辦公布時間。"}
+                    </p>
                   )}
                   {rosterState === "no-time" && (
-                    <p>已分隊完成,公開時間尚未安排。</p>
+                    <p>
+                      {teamMode
+                        ? "名單尚未公開,公開時間尚未安排。"
+                        : "已分隊完成,公開時間尚未安排。"}
+                    </p>
                   )}
                   {rosterState === "waiting" && publishAt && (
                     <>
                       <p>
                         預計公開:
                         <span className="ml-1 text-foreground font-medium">
-                          {formatInTimeZone(publishAt, TZ, "MM/dd HH:mm")}
-                          {" (PT)"}
+                          {/* Abbreviation from the app's time zone (PST, PDT…). */}
+                          {formatInTimeZone(publishAt, TZ, "MM/dd HH:mm (zzz)")}
                         </span>
                       </p>
                       {msUntilPublish !== null &&
