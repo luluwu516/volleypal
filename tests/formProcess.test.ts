@@ -288,3 +288,99 @@ describe("googleResponseId", () => {
     expect(googleResponseId("2_ABaOnud")).toBeNull();
   });
 });
+
+describe("processSubmission: a submission older than the data it would replace", () => {
+  // The registration came from sub-new; sub-old is a missed row that
+  // reconciliation brings in later.
+  const tables = (current: string | null, waivers: Row[] = []): Record<string, Row[]> => ({
+    form_submissions: [{ id: "sub-new", tournament_id: T, submitted_at: current, form_response_id: "2_NEW:1" }],
+    registrations: [
+      { id: "reg-a", tournament_id: T, submission_id: "sub-new", name: "Wang Xiaoming", email: "w@example.com", position: "setter" },
+    ],
+    waivers,
+  });
+  const at = (s: SubmissionToProcess, submitted_at: string | null) => ({ ...s, submitted_at });
+  const older = (name = "Wang Xiaoming") =>
+    at(sub("sub-old", form(name, "w@example.com", { 位置: ["libero"] }), "sheet:registration:aaaa"), "2027-01-05T18:00:00.000Z");
+
+  it("doesn't overwrite the registration or its submission_id, and says why", async () => {
+    const t = tables("2027-02-10T18:00:00.000Z");
+    const out = await processSubmission(fakeDb(t), older(), ctx);
+    expect(out.status).toBe("applied");
+    expect(out.detail).toContain("這筆比既有報名的送出舊");
+    expect(out.detail).toContain("沒有覆蓋");
+    expect(t.registrations[0]).toMatchObject({ position: "setter", submission_id: "sub-new" });
+  });
+
+  it("isn't stopped at email_shared either: an older send never overwrites, whatever the name", async () => {
+    const t = tables("2027-02-10T18:00:00.000Z");
+    const out = await processSubmission(fakeDb(t), older("Wang Meili"), ctx);
+    expect(out.status).toBe("applied");
+    expect(t.registrations[0]).toMatchObject({ name: "Wang Xiaoming", submission_id: "sub-new" });
+  });
+
+  it("still attaches an unmatched waiver with the same email", async () => {
+    const t = tables("2027-02-10T18:00:00.000Z", [
+      { id: "w", tournament_id: T, email: "w@example.com", registration_id: null, archived_at: null },
+    ]);
+    const out = await processSubmission(fakeDb(t), older(), ctx);
+    expect(out.detail).toContain("配對 1 份 waiver");
+    expect(t.waivers[0].registration_id).toBe("reg-a");
+  });
+
+  it("a newer submission updates as before", async () => {
+    const t = tables("2027-01-01T18:00:00.000Z");
+    const out = await processSubmission(fakeDb(t), older(), ctx);
+    expect(out.status).toBe("applied");
+    expect(t.registrations[0]).toMatchObject({ position: "libero", submission_id: "sub-old" });
+  });
+
+  it("without a time on either side, updates as before", async () => {
+    const noCurrent = tables(null);
+    await processSubmission(fakeDb(noCurrent), older(), ctx);
+    expect(noCurrent.registrations[0]).toMatchObject({ position: "libero", submission_id: "sub-old" });
+
+    const noIncoming = tables("2027-02-10T18:00:00.000Z");
+    await processSubmission(fakeDb(noIncoming), at(older(), null), ctx);
+    expect(noIncoming.registrations[0]).toMatchObject({ position: "libero", submission_id: "sub-old" });
+  });
+
+  describe("team form", () => {
+    const teamForm = {
+      隊伍名稱: ["排球好朋友"],
+      隊長姓名: ["王小明"],
+      "隊長 Email": ["cap@example.com"],
+      "隊員 2 姓名": ["李大華"],
+      "隊員 2 Email": ["lee@example.com"],
+    };
+    // apply_team_submission is SQL; here it answers as it does for a
+    // roster that duplicates team-1.
+    const withRpc = (t: Record<string, Row[]>) => ({
+      ...fakeDb(t),
+      rpc: async () => ({
+        data: { status: "needs_review", reason: "duplicate_team", team_id: "team-1", detail: "已有隊伍「排球好朋友」" },
+        error: null,
+      }),
+    }) as unknown as SupabaseClient;
+    const teamTables = (current: string): Record<string, Row[]> => ({
+      form_submissions: [{ id: "sub-new", tournament_id: T, submitted_at: current }],
+      teams: [{ id: "team-1", tournament_id: T, submission_id: "sub-new" }],
+    });
+    const teamCtx = { ...ctx, registrationMode: "team" as const };
+    const oldRoster = at(sub("sub-old", teamForm, null, "team_registration"), "2027-01-05T18:00:00.000Z");
+
+    it("an older roster stays duplicate_team, marked as older with both times", async () => {
+      const out = await processSubmission(withRpc(teamTables("2027-02-10T18:00:00.000Z")), oldRoster, teamCtx);
+      expect(out.status === "needs_review" && out.reason).toBe("duplicate_team");
+      // 2027-01-05T18:00Z = 10:00 in Los Angeles; 2027-02-10T18:00Z = 10:00.
+      expect(out.detail).toContain("這份名單比目前的隊伍名單舊（送出時間 2027/01/05 10:00，目前名單 2027/02/10 10:00）");
+      expect(out.detail).toContain("已有隊伍「排球好朋友」");
+    });
+
+    it("a newer roster is plain duplicate_team", async () => {
+      const out = await processSubmission(withRpc(teamTables("2027-01-01T18:00:00.000Z")), oldRoster, teamCtx);
+      expect(out.status === "needs_review" && out.reason).toBe("duplicate_team");
+      expect(out.detail).not.toContain("比目前的隊伍名單舊");
+    });
+  });
+});

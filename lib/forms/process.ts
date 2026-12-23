@@ -28,6 +28,9 @@ import {
   type ReplacementPlan,
 } from "./teamForm";
 import { googleResponseId } from "./envelope";
+import { formatInTimeZone } from "date-fns-tz";
+
+const APP_TZ = process.env.NEXT_PUBLIC_APP_TZ || "America/Los_Angeles";
 
 export type Outcome =
   | { status: "applied"; detail: string }
@@ -123,7 +126,15 @@ async function processTeamRegistration(
   if (error) throw error;
   const r = data as TeamRpcResult;
   if (r.status === "needs_review") {
-    return { status: "needs_review", reason: r.reason!, detail: r.detail! };
+    let detail = r.detail!;
+    if (r.reason === "duplicate_team" && r.team_id) {
+      // Still a review item, not dropped: the admin decides. But a roster
+      // older than the team's current one (a missed row brought in by
+      // reconciliation) must say so before anyone presses 以新名單取代.
+      const older = await olderThanTeam(db, sub, r.team_id);
+      if (older) detail = `${olderRosterNote(older)}。${detail}`;
+    }
+    return { status: "needs_review", reason: r.reason!, detail };
   }
   if (r.already) return { status: "applied", detail: r.detail ?? "這筆送出已經建立過隊伍" };
 
@@ -161,7 +172,15 @@ async function processTeamRegistration(
  * is gone and a new team would be created instead.
  */
 export type ReplacementPreview =
-  | ({ ok: true; teamId: string | null; teamName: string | null; confirmed: boolean; waiversUnmatched: number } & ReplacementPlan)
+  | ({
+      ok: true;
+      teamId: string | null;
+      teamName: string | null;
+      confirmed: boolean;
+      waiversUnmatched: number;
+      /** Set when this roster was sent before the team's current one. */
+      older: OlderRoster | null;
+    } & ReplacementPlan)
   | { ok: false; outcome: Outcome };
 
 export async function previewTeamReplacement(
@@ -199,6 +218,7 @@ export async function previewTeamReplacement(
   }
   return {
     ok: true,
+    older: r.team_id ? await olderThanTeam(db, sub, r.team_id) : null,
     teamId: r.team_id ?? null,
     teamName: r.team_name ?? null,
     confirmed: Boolean(r.confirmed),
@@ -270,11 +290,28 @@ async function processRegistration(
       .maybeSingle();
     if (error) throw error;
 
+    const existingSub = existing ? await submissionRow(db, existing.submission_id) : null;
+
+    if (existing && isOlderSubmission(sub.submitted_at, existingSub?.submitted_at)) {
+      // A missed row brought in later by reconciliation, after the person
+      // had already resubmitted (2026: the trigger was dead for six weeks,
+      // people were told to fill the form again). Updating would roll the
+      // registration back to the old answers, whatever the name says.
+      // Waivers still attach: they don't depend on which answers win.
+      const linked = await linkUnmatchedWaivers(db, sub.tournament_id, existing.id, f.email);
+      return {
+        status: "applied",
+        detail:
+          `這筆比既有報名的送出舊（這筆 ${fmtWhen(sub.submitted_at)}，既有報名 ${fmtWhen(existingSub?.submitted_at)}），沒有覆蓋` +
+          (linked ? `；配對 ${linked} 份 waiver` : ""),
+      };
+    }
+
     if (
       existing &&
       ctx.overrides !== "email_shared" &&
       !sameName(existing.name, f.name) &&
-      !(await sameGoogleResponse(db, existing.submission_id, sub))
+      !sameGoogleResponse(existingSub?.form_response_id, sub)
     ) {
       // Same email, different name, from another response: most likely two
       // people sharing one address (a couple, a parent and child). Updating
@@ -432,22 +469,63 @@ async function earlierVersionsOf(db: DB, sub: SubmissionToProcess): Promise<stri
     .map((r) => r.id as string);
 }
 
-/** Whether the submission `submissionId` and `sub` are versions of one Google response. */
-async function sameGoogleResponse(
+export interface OlderRoster {
+  /** When this submission was sent. */
+  submittedAt: string;
+  /** When the submission behind the team's current roster was sent. */
+  currentSubmittedAt: string;
+}
+
+/** Whether `sub` was sent before the submission the team's roster came from. */
+async function olderThanTeam(db: DB, sub: SubmissionToProcess, teamId: string): Promise<OlderRoster | null> {
+  const { data: team, error } = await db.from("teams").select("submission_id").eq("id", teamId).maybeSingle();
+  if (error) throw error;
+  const current = await submissionRow(db, (team as { submission_id: string | null } | null)?.submission_id);
+  if (!isOlderSubmission(sub.submitted_at, current?.submitted_at)) return null;
+  return { submittedAt: sub.submitted_at!, currentSubmittedAt: current!.submitted_at! };
+}
+
+export const olderRosterNote = (o: OlderRoster) =>
+  `這份名單比目前的隊伍名單舊（送出時間 ${fmtWhen(o.submittedAt)}，目前名單 ${fmtWhen(o.currentSubmittedAt)}）`;
+
+/** The stored submission a registration or team was last written from. */
+async function submissionRow(
   db: DB,
-  submissionId: string | null,
-  sub: SubmissionToProcess,
-): Promise<boolean> {
-  const rid = googleResponseId(sub.form_response_id);
-  if (!rid || !submissionId) return false;
+  submissionId: string | null | undefined,
+): Promise<{ submitted_at: string | null; form_response_id: string | null } | null> {
+  if (!submissionId) return null;
   const { data, error } = await db
     .from("form_submissions")
-    .select("form_response_id")
+    .select("submitted_at, form_response_id")
     .eq("id", submissionId)
     .maybeSingle();
   if (error) throw error;
-  return googleResponseId(data?.form_response_id as string | null | undefined) === rid;
+  return (data as { submitted_at: string | null; form_response_id: string | null } | null) ?? null;
 }
+
+/** Whether the submission with this form_response_id and `sub` are versions of one Google response. */
+function sameGoogleResponse(formResponseId: string | null | undefined, sub: SubmissionToProcess): boolean {
+  const rid = googleResponseId(sub.form_response_id);
+  return rid !== null && googleResponseId(formResponseId) === rid;
+}
+
+/**
+ * Whether a submission sent at `incoming` is older than the one the current
+ * data came from (`current`). Unknown on either side → not older: without
+ * both times there's nothing to go on, so the old behavior stands.
+ */
+export function isOlderSubmission(
+  incoming: string | null | undefined,
+  current: string | null | undefined,
+): boolean {
+  if (!incoming || !current) return false;
+  const a = Date.parse(incoming);
+  const b = Date.parse(current);
+  return Number.isFinite(a) && Number.isFinite(b) && a < b;
+}
+
+const fmtWhen = (iso: string | null | undefined) =>
+  iso ? formatInTimeZone(new Date(iso), APP_TZ, "yyyy/MM/dd HH:mm") : "時間不明";
 
 /**
  * A waiver response the signer edited (say, to fix a mistyped email)
