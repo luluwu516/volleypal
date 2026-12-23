@@ -475,7 +475,7 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 
 ## 報名
 
-**D6. `registration_mode`**：值為 `individual` 或 `team`，在賽事設定中選定，報名開始後不可切換。賽程、計分、戰績、淘汰賽只看 `teams`，兩種模式共用。
+**D6. `registration_mode`**：值為 `individual` 或 `team`，在賽事設定中選定，報名開始後、或已有任何報名或隊伍時不可切換（2026-12 修改：原本只看報名開始時間，但它可以不填，開始新一屆也會清掉，表單已經在收報名時仍能切換）。賽程、計分、戰績、淘汰賽只看 `teams`，兩種模式共用。
 
 **D7. 隊伍模式。**
 - 每隊人數上下限是每個盃賽的設定（`min_team_size` / `max_team_size`，例如 6–12）
@@ -501,7 +501,7 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
   - 檢查順序：表單格式 → 同一隊 → email 在別隊 → 寫入 → 人數
 - **模式不符**：個人模式的部署收到隊伍報名、或反過來，都列為 `wrong_form_for_mode`，不寫入
 - **個人模式的流程不碰隊伍模式**：一鍵分隊、取消分隊、個人確認、退回候補、在隊伍間移動球員，這些 API 在隊伍模式回 409（[lib/auth/individualModeOnly.ts](lib/auth/individualModeOnly.ts)）。`/admin/teams` 在隊伍模式是「隊伍審核」，見下一段
-- **設定頁**：報名方式、每隊人數上下限（隊伍模式才顯示），隊伍模式下隱藏分隊策略。報名方式的鎖定看 `registration_opens_at`（[lib/registrationMode.ts](lib/registrationMode.ts)；沒設定或還沒到就能切換，開始新一屆會清掉這個時間）。PATCH route 用資料庫裡的開始時間再擋一次，而且只擋「真的改變」（表單每次儲存都會送目前的模式）。下限大於上限時回 400
+- **設定頁**：報名方式、每隊人數上下限（隊伍模式才顯示），隊伍模式下隱藏分隊策略。報名方式的鎖定看兩件事（[lib/registrationMode.ts](lib/registrationMode.ts) 的 `registrationModeLocked()`，回傳鎖住的原因或 null）：已有任何 registrations 或 teams（`hasRegistrationsOrTeams()`，含候補和未確認的），或已到 `registration_opens_at`。兩者都沒有才能切換；開始新一屆清空報名時也會清掉開始時間，所以兩個都會解開。設定頁在欄位下方顯示原因。PATCH route 只在「真的改變」時（表單每次儲存都會送目前的模式）才查一次 registrations 和 teams 的數量，用資料庫的值再擋一次，回 409 和同一句原因。下限大於上限時回 400
 - **隊伍模式的外籍名額**：確認隊伍時檢查，規則是 [lib/foreignQuota.ts](lib/foreignQuota.ts) 的 `teamConfirmForeignIssue()`：`tournament` 範圍 = 已確認隊伍的非台灣人 + 這隊的非台灣人 ≤ 上限，這隊沒有非台灣人時一律不擋；`team` 範圍 = 這隊的非台灣人 ≤ 上限
 
 **D7 隊伍審核已實作**：
