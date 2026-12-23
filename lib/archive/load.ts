@@ -15,6 +15,8 @@ import type { Match, MatchSet, Registration, Team, Tournament } from "../db/type
 import { SourceSchema, TIERS, KNOCKOUT_ROUNDS } from "../tournamentFormat";
 import { redactBackup } from "./redact";
 import { upgradeBackup } from "./upgrade";
+import type { RankOptions } from "../ranking";
+import { tieOrdersOf } from "../tieOrders";
 
 /** A team member as the viewer has it: no phone, email or birthday at all. */
 export type ArchiveMember = Pick<
@@ -30,6 +32,9 @@ export type ArchiveTournament = Pick<
 export interface Archive {
   /** The file's own version, before upgrading: 1 = 2026. */
   formatVersion: number;
+  /** How to rank its pools: version 1 by that year's rule (v1), which is
+   *  what seeded its knockout; later ones by D24 with their tie orders. */
+  rank: RankOptions;
   exportedAt: string | null;
   tournament: ArchiveTournament;
   teams: Team[];
@@ -163,6 +168,10 @@ export function loadArchive(text: string): LoadResult {
     ok: true,
     archive: {
       formatVersion: up.fromVersion,
+      rank:
+        up.fromVersion === 1
+          ? { rule: "v1" }
+          : { rule: "d24", tieOrders: tieOrdersOf(d.tournament as { tie_orders?: unknown }) },
       exportedAt: typeof redacted.exported_at === "string" ? redacted.exported_at : null,
       tournament: {
         name: d.tournament.name,

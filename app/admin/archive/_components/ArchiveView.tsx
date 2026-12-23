@@ -25,12 +25,12 @@ export function ArchiveView({ archive, file }: { archive: Archive; file: string 
 
   const groups = Object.entries(groupTeamIds(matches)).map(([label, ids]) => ({
     label,
-    standings: standingsForGroup(matches, sets, label, ids),
+    standings: standingsForGroup(matches, sets, label, ids, archive.rank),
     matches: matches.filter((m) => m.stage === "group" && m.group_label === label),
   }));
   const format = formatOfSchedule(matches);
   const destinations = format ? rankDestinations(format) : undefined;
-  const placements = finalPlacements(matches, sets);
+  const placements = finalPlacements(matches, sets, archive.rank);
 
   const byTeam = new Map<string, ArchiveMember[]>();
   for (const m of members) byTeam.set(m.team_id, [...(byTeam.get(m.team_id) ?? []), m]);
@@ -164,7 +164,7 @@ export function ArchiveView({ archive, file }: { archive: Archive; file: string 
           {groups.map((g) => (
             <section key={g.label} id={`archive-group-${g.label}`} className="flex scroll-mt-4 flex-col gap-3">
               <h2 className="text-sm font-semibold">{g.label} 組</h2>
-              <GroupStandings standings={g.standings} teams={teams} destinations={destinations} />
+              <GroupStandings standings={g.standings} teams={teams} destinations={destinations} rule={archive.rank.rule} />
               <div>
                 <h3 className="mb-2 text-xs uppercase tracking-wider text-muted-foreground">對戰矩陣</h3>
                 <RoundRobinMatrix
@@ -179,7 +179,7 @@ export function ArchiveView({ archive, file }: { archive: Archive; file: string 
         </TabsContent>
 
         <TabsContent value="ko" className="mt-4">
-          <Bracket matches={matches} sets={sets} teams={teams} />
+          <Bracket matches={matches} sets={sets} teams={teams} rank={archive.rank} />
         </TabsContent>
       </Tabs>
     </div>

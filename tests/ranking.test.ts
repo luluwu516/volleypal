@@ -1,183 +1,312 @@
 import { describe, it, expect } from "vitest";
 import {
   buildStandings,
-  compareStandings,
-  topNTeamIds,
-  MatchResult,
   emptyRow,
   placementsByGroupRecord,
+  ratio,
+  type MatchResult,
   type StandingRow,
 } from "../lib/ranking";
 
+/** sets as [a, b] pairs; the winner defaults to whoever won more sets. */
 function match(
   teamA: string,
   teamB: string,
   sets: Array<[number, number]>,
-  winnerId: string,
+  winnerId?: string,
   forfeit = false,
 ): MatchResult {
+  const a = sets.filter(([x, y]) => x > y).length;
+  const b = sets.filter(([x, y]) => y > x).length;
   return {
     teamAId: teamA,
     teamBId: teamB,
     sets: sets.map(([scoreA, scoreB]) => ({ scoreA, scoreB })),
-    winnerTeamId: winnerId,
+    winnerTeamId: winnerId ?? (a >= b ? teamA : teamB),
     forfeit,
   };
 }
 
-describe("buildStandings — basic 4-team round robin", () => {
-  // a beats b, c, d (3-0); b beats c, d; c beats d
-  const teams = ["a", "b", "c", "d"];
-  const results: MatchResult[] = [
-    match("a", "b", [[25, 20], [25, 22]], "a"),
-    match("a", "c", [[25, 18], [25, 19]], "a"),
-    match("a", "d", [[25, 15], [25, 17]], "a"),
-    match("b", "c", [[25, 22], [25, 20]], "b"),
-    match("b", "d", [[25, 19], [25, 21]], "b"),
-    match("c", "d", [[25, 23], [25, 22]], "c"),
+const order = (rows: { teamId: string }[]) => rows.map((r) => r.teamId);
+const row = (rows: StandingRow[], id: string) => rows.find((r) => r.teamId === id)!;
+const r2 = (id: string, f: Partial<StandingRow>): StandingRow => ({ ...emptyRow(id), ...f });
+
+// Two teams level on wins in a group of four: a beat b narrowly, but b has
+// the better set ratio and more total points.
+//   a: beat b 2:1, d 2:0; lost to c 0:2 → 2 wins, sets 4:3, points 133
+//   b: beat c 2:0, d 2:0; lost to a 1:2 → 2 wins, sets 5:2, points 161
+//   c: beat a → 1 win;  d: beat c → 1 win, and d beat c.
+const H2H = [
+  match("a", "b", [[25, 23], [23, 25], [15, 13]]),
+  match("a", "c", [[10, 25], [10, 25]]),
+  match("b", "c", [[25, 5], [25, 5]]),
+  match("a", "d", [[25, 23], [25, 23]]),
+  match("b", "d", [[25, 5], [25, 5]]),
+  match("c", "d", [[5, 25], [5, 25]]),
+];
+
+describe("ratio: a zero denominator is infinite (D24), not the numerator (v1)", () => {
+  it("won / lost", () => {
+    expect(ratio(4, 2)).toBe(2);
+    expect(ratio(4, 0)).toBe(Infinity);
+    expect(ratio(0, 3)).toBe(0);
+  });
+  it("nothing played yet is 0, not NaN", () => {
+    expect(ratio(0, 0)).toBe(0);
+  });
+});
+
+describe("1. wins first", () => {
+  it("a plain round robin", () => {
+    const rs = [
+      match("a", "b", [[25, 20], [25, 22]]),
+      match("a", "c", [[25, 18], [25, 19]]),
+      match("a", "d", [[25, 15], [25, 17]]),
+      match("b", "c", [[25, 22], [25, 20]]),
+      match("b", "d", [[25, 19], [25, 21]]),
+      match("c", "d", [[25, 23], [25, 22]]),
+    ];
+    const s = buildStandings(["d", "c", "b", "a"], rs);
+    expect(order(s)).toEqual(["a", "b", "c", "d"]);
+    expect(row(s, "a")).toMatchObject({ wins: 3, losses: 0, setsWon: 6, setsLost: 0, pointsWon: 150 });
+    expect(row(s, "a").setRatio).toBe(Infinity);
+    expect(s.every((r) => r.tie === null)).toBe(true);
+  });
+});
+
+describe("2. two teams on the same wins: their own match", () => {
+  it("head-to-head beats a better set ratio and more total points", () => {
+    const s = buildStandings(["a", "b", "c", "d"], H2H);
+    expect([row(s, "a").wins, row(s, "b").wins]).toEqual([2, 2]);
+    expect(row(s, "b").setRatio).toBeGreaterThan(row(s, "a").setRatio);
+    expect(row(s, "b").pointsWon).toBeGreaterThan(row(s, "a").pointsWon);
+    // a over b by head-to-head; d over c by head-to-head too.
+    expect(order(s)).toEqual(["a", "b", "d", "c"]);
+  });
+
+  it("a split double round robin (1-1) falls through to the set ratio", () => {
+    const rs = [
+      match("a", "b", [[25, 20], [25, 20]]), // a 2:0
+      match("b", "a", [[25, 20], [20, 25], [15, 10]]), // b 2:1
+    ];
+    // a: sets 3:2. b: sets 2:3.
+    expect(order(buildStandings(["b", "a"], rs))).toEqual(["a", "b"]);
+  });
+
+  it("two separate two-way ties in one group, each by its own match", () => {
+    const rs = [
+      match("p", "q", [[25, 0], [25, 0]]), // p over q
+      match("r", "p", [[25, 0], [25, 0]]), // r over p
+      match("p", "s", [[25, 0], [25, 0]]), // p over s
+      match("q", "r", [[25, 0], [25, 0]]), // q over r
+      match("s", "q", [[25, 0], [25, 0]]), // s over q
+      match("r", "s", [[25, 0], [25, 0]]), // r over s
+    ];
+    // p 2, r 2 (r beat p); q 1, s 1 (s beat q).
+    expect(order(buildStandings(["p", "q", "r", "s"], rs))).toEqual(["r", "p", "s", "q"]);
+  });
+});
+
+describe("3. three or more on the same wins: only their matches with each other", () => {
+  it("a cycle (a > b > c > a) is broken by the set ratio among the three", () => {
+    const rs = [
+      match("a", "b", [[25, 20], [25, 20]]), // a 2:0 b
+      match("b", "c", [[25, 20], [20, 25], [15, 10]]), // b 2:1 c
+      match("c", "a", [[25, 20], [20, 25], [15, 10]]), // c 2:1 a
+      // All three beat d. With these, the overall numbers put c first
+      // (c 5:3 in sets like a, and far more points).
+      match("a", "d", [[25, 23], [23, 25], [15, 13]]),
+      match("b", "d", [[25, 23], [23, 25], [15, 13]]),
+      match("c", "d", [[25, 0], [25, 0]]),
+    ];
+    // Among the three: a 3:2, c 3:3, b 2:3.
+    const s = buildStandings(["a", "b", "c", "d"], rs);
+    expect(order(s)).toEqual(["a", "c", "b", "d"]);
+    expect(s.every((r) => r.tie === null)).toBe(true);
+  });
+
+  it("the point ratio among the three when their set ratios are level", () => {
+    const rs = [
+      match("a", "b", [[25, 10], [25, 10]]),
+      match("b", "c", [[25, 20], [25, 20]]),
+      match("c", "a", [[25, 23], [25, 23]]),
+    ];
+    // Sets 2:2 each. Points: a 96:70, c 90:96, b 70:90.
+    expect(order(buildStandings(["a", "b", "c"], rs))).toEqual(["a", "c", "b"]);
+  });
+
+  it("one separates on the mini-table; the two left are decided by their own match", () => {
+    const rs = [
+      match("a", "b", [[25, 0], [25, 0]]), // a 2:0 b
+      match("b", "c", [[25, 5], [25, 5]]), // b 2:0 c
+      match("c", "a", [[25, 11], [25, 11]]), // c 2:0 a
+      // Overall, c is better than b: b struggles against d.
+      match("a", "d", [[25, 0], [25, 0]]),
+      match("b", "d", [[25, 20], [25, 20]]),
+      match("c", "d", [[25, 0], [25, 0]]),
+    ];
+    // Among the three, sets 2:2 each; points a 72:50 (1.44), b 50:60, c 60:72
+    // (both 0.833). b beat c.
+    const s = buildStandings(["a", "b", "c", "d"], rs);
+    expect(row(s, "c").pointsWon / row(s, "c").pointsLost).toBeGreaterThan(
+      row(s, "b").pointsWon / row(s, "b").pointsLost,
+    );
+    expect(order(s)).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("level on everything among themselves and overall: undecided, all three", () => {
+    const rs = [
+      match("a", "b", [[25, 20], [25, 20]]),
+      match("b", "c", [[25, 20], [25, 20]]),
+      match("c", "a", [[25, 20], [25, 20]]),
+      match("a", "d", [[25, 0], [25, 0]]),
+      match("b", "d", [[25, 0], [25, 0]]),
+      match("c", "d", [[25, 0], [25, 0]]),
+    ];
+    const s = buildStandings(["a", "b", "c", "d"], rs);
+    expect(s.slice(0, 3).map((r) => r.tie)).toEqual([
+      { teamIds: ["a", "b", "c"], decided: false },
+      { teamIds: ["a", "b", "c"], decided: false },
+      { teamIds: ["a", "b", "c"], decided: false },
+    ]);
+    expect(s[3]).toMatchObject({ teamId: "d", tie: null });
+  });
+});
+
+describe("4–5. ratios, with a zero denominator as infinite", () => {
+  it("4:0 in sets ranks above 5:1 (v1 counted 4:0 as 4, below 5)", () => {
+    const four0 = r2("x", { wins: 2, setsWon: 4, setsLost: 0, setRatio: ratio(4, 0) });
+    const five1 = r2("y", { wins: 2, setsWon: 5, setsLost: 1, setRatio: ratio(5, 1) });
+    const p = placementsByGroupRecord({ A: [five1], B: [four0] }, [1, 1], 1);
+    expect(order(p)).toEqual(["x", "y"]);
+  });
+
+  it("the set ratio before the point ratio", () => {
+    const hi = r2("hi", { wins: 1, setRatio: 2, pointRatio: 0.9 });
+    const lo = r2("lo", { wins: 1, setRatio: 1, pointRatio: 1.5 });
+    expect(order(placementsByGroupRecord({ A: [lo], B: [hi] }, [1, 1], 1))).toEqual(["hi", "lo"]);
+  });
+
+  it("the point ratio when set ratios are level; total points never matter", () => {
+    // "many" played longer matches and scored far more in total.
+    const many = r2("many", { wins: 1, setRatio: 1, pointsWon: 200, pointsLost: 190, pointRatio: 200 / 190 });
+    const few = r2("few", { wins: 1, setRatio: 1, pointsWon: 100, pointsLost: 80, pointRatio: 100 / 80 });
+    expect(order(placementsByGroupRecord({ A: [many], B: [few] }, [1, 1], 1))).toEqual(["few", "many"]);
+  });
+});
+
+describe("6. still level: the organizer decides, the app records the order", () => {
+  // Split double round robin with identical numbers.
+  const rs = [
+    match("a", "b", [[25, 20], [20, 25]], "a"),
+    match("b", "a", [[25, 20], [20, 25]], "b"),
   ];
 
-  it("ranks correctly with no ties", () => {
-    const standings = buildStandings(teams, results);
-    expect(standings.map((s) => s.teamId)).toEqual(["a", "b", "c", "d"]);
-    expect(standings[0].wins).toBe(3);
-    expect(standings[3].wins).toBe(0);
+  it("undecided: both rows carry the same tie", () => {
+    const s = buildStandings(["b", "a"], rs);
+    expect(s.map((r) => r.tie)).toEqual([
+      { teamIds: ["a", "b"], decided: false },
+      { teamIds: ["a", "b"], decided: false },
+    ]);
   });
 
-  it("points field equals total points scored", () => {
-    const standings = buildStandings(teams, results);
-    const aRow = standings.find((s) => s.teamId === "a")!;
-    // a: 25+25 (vs b) + 25+25 (vs c) + 25+25 (vs d) = 150
-    expect(aRow.points).toBe(150);
-    expect(aRow.points).toBe(aRow.pointsWon);
+  it("the organizer's order for exactly that set of teams applies", () => {
+    const s = buildStandings(["a", "b"], rs, { tieOrders: [["b", "a"]] });
+    expect(order(s)).toEqual(["b", "a"]);
+    expect(s.map((r) => r.tie)).toEqual([
+      { teamIds: ["a", "b"], decided: true },
+      { teamIds: ["a", "b"], decided: true },
+    ]);
+  });
+
+  it("an order for a different set of teams (results changed since) doesn't", () => {
+    const s = buildStandings(["a", "b"], rs, { tieOrders: [["b", "a", "c"]] });
+    expect(s[0].tie?.decided).toBe(false);
+  });
+
+  it("nobody has played yet: everyone is level", () => {
+    const s = buildStandings(["a", "b", "c"], []);
+    expect(s.every((r) => r.tie?.decided === false && r.tie.teamIds.length === 3)).toBe(true);
   });
 });
 
-describe("tiebreak — points then set ratio then point ratio", () => {
-  it("falls through to point ratio when wins, points and set ratio all tie", () => {
-    const ts = ["a", "b", "c", "d"];
-    const rs: MatchResult[] = [
-      match("a", "c", [[25, 20], [25, 20]], "a"),
-      match("b", "c", [[25, 20], [22, 25], [25, 23]], "b"),
-      match("a", "d", [[20, 25], [22, 25]], "d"),
-      match("b", "d", [[20, 25], [22, 25]], "d"),
-      match("a", "b", [[25, 20], [25, 22]], "a"),
-      match("c", "d", [[25, 20], [25, 22]], "c"),
-    ];
-    const standings = buildStandings(ts, rs);
-    const a = standings.find((s) => s.teamId === "a")!;
-    const d = standings.find((s) => s.teamId === "d")!;
-    // a and d are deadlocked on every earlier key — same wins, same total
-    // points scored, same set ratio — so only point ratio separates them.
-    expect([a.wins, a.points, a.setRatio]).toEqual([d.wins, d.points, d.setRatio]);
-    expect(a.pointRatio).toBeGreaterThan(d.pointRatio);
-    expect(standings.map((s) => s.teamId)).toEqual(["a", "d", "c", "b"]);
+describe("time-limited group matches", () => {
+  it("stopped mid-set: the leader wins, the partial set counts", () => {
+    const s = buildStandings(["a", "b"], [match("a", "b", [[25, 20], [12, 8]], "a")]);
+    expect(row(s, "a")).toMatchObject({ wins: 1, setsWon: 2, setsLost: 0, pointsWon: 37, pointsLost: 28 });
+    expect(row(s, "b")).toMatchObject({ losses: 1 });
+  });
+
+  it("1:1 in sets with the winner recorded on points counts as that team's win", () => {
+    // 2026: 23-21, 16-23 → the second team won on points.
+    const s = buildStandings(["a", "b"], [match("a", "b", [[23, 21], [16, 23]], "b")]);
+    expect(row(s, "b").wins).toBe(1);
+    expect(row(s, "a")).toMatchObject({ wins: 0, setsWon: 1, setsLost: 1 });
+    expect(order(s)).toEqual(["b", "a"]);
   });
 });
 
-describe("compareStandings", () => {
-  it("ranks more wins first", () => {
-    const a = { ...emptyRow("a"), wins: 3, points: 6 };
-    const b = { ...emptyRow("b"), wins: 2, points: 5 };
-    expect(compareStandings(a, b)).toBeLessThan(0);
-  });
-  it("when wins equal, more points first", () => {
-    const a = { ...emptyRow("a"), wins: 2, points: 4 };
-    const b = { ...emptyRow("b"), wins: 2, points: 5 };
-    expect(compareStandings(a, b)).toBeGreaterThan(0);
-  });
-  it("when wins+points equal, higher set ratio first", () => {
-    const a = { ...emptyRow("a"), wins: 2, points: 5, setRatio: 2.0 };
-    const b = { ...emptyRow("b"), wins: 2, points: 5, setRatio: 1.5 };
-    expect(compareStandings(a, b)).toBeLessThan(0);
-  });
-  it("falls back to point ratio", () => {
-    const a = {
-      ...emptyRow("a"),
-      wins: 2,
-      points: 5,
-      setRatio: 1.5,
-      pointRatio: 1.1,
-    };
-    const b = {
-      ...emptyRow("b"),
-      wins: 2,
-      points: 5,
-      setRatio: 1.5,
-      pointRatio: 1.3,
-    };
-    expect(compareStandings(a, b)).toBeGreaterThan(0);
+describe("forfeits", () => {
+  it("counted as recorded (0:2), flagged on the losing side", () => {
+    const s = buildStandings(["a", "b"], [match("a", "b", [[25, 0], [25, 0]], "a", true)]);
+    expect(row(s, "b")).toMatchObject({ losses: 1, forfeitLosses: 1, setsWon: 0, setsLost: 2 });
   });
 });
 
-describe("forfeit", () => {
-  it("flags forfeit on losing side; points still reflect actual scores", () => {
-    const results = [match("a", "b", [[25, 0], [25, 0]], "a", true)];
-    const standings = buildStandings(["a", "b"], results);
-    const aRow = standings.find((s) => s.teamId === "a")!;
-    const bRow = standings.find((s) => s.teamId === "b")!;
-    expect(aRow.points).toBe(50); // total scored
-    expect(bRow.points).toBe(0);
-    expect(bRow.forfeitLosses).toBe(1);
-    expect(aRow.wins).toBe(1);
-    expect(bRow.losses).toBe(1);
-  });
-});
-
-describe("topNTeamIds", () => {
-  it("returns the top N teams by ranking order", () => {
-    const standings = [
-      { ...emptyRow("x"), wins: 3 },
-      { ...emptyRow("y"), wins: 2 },
-      { ...emptyRow("z"), wins: 1 },
-    ];
-    expect(topNTeamIds(standings, 2)).toEqual(["x", "y"]);
-  });
-});
-
-describe("time-limited (partial) sets", () => {
-  it("counts a 1-set match where time ran out", () => {
-    const results = [match("a", "b", [[21, 18]], "a")];
-    const standings = buildStandings(["a", "b"], results);
-    const aRow = standings.find((s) => s.teamId === "a")!;
-    expect(aRow.wins).toBe(1);
-    expect(aRow.setsWon).toBe(1);
-    expect(aRow.pointsWon).toBe(21);
-    expect(aRow.pointsLost).toBe(18);
-  });
-});
-
-describe("placementsByGroupRecord: unplayed tiers and ranks below bronze", () => {
-  const row = (teamId: string, wins: number, points = 0): StandingRow => ({ ...emptyRow(teamId), wins, points });
-
-  it("ranks each group's same-place teams against each other, band by band", () => {
-    // 4 groups of 4; ranks 3-4 → places 9-16 (two ranks × four groups).
+describe("cross-group comparison: no head-to-head", () => {
+  it("each rank across groups by wins, then set ratio, then point ratio", () => {
+    const r = (id: string, wins: number, setRatio: number, pointRatio = 1) => r2(id, { wins, setRatio, pointRatio });
     const byGroup: Record<string, StandingRow[]> = {
-      A: [row("a1", 3), row("a2", 2), row("a3", 1, 40), row("a4", 0, 30)],
-      B: [row("b1", 3), row("b2", 2), row("b3", 1, 50), row("b4", 0, 20)],
-      C: [row("c1", 3), row("c2", 2), row("c3", 1, 45), row("c4", 0, 35)],
-      D: [row("d1", 3), row("d2", 2), row("d3", 2, 10), row("d4", 0, 25)],
+      A: [r("a1", 3, 6), r("a2", 2, 2), r("a3", 1, 0.8), r("a4", 0, 0.2)],
+      B: [r("b1", 3, 6), r("b2", 2, 2), r("b3", 1, 1.2), r("b4", 0, 0.1)],
+      C: [r("c1", 3, 6), r("c2", 2, 2), r("c3", 1, 1.0), r("c4", 0, 0.3, 1.1)],
+      D: [r("d1", 3, 6), r("d2", 2, 2), r("d3", 2, 0.5), r("d4", 0, 0.3, 0.9)],
     };
     const p = placementsByGroupRecord(byGroup, [3, 4], 9);
     expect(p.map((x) => [x.place, x.teamId])).toEqual([
       [9, "d3"], [10, "b3"], [11, "c3"], [12, "a3"],
-      [13, "c4"], [14, "a4"], [15, "d4"], [16, "b4"],
+      [13, "c4"], [14, "d4"], [15, "a4"], [16, "b4"],
     ]);
-    // A #3 with more wins can't jump into the #2 band: bands stay in rank order.
+    // A #3 with more wins doesn't jump into the #2 band.
     expect(p.find((x) => x.teamId === "d3")).toMatchObject({ group: "D", rank: 3 });
   });
 
-  it("two groups, one rank", () => {
-    const p = placementsByGroupRecord(
-      { A: [row("a1", 2), row("a2", 0, 10)], B: [row("b1", 2), row("b2", 0, 30)] },
-      [2, 2],
-      3,
-    );
-    expect(p.map((x) => [x.place, x.teamId])).toEqual([[3, "b2"], [4, "a2"]]);
+  it("head-to-head is skipped even when the teams did meet", () => {
+    // Same two rows; the results say y beat x, but across groups that
+    // isn't a criterion (D24), so the set ratio decides.
+    const x = r2("x", { wins: 1, setRatio: 2 });
+    const y = r2("y", { wins: 1, setRatio: 1 });
+    expect(order(placementsByGroupRecord({ A: [y], B: [x] }, [1, 1], 1))).toEqual(["x", "y"]);
+  });
+
+  it("level on everything across groups: the organizer decides that set too", () => {
+    const same = (id: string) => r2(id, { wins: 1, setRatio: 1, pointRatio: 1 });
+    const p = placementsByGroupRecord({ A: [same("a2")], B: [same("b2")] }, [1, 1], 5);
+    expect(p.map((x) => x.tie)).toEqual([
+      { teamIds: ["a2", "b2"], decided: false },
+      { teamIds: ["a2", "b2"], decided: false },
+    ]);
+    const q = placementsByGroupRecord({ A: [same("a2")], B: [same("b2")] }, [1, 1], 5, {
+      tieOrders: [["b2", "a2"]],
+    });
+    expect(q.map((x) => [x.place, x.teamId, x.tie?.decided])).toEqual([[5, "b2", true], [6, "a2", true]]);
   });
 
   it("a group short of that rank is skipped, not a crash", () => {
-    const p = placementsByGroupRecord({ A: [row("a1", 1)], B: [] }, [1, 1], 1);
-    expect(p).toEqual([{ place: 1, teamId: "a1", group: "A", rank: 1 }]);
+    const p = placementsByGroupRecord({ A: [r2("a1", { wins: 1 })], B: [] }, [1, 1], 1);
+    expect(p).toEqual([{ place: 1, teamId: "a1", group: "A", rank: 1, tie: null }]);
+  });
+});
+
+describe("rule v1: format-version-1 archives rank as they did that year (D5)", () => {
+  it("wins, then total points scored — no head-to-head", () => {
+    // The same results D24 ranks a, b (head-to-head) rank b, a under v1.
+    const s = buildStandings(["a", "b", "c", "d"], H2H, { rule: "v1" });
+    expect(order(s).slice(0, 2)).toEqual(["b", "a"]);
+    expect(s.every((r) => r.tie === null)).toBe(true);
+  });
+
+  it("v1 falls back to the team id, never to an organizer's decision", () => {
+    expect(order(buildStandings(["b", "a"], [], { rule: "v1", tieOrders: [["b", "a"]] }))).toEqual(["a", "b"]);
   });
 });

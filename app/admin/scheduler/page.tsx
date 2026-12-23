@@ -1,8 +1,12 @@
 import {
   getCurrentTournament,
   listMatches,
+  listMatchSets,
   listTeams,
 } from "@/lib/db/repository";
+import { tiesToDecide } from "@/lib/ranking-helpers";
+import { tieOrdersOf } from "@/lib/tieOrders";
+import { TieDecisions } from "./_components/TieDecisions";
 import { GenerateScheduleForm } from "./_components/GenerateScheduleForm";
 import { ScheduleList } from "@/components/admin/ScheduleList";
 import { LockedBanner } from "@/components/LockedBanner";
@@ -35,6 +39,8 @@ export default async function SchedulerPage() {
     listMatches(tournament.id),
     listTeams(tournament.id),
   ]);
+  const sets = await listMatchSets(matches.map((m) => m.id));
+  const ties = tiesToDecide(matches, sets, tieOrdersOf(tournament));
   // Team mode (D7): only confirmed teams are scheduled, and the format
   // follows their count (the settings' team count is just an estimate there).
   const teamMode = tournament.registration_mode === "team";
@@ -70,6 +76,11 @@ export default async function SchedulerPage() {
           賽事設定的隊伍數、分組數或分級選項無法組成賽制，請先到賽事設定修正。
         </p>
       )}
+      <TieDecisions
+        ties={ties}
+        teamNames={Object.fromEntries(teams.map((t) => [t.id, t.name]))}
+        disabled={locked}
+      />
       <GenerateScheduleForm
         tournamentId={tournament.id}
         defaultCourts={tournament.num_courts}

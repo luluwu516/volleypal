@@ -194,6 +194,13 @@ create table tournaments (
   -- by Zod in the app — the check here only stops a non-array.
   tier_options jsonb not null default '[]'::jsonb
     check (jsonb_typeof(tier_options) = 'array'),
+  -- D24 step 6: ties the organizer decided on site (draw, playoff, rock-
+  -- paper-scissors), as [["team id", "team id", ...], ...], each best first.
+  -- Matched to a tie by its SET of teams, so an entry stops applying by
+  -- itself when a corrected score changes who is level. Written only by
+  -- set_tie_order(); shape validated by Zod in the app.
+  tie_orders jsonb not null default '[]'::jsonb
+    check (jsonb_typeof(tie_orders) = 'array'),
 
   -- ---- Match day ----
   match_day_date date,
@@ -831,6 +838,8 @@ begin
     delete from matches where tournament_id = tid;
     get diagnostics n = row_count;
     deleted := deleted || jsonb_build_object('matches', n);
+    -- The tie decisions were about those results.
+    update tournaments set tie_orders = '[]'::jsonb where id = tid;
   end if;
   if p_clear_teams then
     delete from teams where tournament_id = tid;
@@ -1334,6 +1343,32 @@ begin
 end;
 $$;
 revoke execute on function set_team_seeds(uuid, uuid[]) from public, anon, authenticated;
+
+-- D24 step 6: record the organizer's order for one tie. Replaces any entry
+-- for the same set of teams (the order can be changed), keeps the others.
+-- Under the tournament row lock, so two phones deciding two different ties
+-- at once don't drop each other's entry. The route checks the set is a
+-- current tie before calling.
+create function set_tie_order(p_tournament uuid, p_ids uuid[]) returns jsonb
+language plpgsql as $$
+declare
+  v_orders jsonb;
+begin
+  select tie_orders into v_orders from tournaments where id = p_tournament for update;
+  if not found then
+    return jsonb_build_object('status', 'no_tournament');
+  end if;
+  select coalesce(jsonb_agg(e), '[]'::jsonb) into v_orders
+    from jsonb_array_elements(v_orders) e
+   where (select array_agg(x order by x) from jsonb_array_elements_text(e) x)
+         is distinct from (select array_agg(x::text order by x::text) from unnest(p_ids) x);
+  update tournaments
+     set tie_orders = v_orders || jsonb_build_array(to_jsonb(p_ids::text[]))
+   where id = p_tournament;
+  return jsonb_build_object('status', 'ok');
+end;
+$$;
+revoke execute on function set_tie_order(uuid, uuid[]) from public, anon, authenticated;
 
 -- ============================================================================
 -- RPC: bump_match_score

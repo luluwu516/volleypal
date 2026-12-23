@@ -23,6 +23,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { groupStandings } from "./ranking-helpers";
+import { tieOrdersOf } from "./tieOrders";
 import { SourceSchema, type KnockoutRound, type Source, type Tier } from "./tournamentFormat";
 import type { Match, MatchSet, MatchStage, MatchStatus } from "./db/types";
 
@@ -61,14 +62,15 @@ export function groupStageComplete(matches: Pick<FillMatch, "stage" | "status">[
 }
 
 /**
- * @param standings each group's team ids, best first. Ignored until the
- *   group stage is complete — checked here rather than trusted to the
- *   caller, since provisional standings would fill semis with whoever
- *   happens to lead mid-stage.
+ * @param standings each group's team ids, best first; null at a place an
+ *   undecided tie holds (D24 step 6), which stays empty until the organizer
+ *   records the order. Ignored until the group stage is complete — checked
+ *   here rather than trusted to the caller, since provisional standings
+ *   would fill semis with whoever happens to lead mid-stage.
  */
 export function planKnockoutFills(
   matches: FillMatch[],
-  standings: Record<string, string[]> | null,
+  standings: Record<string, (string | null)[]> | null,
 ): FillUpdate[] {
   if (!groupStageComplete(matches)) standings = null;
   const knockout = matches.filter((m) => m.stage === "knockout");
@@ -135,15 +137,23 @@ export async function advanceBracket(db: SupabaseClient, tournamentId: string): 
       referee_from: parseSource(m.referee_from),
     }));
 
-    let standings: Record<string, string[]> | null = null;
+    let standings: Record<string, (string | null)[]> | null = null;
     if (groupStageComplete(matches)) {
+      const { data: t, error: tErr } = await db
+        .from("tournaments")
+        .select("tie_orders")
+        .eq("id", tournamentId)
+        .maybeSingle();
+      if (tErr) throw tErr;
       const groupIds = matches.filter((m) => m.stage === "group").map((m) => m.id);
       const { data: sets, error: sErr } = await db
         .from("match_sets")
         .select("*")
         .in("match_id", groupIds);
       if (sErr) throw sErr;
-      standings = groupStandings(matches as unknown as Match[], (sets ?? []) as MatchSet[]);
+      standings = groupStandings(matches as unknown as Match[], (sets ?? []) as MatchSet[], {
+        tieOrders: tieOrdersOf(t),
+      });
     }
 
     for (const u of planKnockoutFills(matches, standings)) {

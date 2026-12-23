@@ -122,6 +122,9 @@ export interface Tournament {
   num_groups: number;
   /** D19, validated by TierOptionsSchema. Not listed = played, with 3rd place. */
   tier_options: TierOption[];
+  /** D24 step 6: organizer-decided orders, one per tie, best first. Read
+   *  through tieOrdersOf() (Zod), not directly. */
+  tie_orders: unknown;
   rules_doc_url: string | null;
   registration_form_url: string | null;
   waiver_url: string | null;

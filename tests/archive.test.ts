@@ -9,6 +9,7 @@ import { finalPlacements } from "../lib/ranking-helpers";
 import { groupTeamIds, standingsForGroup } from "../lib/ranking-helpers";
 import { FORMAT_VERSION } from "../lib/backup";
 import { SourceSchema } from "../lib/tournamentFormat";
+import type { RankOptions } from "../lib/ranking";
 
 const fixture = (name: string) => readFileSync(join(__dirname, "fixtures", name), "utf8");
 const V1_TEXT = fixture("backup-2026-v1.json");
@@ -25,10 +26,30 @@ function load(text: string): Archive {
 /** Places as team names: [[1], ["A"]], [[3, 4], ["B", "C"]] … */
 function placesByName(a: Archive) {
   const name = (id: string) => a.teams.find((t) => t.id === id)?.name ?? id;
-  return finalPlacements(a.matches, a.sets).map((p) => ({
+  return finalPlacements(a.matches, a.sets, a.rank).map((p) => ({
     places: p.places,
     teams: p.teamIds.map(name).sort(),
   }));
+}
+
+/** Knockout slots whose group_rank source disagrees with the standings. */
+function seedingMismatches(a: Archive, opts: RankOptions) {
+  const standings = Object.fromEntries(
+    Object.entries(groupTeamIds(a.matches)).map(([g, ids]) => [
+      g,
+      standingsForGroup(a.matches, a.sets, g, ids, opts).map((s) => s.teamId),
+    ]),
+  );
+  let checked = 0;
+  let wrong = 0;
+  for (const m of a.matches.filter((m) => m.stage === "knockout")) {
+    for (const [from, team] of [[m.team_a_from, m.team_a_id], [m.team_b_from, m.team_b_id]] as const) {
+      if (from?.type !== "group_rank") continue;
+      checked++;
+      if (standings[from.group][from.rank - 1] !== team) wrong++;
+    }
+  }
+  return { checked, wrong };
 }
 
 // ---------------------------------------------------------------------------
@@ -438,22 +459,18 @@ describe("2026 SoCal (v1 fixture, individual mode)", () => {
     expect(a.members.some((m) => m.skill_level != null)).toBe(true);
   });
 
-  it("group standings agree with who v1 actually seeded into each knockout slot", () => {
-    const standings = Object.fromEntries(
-      Object.entries(groupTeamIds(a.matches)).map(([g, ids]) => [
-        g,
-        standingsForGroup(a.matches, a.sets, g, ids).map((s) => s.teamId),
-      ]),
-    );
-    let checked = 0;
-    for (const m of a.matches.filter((m) => m.stage === "knockout")) {
-      for (const [from, team] of [[m.team_a_from, m.team_a_id], [m.team_b_from, m.team_b_id]] as const) {
-        if (from?.type !== "group_rank") continue;
-        expect(standings[from.group][from.rank - 1]).toBe(team);
-        checked++;
-      }
-    }
-    expect(checked).toBe(8);
+  it("is ranked by that year's rule (v1: total points), not D24", () => {
+    expect(a.rank.rule).toBe("v1");
+  });
+
+  it("group standings by that rule agree with who was seeded into each knockout slot", () => {
+    expect(seedingMismatches(a, a.rank)).toEqual({ checked: 8, wrong: 0 });
+  });
+
+  it("D24 would have seeded 6 of the 8 slots differently (why the archive keeps v1)", () => {
+    // Every tie on wins in 2026 was two teams, and head-to-head reverses
+    // three of the four pairs: A3/A4, B1/B2, B3/B4.
+    expect(seedingMismatches(a, { rule: "d24" })).toEqual({ checked: 8, wrong: 6 });
   });
 
   it("places match 2026's real results", () => {
@@ -476,6 +493,11 @@ describe("v2 fixture (team mode, 4 groups of 3, bronze without a 3rd-place match
     expect(a.tournament).toMatchObject({ registration_mode: "team", num_groups: 4 });
     expect(a.teams).toHaveLength(12);
     expect(Object.keys(groupTeamIds(a.matches))).toEqual(["A", "B", "C", "D"]);
+  });
+
+  it("is ranked by D24, and its standings agree with the knockout seeding", () => {
+    expect(a.rank.rule).toBe("d24");
+    expect(seedingMismatches(a, a.rank)).toEqual({ checked: 12, wrong: 0 });
   });
 
   it("places follow the scripted results (seed 2 upsets seed 1 in the final)", () => {

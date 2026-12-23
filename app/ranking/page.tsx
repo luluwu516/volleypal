@@ -6,6 +6,7 @@ import {
 } from "@/lib/db/repository";
 import { formatOfSchedule, groupTeamIds, standingsForGroup } from "@/lib/ranking-helpers";
 import { rankDestinations } from "@/lib/matchLabels";
+import { tieOrdersOf } from "@/lib/tieOrders";
 import { GroupStandings } from "@/components/ranking/GroupStandings";
 import { Bracket } from "@/components/ranking/Bracket";
 import { RoundRobinMatrix } from "@/components/ranking/RoundRobinMatrix";
@@ -31,9 +32,10 @@ export default async function RankingPage() {
 
   // Groups the schedule actually has (2 or 4, D11), with each group's teams
   // inferred from its matches.
+  const rank = { tieOrders: tieOrdersOf(tournament) };
   const groups = Object.entries(groupTeamIds(matches)).map(([label, ids]) => ({
     label,
-    standings: standingsForGroup(matches, sets, label, ids),
+    standings: standingsForGroup(matches, sets, label, ids, rank),
     matches: matches.filter((m) => m.stage === "group" && m.group_label === label),
   }));
 
@@ -96,7 +98,7 @@ export default async function RankingPage() {
           ))}
         </TabsContent>
         <TabsContent value="ko" className="mt-4">
-          <Bracket matches={matches} sets={sets} teams={teams} />
+          <Bracket matches={matches} sets={sets} teams={teams} rank={rank} />
         </TabsContent>
       </Tabs>
     </div>

@@ -1,5 +1,5 @@
 import type { Match, MatchSet } from "./db/types";
-import type { MatchResult, StandingRow } from "./ranking";
+import type { GroupRecordPlace, MatchResult, RankOptions, StandingRow, TieOrder } from "./ranking";
 import { buildStandings, placementsByGroupRecord } from "./ranking";
 import { TIERS, deriveFormat, type Format, type Tier, type TierOption } from "./tournamentFormat";
 
@@ -34,16 +34,29 @@ export function matchesToResults(
   return results;
 }
 
+/** Every match of the group is finished or canceled. */
+function groupDone(matches: Match[], group: string): boolean {
+  const ms = matches.filter((m) => m.stage === "group" && m.group_label === group);
+  return ms.length > 0 && ms.every((m) => m.status === "finished" || m.status === "canceled");
+}
+
+/**
+ * One group's standings (D24). Tie marks only once the group's matches are
+ * all over: mid-stage, teams that haven't played yet are "level on
+ * everything", which isn't a tie anyone needs to decide.
+ */
 export function standingsForGroup(
   matches: Match[],
   sets: MatchSet[],
   group: string,
   teamIds: string[],
+  opts: RankOptions = {},
 ): StandingRow[] {
   const groupMatches = matches.filter(
     (m) => m.stage === "group" && m.group_label === group,
   );
-  return buildStandings(teamIds, matchesToResults(groupMatches, sets));
+  const rows = buildStandings(teamIds, matchesToResults(groupMatches, sets), opts);
+  return groupDone(matches, group) ? rows : rows.map((r) => ({ ...r, tie: null }));
 }
 
 /** Each group's teams, as seen in its group matches. Keyed "A" … "D". */
@@ -60,12 +73,22 @@ export function groupTeamIds(matches: Match[]): Record<string, string[]> {
   );
 }
 
-/** Every group's standings as team ids, best first — what autoFill reads
- *  group_rank sources from. */
-export function groupStandings(matches: Match[], sets: MatchSet[]): Record<string, string[]> {
-  const out: Record<string, string[]> = {};
+/**
+ * Every group's standings as team ids, best first — what autoFill reads
+ * group_rank sources from. A place held by a tie the organizer hasn't
+ * decided yet is null, so autoFill leaves that slot empty instead of
+ * guessing; it fills once the order is saved.
+ */
+export function groupStandings(
+  matches: Match[],
+  sets: MatchSet[],
+  opts: RankOptions = {},
+): Record<string, (string | null)[]> {
+  const out: Record<string, (string | null)[]> = {};
   for (const [g, ids] of Object.entries(groupTeamIds(matches))) {
-    out[g] = standingsForGroup(matches, sets, g, ids).map((s) => s.teamId);
+    out[g] = standingsForGroup(matches, sets, g, ids, opts).map((s) =>
+      s.tie && !s.tie.decided ? null : s.teamId,
+    );
   }
   return out;
 }
@@ -107,7 +130,7 @@ export interface PlacementBand {
   tier: Tier | null;
   places: [number, number];
   /** Teams with their places; null until the group stage is over. */
-  rows: { place: number; teamId: string; group: string; rank: number }[] | null;
+  rows: GroupRecordPlace[] | null;
 }
 
 /**
@@ -115,7 +138,11 @@ export interface PlacementBand {
  * then the ranks below bronze. Listed only once every group match is
  * finished or canceled — mid-stage standings would announce wrong places.
  */
-export function placementBands(matches: Match[], sets: MatchSet[]): PlacementBand[] {
+export function placementBands(
+  matches: Match[],
+  sets: MatchSet[],
+  opts: RankOptions = {},
+): PlacementBand[] {
   const format = formatOfSchedule(matches);
   if (!format) return [];
   const bands: { tier: Tier | null; ranks: [number, number]; places: [number, number] }[] = [
@@ -129,13 +156,13 @@ export function placementBands(matches: Match[], sets: MatchSet[]): PlacementBan
   const byGroup: Record<string, StandingRow[]> = {};
   if (done) {
     for (const [g, ids] of Object.entries(groupTeamIds(matches))) {
-      byGroup[g] = standingsForGroup(matches, sets, g, ids);
+      byGroup[g] = standingsForGroup(matches, sets, g, ids, opts);
     }
   }
   return bands.map((b) => ({
     tier: b.tier,
     places: b.places,
-    rows: done ? placementsByGroupRecord(byGroup, b.ranks, b.places[0]) : null,
+    rows: done ? placementsByGroupRecord(byGroup, b.ranks, b.places[0], opts) : null,
   }));
 }
 
@@ -152,7 +179,11 @@ export interface Placement {
  * (placementBands). A tier whose final isn't finished lists nothing yet.
  * Used by the archive viewer (D5) for 「最終名次」.
  */
-export function finalPlacements(matches: Match[], sets: MatchSet[]): Placement[] {
+export function finalPlacements(
+  matches: Match[],
+  sets: MatchSet[],
+  opts: RankOptions = {},
+): Placement[] {
   const format = formatOfSchedule(matches);
   if (!format) return [];
   const at = (tier: Tier, round: Match["round"], slot = 1) =>
@@ -182,8 +213,65 @@ export function finalPlacements(matches: Match[], sets: MatchSet[]): Placement[]
       }
     }
   }
-  for (const band of placementBands(matches, sets)) {
+  for (const band of placementBands(matches, sets, opts)) {
     for (const r of band.rows ?? []) out.push({ places: [r.place, r.place], teamIds: [r.teamId] });
   }
   return out.sort((a, b) => a.places[0] - b.places[0]);
+}
+
+export interface TieToDecide {
+  /** 「A 組第 2-3 名」 or 「第 9-10 名（各組第 3 名比較）」 */
+  label: string;
+  /** In the current order: the decided one, or a placeholder (team id). */
+  teamIds: string[];
+  decided: boolean;
+}
+
+/**
+ * Ties the organizer decides (D24 step 6), decided or not — a decided one
+ * can be changed. In-group ties once that group's matches are all over;
+ * cross-group ties in the places-by-group-record bands once the whole group
+ * stage is (those bands don't exist before).
+ */
+export function tiesToDecide(
+  matches: Match[],
+  sets: MatchSet[],
+  tieOrders: readonly TieOrder[],
+): TieToDecide[] {
+  const out: TieToDecide[] = [];
+  const seen = new Set<string>();
+  const add = (label: string, rows: { teamId: string; tie: StandingRow["tie"] }[]) => {
+    const key = rows[0].tie!.teamIds.join(",");
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ label, teamIds: rows.map((r) => r.teamId), decided: rows[0].tie!.decided });
+  };
+  const span = (a: number, b: number) => (a === b ? `${a}` : `${a}-${b}`);
+
+  for (const [g, ids] of Object.entries(groupTeamIds(matches))) {
+    const rows = standingsForGroup(matches, sets, g, ids, { tieOrders });
+    for (const run of tieRuns(rows)) {
+      const first = rows.indexOf(run[0]) + 1;
+      add(`${g} 組第 ${span(first, first + run.length - 1)} 名`, run);
+    }
+  }
+  for (const band of placementBands(matches, sets, { tieOrders })) {
+    for (const run of tieRuns(band.rows ?? [])) {
+      const places = span(run[0].place, run[run.length - 1].place);
+      add(`第 ${places} 名（各組第 ${run[0].rank} 名比較）`, run);
+    }
+  }
+  return out;
+}
+
+/** Consecutive rows sharing a tie. */
+function tieRuns<T extends { tie: StandingRow["tie"] }>(rows: T[]): T[][] {
+  const out: T[][] = [];
+  for (const r of rows) {
+    if (!r.tie) continue;
+    const last = out[out.length - 1];
+    if (last && last[0].tie!.teamIds.join(",") === r.tie.teamIds.join(",")) last.push(r);
+    else out.push([r]);
+  }
+  return out;
 }

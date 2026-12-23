@@ -9,11 +9,15 @@ import {
   tierLabel,
 } from "@/lib/matchLabels";
 import { formatOfSchedule, placementBands, type PlacementBand } from "@/lib/ranking-helpers";
+import type { RankOptions } from "@/lib/ranking";
 
 interface Props {
   matches: Match[];
   sets: MatchSet[];
   teams: Team[];
+  /** How pools rank (D24 with the tournament's tie orders; v1 for 2026
+   *  archives). Default: D24 with no decided ties. */
+  rank?: RankOptions;
 }
 
 const TIER_EMOJI: Record<Tier, string> = { gold: "🥇", silver: "🥈", bronze: "🥉" };
@@ -240,6 +244,11 @@ function PlacementSection({ band, teams }: { band: PlacementBand; teams: Team[] 
               <span className="w-10 shrink-0 tabular-nums text-muted-foreground">第 {r.place}</span>
               <span className="flex-1 min-w-0 break-words">{teamLabel(r.teamId, null, teams)}</span>
               <span className="shrink-0 text-[11px] text-muted-foreground">
+                {r.tie && (
+                  <span className={`mr-1.5 ${r.tie.decided ? "" : "text-amber-300"}`}>
+                    {r.tie.decided ? "主辦決定" : "同分，待主辦決定"}
+                  </span>
+                )}
                 {r.group} 組 #{r.rank}
               </span>
             </li>
@@ -257,10 +266,10 @@ function PlacementSection({ band, teams }: { band: PlacementBand; teams: Team[] 
  * Tiers set not to play and the ranks below bronze appear in their place in
  * the order, listing teams and places by group record once the groups end.
  */
-export function Bracket({ matches, teams, sets }: Props) {
+export function Bracket({ matches, teams, sets, rank }: Props) {
   const knockout = matches.filter((m) => m.stage === "knockout");
   const format = formatOfSchedule(matches);
-  const bands = placementBands(matches, sets);
+  const bands = placementBands(matches, sets, rank);
 
   if (!format || knockout.length === 0) {
     return (
