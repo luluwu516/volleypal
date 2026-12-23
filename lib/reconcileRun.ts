@@ -7,7 +7,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { FormType, SubmissionStatus, Tournament } from "@/lib/db/types";
-import { GoogleSetupError } from "@/lib/google/serviceAccount";
+import { DEVELOPER_KINDS, GoogleSetupError } from "@/lib/google/serviceAccount";
 import type { SheetsReader } from "@/lib/google/sheets";
 import { dbEntry, reconcile, sheetEntries, type ReconcileResult } from "@/lib/reconcile";
 
@@ -22,6 +22,8 @@ export function formTypeFor(kind: FormKind, mode: Tournament["registration_mode"
 export function formLabel(formType: FormType): string {
   return formType === "waiver" ? "Waiver" : formType === "team_registration" ? "隊伍報名表" : "報名表";
 }
+
+const MANUAL_HINT = "在那之前，可以用下方的手動補件，把試算表的標題列和那一列一起貼上。";
 
 export type FormRun =
   | { ok: true; formType: FormType; sheetTitle: string; result: ReconcileResult }
@@ -47,7 +49,7 @@ export async function runReconcile(
     const data = await reader().read(sheetId);
     const { data: rows, error } = await db
       .from("form_submissions")
-      .select("id, status, review_reason, submitted_at, responses, form_response_id")
+      .select("id, status, review_reason, submitted_at, received_at, responses, form_response_id")
       .eq("tournament_id", tournament.id)
       .eq("form_type", formType);
     if (error) throw error;
@@ -59,6 +61,7 @@ export async function runReconcile(
           status: SubmissionStatus;
           review_reason: string | null;
           submitted_at: string | null;
+          received_at: string | null;
           responses: unknown;
           form_response_id: string | null;
         }),
@@ -67,7 +70,9 @@ export async function runReconcile(
     return { ok: true, formType, sheetTitle: data.title, result };
   } catch (e) {
     if (e instanceof GoogleSetupError) {
-      return { ok: false, formType, error: e.message, setup: e.kind !== "network" && e.kind !== "other" };
+      // Until the developer fixes it, the organizer still has manual add.
+      const error = DEVELOPER_KINDS.has(e.kind) ? `${e.message}${MANUAL_HINT}` : e.message;
+      return { ok: false, formType, error, setup: e.kind !== "network" && e.kind !== "other" };
     }
     throw e;
   }

@@ -11,8 +11,8 @@ import { formLabel, runReconcile, type FormKind } from "@/lib/reconcileRun";
 /**
  * 與 Google Sheet 對帳 (D9): for the registration form (the team form in team
  * mode) and the waiver form, what's on the response sheet but was never
- * stored (the trigger didn't deliver it), and what was stored but isn't
- * applied (waiting in the review list). Read-only. Rate-limited because each
+ * stored (the trigger didn't deliver it), and what was stored but is
+ * waiting in the review list. Read-only. Rate-limited because each
  * run makes several Google API calls.
  */
 export async function POST(req: Request) {
@@ -51,6 +51,8 @@ export async function POST(req: Request) {
         counts: r.counts,
         matched: r.matched.length,
         extra: r.extra.length,
+        ignored: r.ignored,
+        duplicateContentRows: r.duplicateContent.map((s) => s.rowNumber),
         missing: r.missing.map((s) => ({
           key: s.key,
           rowNumber: s.rowNumber,
@@ -63,11 +65,9 @@ export async function POST(req: Request) {
           status: d.status,
           reason: d.review_reason,
           reasonLabel:
-            d.status === "ignored"
-              ? "已忽略"
-              : d.status === "received"
-                ? "處理中斷"
-                : (REVIEW_REASON_LABEL[d.review_reason ?? ""] ?? d.review_reason ?? "待處理"),
+            d.status === "received"
+              ? "處理中斷"
+              : (REVIEW_REASON_LABEL[d.review_reason ?? ""] ?? d.review_reason ?? "待處理"),
           label: d.label,
           email: d.email,
           submittedAt: d.submitted_at,

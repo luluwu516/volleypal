@@ -48,10 +48,13 @@ describe("service account key", () => {
     expect(kind("")).toBe("not_configured");
     expect(kind("not base64 json!!")).toBe("bad_key");
     expect(kind(Buffer.from('{"a":1}').toString("base64"))).toBe("bad_key");
-    try {
-      decodeServiceAccountKey(undefined);
-    } catch (e) {
-      expect((e as Error).message).toContain("GOOGLE_SERVICE_ACCOUNT_KEY");
+  });
+
+  it("the messages say what to ask the developer for, never to read a file in the repo", () => {
+    expect(() => decodeServiceAccountKey(undefined)).toThrow("對帳還沒啟用（需要開發者設定 Google service account）。");
+    expect(() => decodeServiceAccountKey("not base64 json!!")).toThrow(/請開發者重新設定 GOOGLE_SERVICE_ACCOUNT_KEY/);
+    for (const raw of [undefined, "not base64 json!!"]) {
+      expect(() => decodeServiceAccountKey(raw)).not.toThrow(/README|\.md/);
     }
   });
 

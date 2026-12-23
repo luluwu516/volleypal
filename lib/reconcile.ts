@@ -11,8 +11,9 @@
  *   missing     a sheet row with no stored submission → the trigger never
  *               delivered it (2026: the registration trigger was dead for
  *               about six weeks and nobody noticed)
- *   notApplied  a stored submission that isn't applied → it arrived but
- *               processing needs an admin (the review list)
+ *   notApplied  a stored submission waiting on an admin: needs_review, or
+ *               stuck in 'received' (the review list). Ignored ones are an
+ *               admin's decision already, so they are only counted.
  *
  * Apps Script's mocked test event sends "now" as submitted_at, so a test
  * submission never matches a sheet row: it shows up as extra, harmlessly.
@@ -23,6 +24,7 @@ import { fromZonedTime } from "date-fns-tz";
 import type { FormType, SubmissionStatus } from "./db/types";
 import { EMAIL_ALIASES, NAME_ALIASES, normalizeEmail, pick, type ResponseMap } from "./forms/parse";
 import type { SheetData } from "./google/sheets";
+import { stuckCutoff } from "./forms/review";
 
 export const MATCH_TOLERANCE_MS = 2000;
 
@@ -37,6 +39,14 @@ const pad = (n: number, w = 2) => String(n).padStart(w, "0");
 /**
  * A Sheets serial date (days since 1899-12-30, in the spreadsheet's own time
  * zone) → UTC ISO.
+ *
+ * shortcut: the night daylight saving time ends, 01:00–02:00 happens twice
+ * and the serial can't say which; fromZonedTime always takes the first
+ * (daylight time). A response sent in the second 01:xx then sits an hour
+ * from its stored submission, so it shows as both missing and extra.
+ * Decided not to fix (2026-12): at most one hour a year, and importing it
+ * anyway only updates the same registration (individual), adds a
+ * duplicate_team review item (team) or a second waiver for the same person.
  */
 export function serialToIso(serial: number, timeZone: string): string {
   const wall = new Date(Math.round(Date.UTC(1899, 11, 30) + serial * 86_400_000));
@@ -121,6 +131,8 @@ export interface DbEntry {
   status: SubmissionStatus;
   review_reason: string | null;
   submitted_at: string | null;
+  /** When it reached us; a 'received' row older than STUCK_AFTER_MS is stuck. */
+  received_at?: string | null;
   email: string | null;
   label: string;
   /** For rows brought in from the sheet, their key (sheetRowKey). */
@@ -175,6 +187,7 @@ export function dbEntry(
     status: SubmissionStatus;
     review_reason: string | null;
     submitted_at: string | null;
+    received_at?: string | null;
     responses: unknown;
     form_response_id?: string | null;
   },
@@ -193,6 +206,7 @@ export function dbEntry(
     status: row.status,
     review_reason: row.review_reason,
     submitted_at: row.submitted_at,
+    received_at: row.received_at ?? null,
     email: emailOf(r),
     label: labelOf(formType, r),
     form_response_id: row.form_response_id ?? null,
@@ -203,30 +217,51 @@ export interface ReconcileResult {
   matched: { sheet: SheetEntry; db: DbEntry }[];
   /** On the sheet, never stored: the trigger didn't deliver them. */
   missing: SheetEntry[];
-  /** Stored but not applied: waiting on an admin in the review list. */
+  /** Waiting on an admin in the review list: needs_review, or stuck in 'received'. */
   notApplied: DbEntry[];
+  /** Set aside by an admin (忽略): not a problem, only counted. */
+  ignored: number;
   /** Stored with no sheet row: added by hand, Apps Script test runs. */
   extra: DbEntry[];
+  /**
+   * Rows whose answers are exactly those of a row already brought in from
+   * the sheet (someone sent the same thing twice and the trigger missed
+   * both). They share its key, so they can't be imported again, and they
+   * aren't missing either: the content is in.
+   */
+  duplicateContent: SheetEntry[];
   counts: { sheet: number; db: number };
 }
 
-export function reconcile(
-  sheet: SheetEntry[],
-  db: DbEntry[],
-  toleranceMs = MATCH_TOLERANCE_MS,
-): ReconcileResult {
+export function reconcile(sheet: SheetEntry[], db: DbEntry[], now: Date = new Date()): ReconcileResult {
+  const toleranceMs = MATCH_TOLERANCE_MS;
   // Every (row, submission) pair close enough in time, best first: same
   // email before different, then nearer before farther. Taking them
   // greedily gives each side at most one partner.
   const sheetTaken = new Map<number, number>();
   const dbTaken = new Set<number>();
   // Rows an admin brought in from the sheet carry the row's key as their
-  // form_response_id: an exact match, whatever their time says.
-  const byKey = new Map(db.map((d, i) => [d.form_response_id ?? "", i]));
-  sheet.forEach((se, s) => {
-    const d = byKey.get(se.key);
-    if (d !== undefined && !dbTaken.has(d)) {
-      sheetTaken.set(s, d);
+  // form_response_id: an exact match, whatever their time says. Rows with
+  // identical answers share a key; the one nearest the stored time is it.
+  const time = (iso: string | null) => (iso ? Date.parse(iso) : NaN);
+  const importedKeys = new Set<string>();
+  db.forEach((de, d) => {
+    const key = de.form_response_id;
+    if (!key?.startsWith("sheet:")) return;
+    importedKeys.add(key);
+    let best = -1;
+    let bestGap = Infinity;
+    sheet.forEach((se, s) => {
+      if (se.key !== key || sheetTaken.has(s)) return;
+      const gap = Math.abs(time(se.submittedAt) - time(de.submitted_at));
+      const g = Number.isNaN(gap) ? Number.MAX_VALUE : gap;
+      if (best < 0 || g < bestGap) {
+        best = s;
+        bestGap = g;
+      }
+    });
+    if (best >= 0) {
+      sheetTaken.set(best, d);
       dbTaken.add(d);
     }
   });
@@ -251,17 +286,27 @@ export function reconcile(
     matched: [...sheetTaken.entries()]
       .sort((a, b) => a[0] - b[0])
       .map(([s, d]) => ({ sheet: sheet[s], db: db[d] })),
-    missing: sheet.filter((_, s) => !sheetTaken.has(s)),
-    notApplied: db.filter((d) => d.status !== "applied"),
+    missing: sheet.filter((se, s) => !sheetTaken.has(s) && !importedKeys.has(se.key)),
+    notApplied: db.filter(
+      (d) =>
+        d.status === "needs_review" ||
+        // A row still 'received' may be mid-processing; only a stale one is stuck.
+        (d.status === "received" && (!d.received_at || Date.parse(d.received_at) < Date.parse(stuckCutoff(now)))),
+    ),
+    ignored: db.filter((d) => d.status === "ignored").length,
     extra: db.filter((_, d) => !dbTaken.has(d)),
+    duplicateContent: sheet.filter((se, s) => !sheetTaken.has(s) && importedKeys.has(se.key)),
     counts: { sheet: sheet.length, db: db.length },
   };
 }
 
 /**
  * Cells copied from Sheets arrive tab-separated, one row per line; a cell
- * holding a tab, a newline or a quote is wrapped in quotes with inner quotes
- * doubled.
+ * holding a newline is wrapped in quotes with inner quotes doubled. A cell
+ * that merely contains quotes is copied as is, so a leading quote opens a
+ * quoted cell only if a closing quote follows that ends the cell (next comes
+ * a tab, a line break or the end). Otherwise the quote is text: `"Ace" team`
+ * stays `"Ace" team`, and a lone `"小明` doesn't swallow the rest of the row.
  */
 export function parseTsv(text: string): string[][] {
   const rows: string[][] = [];
@@ -292,7 +337,7 @@ export function parseTsv(text: string): string[][] {
       i++;
       continue;
     }
-    if (c === '"' && cell === "") {
+    if (c === '"' && cell === "" && closesQuotedCell(text, i)) {
       quoted = true;
     } else if (c === "\t") {
       row.push(cell);
@@ -309,6 +354,20 @@ export function parseTsv(text: string): string[][] {
   }
   if (cell !== "" || row.length > 0) endRow();
   return rows;
+}
+
+/** Whether the quote at `open` starts a quoted cell: see parseTsv. */
+function closesQuotedCell(text: string, open: number): boolean {
+  for (let j = open + 1; j < text.length; j++) {
+    if (text[j] !== '"') continue;
+    if (text[j + 1] === '"') {
+      j++;
+      continue;
+    }
+    const next = text[j + 1];
+    return next === undefined || next === "\t" || next === "\n" || next === "\r";
+  }
+  return false;
 }
 
 /** A pasted row, with its header, as the entry a sheet read would give. */

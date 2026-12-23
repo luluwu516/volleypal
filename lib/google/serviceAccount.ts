@@ -5,11 +5,14 @@
  * exchanged at the key's token_uri, which Node's crypto does in a few lines.
  * The key arrives as GOOGLE_SERVICE_ACCOUNT_KEY = base64 of the JSON key file
  * Google hands out (one line, so the private key's newlines survive being
- * pasted into Vercel). Each cup has its own service account (2026-12
- * decision), so a leaked key only reads that cup's sheets.
+ * pasted into Vercel). There is one deployment (D2), so there is one
+ * service account: when the next cup takes over, its response sheets are
+ * shared with this same account.
  *
  * Server only. Errors are GoogleSetupError with a message an organizer can
- * act on: what's wrong and what to do about it.
+ * act on: what's wrong and what to do about it. Organizers have no access to
+ * the repo or the deployment, so where only the developer can fix it, the
+ * message says what to ask the developer for (see DEVELOPER_KINDS).
  */
 
 import { createSign } from "node:crypto";
@@ -26,6 +29,9 @@ export type GoogleSetupErrorKind =
   | "no_responses_tab"
   | "network"
   | "other";
+
+/** Kinds only the developer can fix (the key, the Cloud project), not the organizer. */
+export const DEVELOPER_KINDS: ReadonlySet<GoogleSetupErrorKind> = new Set(["not_configured", "bad_key", "api_disabled"]);
 
 export class GoogleSetupError extends Error {
   constructor(
@@ -49,7 +55,7 @@ export function decodeServiceAccountKey(raw: string | undefined): ServiceAccount
   if (!raw || !raw.trim()) {
     throw new GoogleSetupError(
       "not_configured",
-      "還沒設定 Google service account：這個部署沒有 GOOGLE_SERVICE_ACCOUNT_KEY 環境變數。設定步驟見 google-apps-script/README.md〈對帳用的 service account〉。",
+      "對帳還沒啟用（需要開發者設定 Google service account）。",
     );
   }
   let parsed: unknown;
@@ -62,7 +68,7 @@ export function decodeServiceAccountKey(raw: string | undefined): ServiceAccount
   if (!k || typeof k.client_email !== "string" || typeof k.private_key !== "string") {
     throw new GoogleSetupError(
       "bad_key",
-      "GOOGLE_SERVICE_ACCOUNT_KEY 的內容不是有效的金鑰。它應該是 Google 下載的 JSON 金鑰檔整份轉成 base64（一行）：base64 -i 金鑰.json | tr -d '\\n'。",
+      "對帳用的 Google 金鑰設定有誤，請開發者重新設定 GOOGLE_SERVICE_ACCOUNT_KEY（Google 下載的 JSON 金鑰檔整份轉成 base64、一行）。",
     );
   }
   return {
@@ -98,7 +104,7 @@ export async function fetchAccessToken(
   try {
     assertion = signJwt(key, scope, nowSec);
   } catch {
-    throw new GoogleSetupError("bad_key", "GOOGLE_SERVICE_ACCOUNT_KEY 裡的私鑰無法使用，請重新下載金鑰再設定一次。");
+    throw new GoogleSetupError("bad_key", "對帳用的 Google 金鑰無法使用，請開發者重新下載金鑰再設定一次。");
   }
   let res: Response;
   try {
@@ -117,7 +123,7 @@ export async function fetchAccessToken(
   if (!res.ok || !body.access_token) {
     throw new GoogleSetupError(
       "bad_key",
-      `Google 拒絕了這把 service account 金鑰（${body.error ?? `HTTP ${res.status}`}）。金鑰可能已被刪除或停用，請在 Google Cloud 建一把新的金鑰再設定一次。`,
+      `Google 拒絕了對帳用的金鑰（${body.error ?? `HTTP ${res.status}`}）。金鑰可能已被刪除或停用，請開發者在 Google Cloud 建一把新的金鑰再設定一次。`,
     );
   }
   return body.access_token;

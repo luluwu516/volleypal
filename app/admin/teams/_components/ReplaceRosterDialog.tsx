@@ -1,5 +1,6 @@
 "use client";
 
+import { formatInTimeZone } from "date-fns-tz";
 import { PinConfirmDialog } from "@/components/admin/PinConfirmDialog";
 import type { ReplacementPlan } from "@/lib/forms/teamForm";
 
@@ -10,7 +11,12 @@ export interface ReplacePreview extends ReplacementPlan {
   teamName: string | null;
   confirmed: boolean;
   waiversUnmatched: number;
+  /** Set when this roster was sent before the team's current one. */
+  older: { submittedAt: string; currentSubmittedAt: string } | null;
 }
+
+const TZ = process.env.NEXT_PUBLIC_APP_TZ || "America/Los_Angeles";
+const when = (iso: string) => formatInTimeZone(new Date(iso), TZ, "yyyy/MM/dd HH:mm");
 
 /**
  * 以新名單取代 (D7), behind a PIN: members only on the old roster have their
@@ -45,6 +51,14 @@ export function ReplaceRosterDialog({
     >
       {p && (
         <div className="flex flex-col gap-2 text-sm max-h-[45vh] overflow-y-auto">
+          {p.older && (
+            // A missed row brought in late: replacing would roll the team
+            // back to the roster it had before the captain resubmitted.
+            <p className="rounded-md border border-amber-500/50 bg-amber-500/10 px-2.5 py-2 text-xs font-semibold text-amber-200">
+              ⚠ 這份名單比目前的隊伍名單舊（送出時間 {when(p.older.submittedAt)}，目前名單{" "}
+              {when(p.older.currentSubmittedAt)}）。取代會把隊伍改回舊名單。
+            </p>
+          )}
           <PlanList
             title={`保留 ${p.kept.length} 人`}
             hint="報名和 waiver 配對不變，姓名、性別、國籍改成新填的"

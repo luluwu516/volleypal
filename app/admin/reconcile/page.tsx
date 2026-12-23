@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { getCurrentTournament } from "@/lib/db/repository";
 import { requireAdminPage } from "@/lib/auth/getSession";
-import { LockedBanner } from "@/components/LockedBanner";
 import { EmptyState } from "@/components/EmptyState";
 import { formLabel, formTypeFor } from "@/lib/reconcileRun";
 import { ReconcilePanel } from "./_components/ReconcilePanel";
@@ -17,7 +16,9 @@ export const dynamic = "force-dynamic";
  */
 export default async function ReconcilePage() {
   const tournament = await getCurrentTournament();
-  const sess = await requireAdminPage();
+  // Locked (referee mode) phones never get here: requireAdminPage sends
+  // them to /admin/score.
+  await requireAdminPage();
   if (!tournament) {
     return (
       <div className="flex flex-col gap-4">
@@ -26,11 +27,9 @@ export default async function ReconcilePage() {
       </div>
     );
   }
-  const locked = Boolean(sess.locked);
   const regLabel = formLabel(formTypeFor("registration", tournament.registration_mode));
   return (
     <div className="flex flex-col gap-5">
-      {locked && <LockedBanner />}
       <header>
         <h1 className="text-xl font-bold">對帳與補件</h1>
         <p className="text-xs text-muted-foreground">
@@ -40,8 +39,8 @@ export default async function ReconcilePage() {
           </Link>
         </p>
       </header>
-      <ReconcilePanel disabled={locked} />
-      <ManualSubmission regLabel={regLabel} disabled={locked} />
+      <ReconcilePanel />
+      <ManualSubmission regLabel={regLabel} />
     </div>
   );
 }

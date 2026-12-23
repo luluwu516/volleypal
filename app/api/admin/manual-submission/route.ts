@@ -3,7 +3,7 @@ import { z } from "zod";
 import { unlockedAdminOr, errorText, jsonError } from "@/lib/auth/guard";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { getCurrentTournament } from "@/lib/db/repository";
-import { sheetsReaderFromEnv } from "@/lib/google/sheets";
+import { sheetsReaderFromEnv, type SheetData } from "@/lib/google/sheets";
 import { GoogleSetupError } from "@/lib/google/serviceAccount";
 import { ingestSubmission } from "@/lib/forms/ingest";
 import { REVIEW_REASON_LABEL } from "@/lib/forms/review";
@@ -41,32 +41,36 @@ export async function POST(req: Request) {
     const tournament = await getCurrentTournament();
     if (!tournament) return jsonError("尚未建立賽事", 404);
     const formType = formTypeFor(body.kind, tournament.registration_mode);
-    let timeZone = process.env.NEXT_PUBLIC_APP_TZ || "America/Los_Angeles";
+    // The sheet is read whenever it can be, even when the admin pasted the
+    // header: its time zone is the one the timestamp cell was written in.
+    // A sheet owned by a Taiwan Google account is in Asia/Taipei, and
+    // reading its timestamps as Los Angeles time puts them 16 hours off.
+    const sheetId = body.kind === "waiver" ? tournament.waiver_sheet_id : tournament.registration_sheet_id;
+    let reason = `還沒填「${formLabel(formType)}」的回應試算表`;
+    let sheet: SheetData | null = null;
+    if (sheetId) {
+      try {
+        sheet = await sheetsReaderFromEnv().read(sheetId);
+      } catch (e) {
+        if (!(e instanceof GoogleSetupError)) throw e;
+        reason = e.message;
+      }
+    }
+    const timeZone = sheet?.timeZone ?? (process.env.NEXT_PUBLIC_APP_TZ || "America/Los_Angeles");
 
-    let headers: string[] | null = null;
-    let headerSource: "pasted" | "sheet" = "pasted";
-    if (body.header?.trim()) {
-      headers = (parseTsv(body.header.trim())[0] ?? []).map((h) => h.trim());
-    } else {
-      const sheetId = body.kind === "waiver" ? tournament.waiver_sheet_id : tournament.registration_sheet_id;
-      let reason = `還沒填「${formLabel(formType)}」的回應試算表`;
-      if (sheetId) {
-        try {
-          const data = await sheetsReaderFromEnv().read(sheetId);
-          headers = data.headers;
-          timeZone = data.timeZone;
-          headerSource = "sheet";
-        } catch (e) {
-          if (!(e instanceof GoogleSetupError)) throw e;
-          reason = e.message;
-        }
-      }
-      if (!headers) {
-        return NextResponse.json(
-          { needHeader: true, reason: `${reason}，所以讀不到標題列。請把試算表的第一列（標題列）也複製貼上。` },
-          { status: body.action === "preview" ? 200 : 400 },
-        );
-      }
+    const pastedHeader = body.header?.trim();
+    const headers = pastedHeader ? (parseTsv(pastedHeader)[0] ?? []).map((h) => h.trim()) : (sheet?.headers ?? null);
+    const headerSource: "pasted" | "sheet" = pastedHeader ? "pasted" : "sheet";
+    if (!headers) {
+      return NextResponse.json(
+        {
+          needHeader: true,
+          // The reason is a sentence of its own; drop its full stop before
+          // going on, or it reads "…。，所以…".
+          reason: `${reason.replace(/[。.]\s*$/, "")}，所以讀不到標題列。請把試算表的第一列（標題列）也複製貼上。`,
+        },
+        { status: body.action === "preview" ? 200 : 400 },
+      );
     }
 
     const rows = parseTsv(body.row.replace(/\s+$/, "")).filter((r) => r.some((c) => c.trim()));
@@ -105,6 +109,10 @@ export async function POST(req: Request) {
         label: entry.label,
         email: entry.email,
         submittedAt: entry.submittedAt,
+        // Which zone the pasted timestamp was read in, so an admin can spot
+        // an offset when the sheet couldn't be read.
+        timeZone,
+        timeZoneFromSheet: sheet !== null,
         fields: Object.entries(entry.responses).map(([title, v]) => ({ title, value: v.join(", ") })),
         warnings,
         alreadyImported: already,
