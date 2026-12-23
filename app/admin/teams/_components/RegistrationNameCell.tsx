@@ -30,14 +30,12 @@ const TZ = process.env.NEXT_PUBLIC_APP_TZ || "America/Los_Angeles";
  */
 export function RegistrationNameCell({
   registration,
-  disabled,
   showDeactivate,
   onDeactivate,
   onDeleteRequested,
   className,
 }: {
   registration: Registration;
-  disabled: boolean;
   showDeactivate: boolean;
   onDeactivate?: () => void;
   onDeleteRequested: () => void;
@@ -52,7 +50,6 @@ export function RegistrationNameCell({
       <PopoverTrigger asChild>
         <button
           type="button"
-          disabled={disabled}
           className={
             className ??
             "text-left font-medium truncate rounded px-1 -mx-1 hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-60 disabled:cursor-not-allowed"
@@ -97,7 +94,7 @@ export function RegistrationNameCell({
           </span>
         </div>
         {waivers.map((w) => (
-          <WaiverDetail key={w.id} waiver={w} registration={r} disabled={disabled} />
+          <WaiverDetail key={w.id} waiver={w} registration={r} />
         ))}
         <div className="flex flex-col gap-1.5">
           {showDeactivate && onDeactivate && (
@@ -108,7 +105,6 @@ export function RegistrationNameCell({
                 setOpen(false);
                 onDeactivate();
               }}
-              disabled={disabled}
             >
               <UserMinus className="size-4" />
               退回候補
@@ -121,7 +117,6 @@ export function RegistrationNameCell({
               setOpen(false);
               onDeleteRequested();
             }}
-            disabled={disabled}
             className="text-red-400 hover:text-red-300 border-red-500/30 hover:bg-red-500/10 hover:border-red-500/50"
           >
             <Trash2 className="size-4" />
@@ -142,11 +137,9 @@ export function RegistrationNameCell({
 export function WaiverDetail({
   waiver: w,
   registration: r,
-  disabled,
 }: {
   waiver: Waiver;
   registration: Registration;
-  disabled: boolean;
 }) {
   const router = useRouter();
   const { adminName } = useWaiverStore();
@@ -186,7 +179,7 @@ export function WaiverDetail({
         variant="ghost"
         size="sm"
         onClick={unmatch}
-        disabled={disabled || busy}
+        disabled={busy}
         className="self-start h-7 px-2 text-muted-foreground"
       >
         解除配對

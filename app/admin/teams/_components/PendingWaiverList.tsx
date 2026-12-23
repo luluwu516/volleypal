@@ -34,14 +34,12 @@ export function PendingWaiverList({
   archived,
   registrations,
   teamNameOf = {},
-  disabled = false,
 }: {
   open: Waiver[];
   archived: Waiver[];
   registrations: Registration[];
   /** Team mode: registration id → team name, shown with each candidate. */
   teamNameOf?: Record<string, string>;
-  disabled?: boolean;
 }) {
   if (open.length === 0 && archived.length === 0) return null;
 
@@ -59,7 +57,6 @@ export function PendingWaiverList({
                 waiver={w}
                 registrations={registrations}
                 teamNameOf={teamNameOf}
-                disabled={disabled}
               />
             ))}
           </ul>
@@ -80,7 +77,6 @@ export function PendingWaiverList({
                 waiver={w}
                 registrations={registrations}
                 teamNameOf={teamNameOf}
-                disabled={disabled}
               />
             ))}
           </ul>
@@ -94,12 +90,10 @@ function WaiverRow({
   waiver,
   registrations,
   teamNameOf,
-  disabled,
 }: {
   waiver: Waiver;
   registrations: Registration[];
   teamNameOf: Record<string, string>;
-  disabled: boolean;
 }) {
   const router = useRouter();
   const { signedAt } = useWaiverStore();
@@ -164,7 +158,7 @@ function WaiverRow({
             size="sm"
             variant="outline"
             onClick={() => act({ action: "restore" }, "已復原")}
-            disabled={disabled || busy}
+            disabled={busy}
           >
             復原
           </Button>
@@ -175,7 +169,7 @@ function WaiverRow({
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={disabled || busy}
+                  disabled={busy}
                   className="flex-1"
                 >
                   配對到…
@@ -242,7 +236,7 @@ function WaiverRow({
               size="sm"
               variant="ghost"
               onClick={() => act({ action: "archive" }, "已忽略，可在下方復原")}
-              disabled={disabled || busy}
+              disabled={busy}
               className="text-muted-foreground"
             >
               忽略

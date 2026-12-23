@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getAdminSession } from "@/lib/auth/getSession";
+import { errorText } from "@/lib/auth/guard";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { getCurrentTournament } from "@/lib/db/repository";
 import {
@@ -18,11 +19,11 @@ import type { FormSubmission } from "@/lib/db/types";
 /**
  * The admin's three answers to a review item (D21), plus undo:
  *
- *   apply   → re-run processing with `force`, overriding the checks a human
- *             can overrule (possible_duplicate) or simply retrying
- *             (processing_error, stuck). On duplicate_team it replaces the
- *             existing team's roster with this one (D7). Only offered for
- *             FORCEABLE_REASONS.
+ *   apply   → re-run processing, skipping the one check the admin is
+ *             overruling (possible_duplicate, email_shared) or simply
+ *             retrying (processing_error, stuck). On duplicate_team it
+ *             replaces the existing team's roster with this one (D7). Only
+ *             offered for FORCEABLE_REASONS.
  *   ignore  → dismiss. Reversible, so no PIN.
  *   resolve → "I fixed this by hand" (e.g. added the player myself).
  *   reopen  → put an ignored item back on the list.
@@ -176,8 +177,7 @@ export async function POST(
       outcome = await processSubmission(db, sub, {
         registrationMode: tournament.registration_mode,
         teamSize: { min: tournament.min_team_size, max: tournament.max_team_size },
-        force: true,
-        replaceTeam: reason === "duplicate_team",
+        overrides: reason,
       });
     } catch (e) {
       outcome = processingError(e);
@@ -189,12 +189,6 @@ export async function POST(
     return NextResponse.json({ ok: true, detail: outcome.detail });
   } catch (e) {
     console.error("submissions action failed", e);
-    const message =
-      e instanceof Error
-        ? e.message
-        : typeof e === "object" && e && "message" in e
-          ? String((e as { message: unknown }).message)
-          : "error";
-    return NextResponse.json({ error: message }, { status: 400 });
+    return NextResponse.json({ error: errorText(e) }, { status: 400 });
   }
 }

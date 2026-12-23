@@ -160,7 +160,6 @@ export function RosterList({
               >
                 <RegistrationNameCell
                   registration={r}
-                  disabled={disabled}
                   showDeactivate
                   onDeactivate={() => deactivate(r.id)}
                   onDeleteRequested={() => setPendingDelete(r)}

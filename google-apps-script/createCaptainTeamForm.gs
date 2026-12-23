@@ -164,7 +164,8 @@ function onFormSubmit(e) {
   var payload = {
     tournament_id: props.getProperty('TOURNAMENT_ID'),
     submitted_at: responseTimestamp_(e),
-    // Lets the server recognise our own retries of the same response.
+    // Lets the server recognise our own retries of the same response, and
+    // tell an edited response from a retry (see responseId_).
     form_response_id: responseId_(e),
     form_type: 'team_registration',
     responses: extractResponses_(e)
@@ -179,19 +180,26 @@ function onFormSubmit(e) {
   };
   var lastErr = null;
   for (var attempt = 0; attempt < 3; attempt++) {
+    var code = 0;
     try {
       var res = UrlFetchApp.fetch(url, options);
-      var code = res.getResponseCode();
+      code = res.getResponseCode();
       if (code >= 200 && code < 300) return;
       lastErr = 'HTTP ' + code + ': ' + res.getContentText();
     } catch (err) {
       lastErr = String(err);
     }
-    Utilities.sleep(1000 * (attempt + 1));
+    // 401 = SHARED_SECRET doesn't match the server's: retrying can't help.
+    if (code === 401) break;
+    if (attempt < 2) Utilities.sleep(1000 * (attempt + 1));
   }
-  // The response is still in the Sheet; reconciliation (D9) will find it.
-  Logger.log('form-webhook failed after 3 attempts: ' + lastErr);
+  Logger.log('form-webhook failed: ' + lastErr);
   Logger.log('payload was: ' + JSON.stringify(payload));
+  // Fail the execution, so Google emails the trigger's owner (see README:
+  // failure notifications). Returning quietly left a broken trigger
+  // unnoticed for weeks in 2026. The response is still in the Sheet;
+  // reconciliation finds it.
+  throw new Error('VolleyPal webhook failed: ' + lastErr);
 }
 
 /**
@@ -222,9 +230,12 @@ function testOnFormSubmit() {
   Logger.log('testOnFormSubmit done — check /admin/teams.');
 }
 
+// Google's response ID + ':' + its submission time in ms. An edited
+// response keeps its ID, so the time is what makes an edit a new
+// submission rather than a retry the server drops. Null for the mocked event.
 function responseId_(e) {
   if (e && e.response && typeof e.response.getId === 'function') {
-    return e.response.getId();
+    return e.response.getId() + ':' + e.response.getTimestamp().getTime();
   }
   return null;
 }

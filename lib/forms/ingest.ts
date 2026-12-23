@@ -46,7 +46,7 @@ export async function ingestSubmission(
       submitted_at: input.submittedAt,
       responses: input.responses,
     })
-    .select("id, tournament_id, form_type, responses, submitted_at, received_at")
+    .select("id, tournament_id, form_type, responses, submitted_at, received_at, form_response_id")
     .single();
   if (storeErr) {
     if (storeErr.code === "23505") return { duplicate: true };

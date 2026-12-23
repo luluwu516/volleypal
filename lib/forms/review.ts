@@ -17,6 +17,7 @@ export const REVIEW_REASON_LABEL: Record<string, string> = {
   unknown_form_type: "未知的表單類型",
   missing_name: "缺少姓名",
   possible_duplicate: "可能重複報名",
+  email_shared: "與已報名的人共用 email",
   wrong_form_for_mode: "表單類型與賽事不符",
   not_supported_yet: "功能尚未支援",
   processing_error: "處理時出錯",
@@ -30,10 +31,13 @@ export const REVIEW_REASON_LABEL: Record<string, string> = {
 };
 
 /**
- * Reasons where 套用 (re-run with force) can succeed. For the rest the
- * submission itself is the problem — re-running gives the same answer — so
- * the admin fixes it by hand and marks it done, or ignores it.
+ * Reasons where 套用 (re-run, skipping that reason's check) can succeed.
+ * For the rest the submission itself is the problem — re-running gives the
+ * same answer — so the admin fixes it by hand and marks it done, or ignores
+ * it.
  *   possible_duplicate → the admin has checked; they're different people
+ *   email_shared → the admin has checked; it IS the registered person (a
+ *     name change), so update the existing registration as usual
  *   processing_error / stuck → transient, or fixed since; just run it again
  *   not_supported_yet → becomes appliable once the feature ships
  *   duplicate_team → replace the existing team's roster with this one (D7)
@@ -47,6 +51,7 @@ export const REVIEW_REASON_LABEL: Record<string, string> = {
 export const FORCEABLE_REASONS = new Set([
   "duplicate_team",
   "possible_duplicate",
+  "email_shared",
   "processing_error",
   "stuck",
   "not_supported_yet",

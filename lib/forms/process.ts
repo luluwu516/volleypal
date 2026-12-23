@@ -6,9 +6,10 @@
  * caller writes back onto the form_submissions row. "Can't decide" is
  * `needs_review` with a reason, never an HTTP error and never a silent drop.
  *
- * Admins re-run this from the review list ("套用") with `force`, which
- * overrides the checks a human can legitimately overrule (see
- * FORCEABLE_REASONS in ./review).
+ * Admins re-run this from the review list ("套用") with `overrides`: the
+ * review reason they are answering, whose check is then skipped (see
+ * FORCEABLE_REASONS in ./review). Only that one — 套用 on a processing error
+ * still runs every check, so a retry can't quietly overwrite someone.
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -18,12 +19,15 @@ import {
   extractWaiver,
   normalizeResponses,
   registrationUpdatePatch,
+  sameName,
+  type ResponseMap,
 } from "./parse";
 import {
   extractTeamRegistration,
   teamSizeIssue,
   type ReplacementPlan,
 } from "./teamForm";
+import { googleResponseId } from "./envelope";
 
 export type Outcome =
   | { status: "applied"; detail: string }
@@ -36,40 +40,46 @@ export interface SubmissionToProcess {
   responses: unknown;
   submitted_at: string | null;
   received_at: string;
+  /** Apps Script's "<response id>:<submit ms>", a sheet-row key, or null. */
+  form_response_id?: string | null;
 }
 
 export interface ProcessContext {
   registrationMode: RegistrationMode;
   /** Roster bounds for team registrations (D7). */
   teamSize: { min: number; max: number };
-  /** Admin override from the review list. */
-  force?: boolean;
   /**
-   * The admin pressed 套用 on a duplicate_team item: replace that team's
-   * roster with this submission's (D7). Only then — a retry of a processing
-   * error that happens to find a duplicate must not replace anything.
+   * The review reason the admin pressed 套用 on; its check is skipped:
+   *   possible_duplicate → add the registration anyway
+   *   email_shared       → update the registration with that email anyway
+   *   duplicate_team     → replace that team's roster with this one (D7)
+   * Any other reason (processing_error, stuck) is a plain retry.
    */
-  replaceTeam?: boolean;
+  overrides?: string;
 }
 
 type DB = SupabaseClient;
+
+const NOT_A_RESPONSE_MAP: Outcome = {
+  status: "needs_review",
+  reason: "parse_error",
+  detail: "送出的內容不是表單回應格式。",
+};
+
+/** The stored responses as a ResponseMap, or null if they aren't an object. */
+function responsesOf(sub: SubmissionToProcess): ResponseMap | null {
+  return sub.responses && typeof sub.responses === "object" && !Array.isArray(sub.responses)
+    ? normalizeResponses(sub.responses as Record<string, unknown>)
+    : null;
+}
 
 export async function processSubmission(
   db: DB,
   sub: SubmissionToProcess,
   ctx: ProcessContext,
 ): Promise<Outcome> {
-  const responses =
-    sub.responses && typeof sub.responses === "object" && !Array.isArray(sub.responses)
-      ? normalizeResponses(sub.responses as Record<string, unknown>)
-      : null;
-  if (!responses) {
-    return {
-      status: "needs_review",
-      reason: "parse_error",
-      detail: "送出的內容不是表單回應格式。",
-    };
-  }
+  const responses = responsesOf(sub);
+  if (!responses) return NOT_A_RESPONSE_MAP;
 
   switch (sub.form_type) {
     case "registration":
@@ -89,7 +99,7 @@ export async function processSubmission(
 async function processTeamRegistration(
   db: DB,
   sub: SubmissionToProcess,
-  responses: ReturnType<typeof normalizeResponses>,
+  responses: ResponseMap,
   ctx: ProcessContext,
 ): Promise<Outcome> {
   if (ctx.registrationMode !== "team") {
@@ -108,7 +118,7 @@ async function processTeamRegistration(
   const { data, error } = await db.rpc("apply_team_submission", {
     p_submission_id: sub.id,
     p_team: team,
-    p_replace: Boolean(ctx.replaceTeam),
+    p_replace: ctx.overrides === "duplicate_team",
   });
   if (error) throw error;
   const r = data as TeamRpcResult;
@@ -158,13 +168,8 @@ export async function previewTeamReplacement(
   db: DB,
   sub: SubmissionToProcess,
 ): Promise<ReplacementPreview> {
-  const responses =
-    sub.responses && typeof sub.responses === "object" && !Array.isArray(sub.responses)
-      ? normalizeResponses(sub.responses as Record<string, unknown>)
-      : null;
-  if (!responses) {
-    return { ok: false, outcome: { status: "needs_review", reason: "parse_error", detail: "送出的內容不是表單回應格式。" } };
-  }
+  const responses = responsesOf(sub);
+  if (!responses) return { ok: false, outcome: NOT_A_RESPONSE_MAP };
   const extracted = extractTeamRegistration(responses);
   if (!extracted.ok) {
     return { ok: false, outcome: { status: "needs_review", reason: extracted.reason, detail: extracted.detail } };
@@ -224,7 +229,7 @@ interface TeamRpcResult {
 async function processRegistration(
   db: DB,
   sub: SubmissionToProcess,
-  responses: ReturnType<typeof normalizeResponses>,
+  responses: ResponseMap,
   ctx: ProcessContext,
 ): Promise<Outcome> {
   if (ctx.registrationMode === "team") {
@@ -233,6 +238,21 @@ async function processRegistration(
       reason: "wrong_form_for_mode",
       detail: "這個賽事是隊伍報名，但收到的是個人報名表。",
     };
+  }
+
+  // Re-running a submission that already wrote its registration (套用 on a
+  // stuck row whose first run got as far as the insert) must not add a
+  // second one: 仍要新增 skips the same-name-and-birthday check below, so
+  // without this an email-less registration would be inserted twice. An
+  // edit-resubmission also stamps its submission_id on the row it updated.
+  const { data: done, error: doneErr } = await db
+    .from("registrations")
+    .select("id")
+    .eq("submission_id", sub.id)
+    .limit(1);
+  if (doneErr) throw doneErr;
+  if (done && done.length > 0) {
+    return { status: "applied", detail: "這筆報名已經寫入過" };
   }
 
   const extracted = extractRegistration(responses);
@@ -244,11 +264,32 @@ async function processRegistration(
   if (f.email) {
     const { data: existing, error } = await db
       .from("registrations")
-      .select("id")
+      .select("id, name, submission_id")
       .eq("tournament_id", sub.tournament_id)
       .eq("email", f.email)
       .maybeSingle();
     if (error) throw error;
+
+    if (
+      existing &&
+      ctx.overrides !== "email_shared" &&
+      !sameName(existing.name, f.name) &&
+      !(await sameGoogleResponse(db, existing.submission_id, sub))
+    ) {
+      // Same email, different name, from another response: most likely two
+      // people sharing one address (a couple, a parent and child). Updating
+      // would silently turn the registered person into the new one, so an
+      // admin decides (2026-12 decision). 套用 = update anyway (it was a
+      // name change). An edit of the response that made the registration
+      // is the same person fixing their name, and just updates.
+      return {
+        status: "needs_review",
+        reason: "email_shared",
+        detail:
+          `這個 email（${f.email}）已經有人報名：已報名「${existing.name}」，這筆送出的是「${f.name}」。` +
+          "如果是同一人改名字，按「照樣更新」；如果是不同的人，請新送出的人改用自己的 email 重新報名，再忽略這筆。",
+      };
+    }
 
     if (existing) {
       // An edit-resubmission (or the same person submitting twice). Update
@@ -265,7 +306,7 @@ async function processRegistration(
         detail: `更新既有報名${linked ? `，並配對 ${linked} 份 waiver` : ""}`,
       };
     }
-  } else if (f.birthday && !ctx.force) {
+  } else if (f.birthday && ctx.overrides !== "possible_duplicate") {
     // No email to key on: same legal name + birthday is very likely the same
     // person resubmitting. Likely, not certain — so a human decides.
     const { data: twin, error } = await db
@@ -317,7 +358,7 @@ async function processRegistration(
 async function processWaiver(
   db: DB,
   sub: SubmissionToProcess,
-  responses: ReturnType<typeof normalizeResponses>,
+  responses: ResponseMap,
 ): Promise<Outcome> {
   // Re-running a submission that already produced its waiver (an admin
   // pressing 套用 on a row whose earlier attempt half-finished) must not
@@ -358,12 +399,80 @@ async function processWaiver(
   });
   if (insErr) throw insErr;
 
+  const superseded = await archiveEarlierUnmatchedWaivers(db, sub, now);
+
   // Unmatched isn't a review item: it shows in the 未配對 waiver list, which
   // is where an admin places it.
   return {
     status: "applied",
-    detail: registrationId ? "依 email 配對到報名者" : "找不到對應報名，列入未配對 waiver",
+    detail:
+      (registrationId ? "依 email 配對到報名者" : "找不到對應報名，列入未配對 waiver") +
+      (superseded ? `；同一份回覆編輯前的 ${superseded} 份未配對 waiver 已自動忽略（可復原）` : ""),
   };
+}
+
+/**
+ * Stored submissions (other than `sub`) that came from the same Google
+ * response as `sub` — its earlier versions, before the respondent edited it.
+ * Matched on the exact response id: LIKE alone would treat the `_` that
+ * Google ids contain as a wildcard.
+ */
+async function earlierVersionsOf(db: DB, sub: SubmissionToProcess): Promise<string[]> {
+  const rid = googleResponseId(sub.form_response_id);
+  if (!rid) return [];
+  const { data, error } = await db
+    .from("form_submissions")
+    .select("id, form_response_id")
+    .eq("tournament_id", sub.tournament_id)
+    .like("form_response_id", `${rid}:%`)
+    .neq("id", sub.id);
+  if (error) throw error;
+  return (data ?? [])
+    .filter((r) => googleResponseId(r.form_response_id as string | null) === rid)
+    .map((r) => r.id as string);
+}
+
+/** Whether the submission `submissionId` and `sub` are versions of one Google response. */
+async function sameGoogleResponse(
+  db: DB,
+  submissionId: string | null,
+  sub: SubmissionToProcess,
+): Promise<boolean> {
+  const rid = googleResponseId(sub.form_response_id);
+  if (!rid || !submissionId) return false;
+  const { data, error } = await db
+    .from("form_submissions")
+    .select("form_response_id")
+    .eq("id", submissionId)
+    .maybeSingle();
+  if (error) throw error;
+  return googleResponseId(data?.form_response_id as string | null | undefined) === rid;
+}
+
+/**
+ * A waiver response the signer edited (say, to fix a mistyped email)
+ * arrives as a new waiver. The earlier version, if it never matched anyone,
+ * would sit in the 未配對 list as a stray only the admin can clear, so it is
+ * archived (2026-12 decision; 復原 brings it back). A matched earlier
+ * version is left alone: it is somebody's signature, and taking it away
+ * is an admin's call. Returns how many were archived.
+ */
+async function archiveEarlierUnmatchedWaivers(
+  db: DB,
+  sub: SubmissionToProcess,
+  now: string,
+): Promise<number> {
+  const earlier = await earlierVersionsOf(db, sub);
+  if (earlier.length === 0) return 0;
+  const { data, error } = await db
+    .from("waivers")
+    .update({ archived_at: now })
+    .in("submission_id", earlier)
+    .is("registration_id", null)
+    .is("archived_at", null)
+    .select("id");
+  if (error) throw error;
+  return data?.length ?? 0;
 }
 
 /**

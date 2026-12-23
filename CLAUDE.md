@@ -712,7 +712,7 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 **D21. `form_submissions` 記錄所有表單送出。**
 - webhook 收到每一筆送出（個人報名、隊伍報名、waiver），**都先原樣存入再處理**，並記錄結果：
   - `applied`：已寫入報名、隊伍或 waiver
-  - `needs_review`：需要主辦處理，附原因代碼，例如 `duplicate_team`、`email_in_other_team`、`parse_error`
+  - `needs_review`：需要主辦處理，附原因代碼，例如 `duplicate_team`、`email_in_other_team`、`email_shared`、`parse_error`。完整清單和意思在 [lib/forms/review.ts](lib/forms/review.ts) 的 `REVIEW_REASON_LABEL`，可套用的在 `FORCEABLE_REASONS`
   - `ignored`：主辦決定忽略（可復原）
 - **待處理清單 = `needs_review` 的篩選結果**。主辦可以：「套用」（例如以新名單取代舊名單）、「忽略」、「手動處理後標記完成」。新增待處理狀況只需要加一個原因代碼
 - 解析失敗也要先存下來，不再只回錯誤給 Apps Script，讓資料只剩 Sheet 上那一份
@@ -728,6 +728,13 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 - 狀態停在 `received` 超過 5 分鐘的紀錄視為「處理中斷」，出現在待處理清單
 - email 一律轉小寫、用等號比對（v1 用 ILIKE，email 裡的 `_` 會被當成萬用字元）
 - 沒有 email 的 waiver 也會建立紀錄（未配對），不再被拒絕
+- **webhook 的外層欄位**（[lib/forms/envelope.ts](lib/forms/envelope.ts)）：除了 `responses`，每個欄位都接受「沒有這個欄位」和 `null`（Apps Script 沒設定的 Script Property 會送 `null`，`testOnFormSubmit` 的 `form_response_id` 也是 `null`）；`form_response_id` 是空字串時當成沒有。以前只接受字串，隊伍報名表沒設 `TOURNAMENT_ID` 時每一筆都變成 `parse_error`
+- **重送和編輯的去重 key**（2026-12 決定）：Apps Script 的 `responseId_()` 送「Google 的回覆 ID + ':' + 送出時間的毫秒數」。重試時兩者不變，撞到唯一索引就略過；**編輯過的回覆 ID 不變但送出時間會變**，所以是新的一筆。只用回覆 ID 的話，編輯會被當成重試丟掉。`googleResponseId()`（[lib/forms/envelope.ts](lib/forms/envelope.ts)）取 key 最後一個 `:` 前面那段，同一份回覆的每個版本都相同；對帳補入的 `sheet:…` key 和沒有 key 的不算。編輯後：個人報名同 email → 更新（**來自同一份回覆時，姓名不同也直接更新**，見 `email_shared`）；隊伍 → `duplicate_team`；waiver → 新增一筆，**同一份回覆的舊 waiver 如果還沒配對，自動標成已忽略**（`archived_by` 為 null，可復原；detail 會寫「自動忽略」），例如修正打錯的 email 後，舊的那筆不會留在未配對清單。已配對的舊 waiver 不動，同一人會有兩筆已配對的 waiver（任一筆都算已簽）。對帳時試算表那一列的時間戳記會變成編輯時間，對上編輯那一筆，原本那筆歸在「系統多的」
+- **原因代碼 `email_shared`**（個人模式，2026-12 決定）：email 已有人報名、但姓名不同（去頭尾、連續空白視為一個、不分大小寫，`sameName()`），**而且既有報名不是來自同一份 Google 回覆**（比對既有報名的 `submission_id` 那筆送出的 `googleResponseId()`；編輯會更新 `submission_id`，所以連續編輯也對得上）→ 不覆蓋，列入待處理，detail 列出兩個姓名。同一份回覆的編輯是本人改名字，直接更新。可套用，按鈕是「照樣更新」（照原本的方式更新既有報名）；不同人共用信箱時請後來的人換 email 重報，再忽略這筆。姓名相同時照舊直接更新
+- **套用只跳過該原因的檢查**：`ProcessContext.overrides` 是主辦正在套用的原因代碼，`possible_duplicate` / `email_shared` / `duplicate_team` 只在套用自己時才被跳過。重新套用 `processing_error` / `stuck` 是單純重跑，所有檢查照常（以前的 `force` 會跳過全部，重試一筆出錯的報名可能悄悄覆蓋別人）
+- **重新套用不重複寫入**：個人報名先查 `registrations.submission_id = 這筆送出`，有就直接回 applied（waiver 和隊伍本來就有同樣的檢查）。沒有 email 的報名停在「處理中斷」再套用時，才不會多一筆
+- **Apps Script 失敗時拋出錯誤**：五支 `.gs` 重試 3 次仍失敗、或回應是 401（secret 錯誤，不重試）時 `throw`，Google 把這次執行記成失敗並寄通知信給安裝 trigger 的人（預設每天彙整，README 建議改成立即）。以前只寫 log，執行紀錄顯示成功，不會有任何通知
+- 姓名用 `pickName()`：先跳過標題符合暱稱別名的題目，找不到才退回全部題目（標題「姓名（中文或英文名）」也含暱稱別名「英文名」）。所以暱稱題排在姓名題前面也不會被當成姓名
 
 **D22. 保留匯入 RPC**，用途限定為「同一個 `format_version` 的備份還原」，作為比賽當天資料出問題時的退路。不同版本的舊備份只能用檢視頁（D5）查看。
 

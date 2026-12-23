@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 // Imports the PRODUCTION alias list, not a copy. A local copy would keep
 // passing if someone re-added the bare "preferred" alias upstream, which is
 // precisely the regression these cases exist to catch.
-import { pick, PREFERRED_NAME_ALIASES } from "../lib/forms/parse";
+import { extractRegistration, pick, pickName, PREFERRED_NAME_ALIASES } from "../lib/forms/parse";
 
 describe("pick(preferred_name aliases)", () => {
   it("returns nickname when set on the intended field", () => {
@@ -40,5 +40,26 @@ describe("pick(preferred_name aliases)", () => {
       "暱稱": ["小明"],
     };
     expect(pick(responses, PREFERRED_NAME_ALIASES)).toBe("小明");
+  });
+});
+
+describe("pickName (legal name)", () => {
+  it("skips the nickname question when it comes before the name question", () => {
+    // "name" is a substring of "Preferred Name" and "Nickname": with the
+    // nickname asked first, a plain alias pick returned the nickname.
+    const responses = {
+      "暱稱 / Preferred Name": ["Alex"],
+      "Nickname": ["Al"],
+      "姓名 / Legal Name": ["Wang Xiaoming"],
+    };
+    expect(pickName(responses)).toBe("Wang Xiaoming");
+    const r = extractRegistration(responses);
+    expect(r.ok && r.fields.name).toBe("Wang Xiaoming");
+    expect(r.ok && r.fields.preferred_name).toBe("Alex");
+  });
+
+  it("still finds a legal-name title that itself contains a nickname alias", () => {
+    // 「英文名」 is a nickname alias, but here it's part of the legal-name title.
+    expect(pickName({ "姓名（中文或英文名）": ["王小明"] })).toBe("王小明");
   });
 });
