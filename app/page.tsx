@@ -12,7 +12,6 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   ExternalLink,
   FileText,
@@ -26,6 +25,7 @@ import {
   Users,
 } from "lucide-react";
 import { NavigateButton } from "@/components/NavigateButton";
+import { EmptyState } from "@/components/EmptyState";
 import { VenueOptionList } from "@/components/VenueOptionList";
 import { RosterCountdown } from "@/components/RosterCountdown";
 import { getLogoSrc } from "@/lib/db/repository";
@@ -81,21 +81,16 @@ export default async function HomePage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <Hero title={tournament?.name ?? "Setup pending"} logoSrc={logoSrc} />
+      <Hero title={tournament?.name ?? "VolleyPal"} logoSrc={logoSrc} />
 
+      {/* Before the first tournament row exists. Players can land here, so
+          no setup instructions: the SQL lives in the go-live notes. */}
       {!tournament && (
-        <Card>
-          <CardHeader>
-            <CardTitle>初次設定</CardTitle>
-          </CardHeader>
-          <CardContent className="text-sm text-muted-foreground space-y-2">
-            <p>還沒有賽事資料。請先連到 Supabase 並建立一個 tournament row：</p>
-            <pre className="bg-muted/50 p-2 rounded text-xs overflow-x-auto">
-{`insert into tournaments (name, year, mode, num_courts, match_duration_min)
-values ('星座盃 2026', 2026, 'zodiac', 3, 30);`}
-            </pre>
-          </CardContent>
-        </Card>
+        <EmptyState
+          glyph="🏐"
+          title="賽事資料準備中"
+          body="主辦方還在設定今年的賽事，請稍後再回來看看。"
+        />
       )}
 
       {tournament && (
