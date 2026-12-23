@@ -13,6 +13,10 @@ import {
   type SheetEntry,
 } from "../lib/reconcile";
 import type { SheetData } from "../lib/google/sheets";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Tournament } from "../lib/db/types";
+import { decodeServiceAccountKey, GoogleSetupError } from "../lib/google/serviceAccount";
+import { runReconcile } from "../lib/reconcileRun";
 
 describe("timestamps", () => {
   it("recognises the response sheet's timestamp header in common locales", () => {
@@ -28,6 +32,12 @@ describe("timestamps", () => {
     expect(serialToIso(serial, "America/Los_Angeles")).toBe("2026-12-22T07:39:05.000Z");
     // Same wall clock in Taipei (UTC+8).
     expect(serialToIso(serial, "Asia/Taipei")).toBe("2026-12-21T15:39:05.000Z");
+  });
+
+  it("in summer Los Angeles is UTC-7 (daylight time), not a fixed -8", () => {
+    // 2027-07-01 = serial 46569. 12:00 PDT = 19:00Z.
+    expect(serialToIso(46569 + 12 / 24, "America/Los_Angeles")).toBe("2027-07-01T19:00:00.000Z");
+    expect(parsePastedTimestamp("2027/07/01 下午 12:00:00", "America/Los_Angeles")).toBe("2027-07-01T19:00:00.000Z");
   });
 
   it("pasted timestamps: the formats Sheets displays, read in the given zone", () => {
@@ -194,12 +204,63 @@ describe("reconcile", () => {
     expect(r.notApplied.map((d) => d.id)).toEqual(["edit"]);
   });
 
-  it("not applied: every stored submission that isn't applied, matched or not", () => {
+  it("not applied: needs_review and stuck ones, matched or not; ignored ones are only counted", () => {
+    const now = new Date("2026-12-22T12:00:00.000Z");
+    const received = (id: string, received_at: string) => ({ ...D(id, null, "received"), received_at });
     const r = reconcile(
       [S(2, "2026-12-22T07:39:05.000Z")],
-      [D("a", "2026-12-22T07:39:05.000Z", "needs_review"), D("m", null, "received"), D("ok", null, "applied"), D("ig", null, "ignored")],
+      [
+        D("a", "2026-12-22T07:39:05.000Z", "needs_review"),
+        // Received 6 minutes ago and never finished: stuck (處理中斷).
+        received("stuck", "2026-12-22T11:54:00.000Z"),
+        // Received a minute ago: maybe still being processed.
+        received("fresh", "2026-12-22T11:59:00.000Z"),
+        D("ok", null, "applied"),
+        D("ig", null, "ignored"),
+      ],
+      now,
     );
-    expect(r.notApplied.map((d) => d.id)).toEqual(["a", "m", "ig"]);
+    expect(r.notApplied.map((d) => d.id)).toEqual(["a", "stuck"]);
+    expect(r.ignored).toBe(1);
+  });
+
+  it("two rows with the same answers: once one is imported, the other is a duplicate, not missing", () => {
+    const k = "sheet:waiver:0123456789abcdef";
+    const rows = [
+      { ...S(2, "2027-01-05T18:00:00.000Z"), key: k },
+      { ...S(3, "2027-01-05T18:03:00.000Z"), key: k },
+    ];
+    // Row 3 was the one imported (its time); row 2 must not take its place.
+    const imported = { ...D("imp", "2027-01-05T18:03:00.000Z"), form_response_id: k };
+    const r = reconcile(rows, [imported]);
+    expect(r.matched.map((m) => [m.sheet.rowNumber, m.db.id])).toEqual([[3, "imp"]]);
+    expect(r.missing).toEqual([]);
+    expect(r.duplicateContent.map((s) => s.rowNumber)).toEqual([2]);
+
+    // Nothing imported yet: both are missing, as before.
+    const none = reconcile(rows, []);
+    expect(none.missing.map((s) => s.rowNumber)).toEqual([2, 3]);
+    expect(none.duplicateContent).toEqual([]);
+  });
+
+  it("same answers, one delivered by the trigger and one imported: each row keeps its own partner", () => {
+    const k = "sheet:waiver:0123456789abcdef";
+    const r = reconcile(
+      [
+        { ...S(2, "2027-01-05T18:00:00.000Z"), key: k },
+        { ...S(3, "2027-01-05T18:03:00.000Z"), key: k },
+      ],
+      [
+        { ...D("hook", "2027-01-05T18:00:00.400Z"), form_response_id: "2_RESP:1799000000000" },
+        { ...D("imp", "2027-01-05T18:03:00.000Z"), form_response_id: k },
+      ],
+    );
+    expect(r.matched.map((m) => [m.sheet.rowNumber, m.db.id])).toEqual([
+      [2, "hook"],
+      [3, "imp"],
+    ]);
+    expect(r.duplicateContent).toEqual([]);
+    expect(r.extra).toEqual([]);
   });
 });
 
@@ -218,6 +279,7 @@ describe("dbEntry: a stored submission as reconcile sees it", () => {
       status: "applied",
       review_reason: null,
       submitted_at: "2026-12-22T07:39:05.000Z",
+      received_at: null,
       email: "ming@example.com",
       label: "王小明",
       form_response_id: null,
@@ -247,6 +309,19 @@ describe("pasting a row copied from Sheets", () => {
     expect(parseTsv("")).toEqual([]);
   });
 
+  it("TSV: quotes that don't wrap the whole cell are text", () => {
+    // Sheets copies a cell that only contains quotes as is.
+    expect(parseTsv('"Ace" team\tb')).toEqual([['"Ace" team', "b"]]);
+    // A lone opening quote doesn't swallow the rest of the row.
+    expect(parseTsv('"小明\tb\tc')).toEqual([['"小明', "b", "c"]]);
+    expect(parseTsv('a\t"小明\nx\ty')).toEqual([
+      ["a", '"小明'],
+      ["x", "y"],
+    ]);
+    // A quoted cell at the end of the text still closes.
+    expect(parseTsv('a\t"x\ny"')).toEqual([["a", "x\ny"]]);
+  });
+
   const headers = ["時間戳記", "姓名 / Legal Name", "Email"];
 
   it("header + row → the same entry a sheet read would give (same key), with the pasted time", () => {
@@ -269,6 +344,28 @@ describe("pasting a row copied from Sheets", () => {
     expect(noTime.warnings).toContain("讀不懂時間戳記「?」，會用送出的時間");
   });
 
+  it("paste after import: the row read from the sheet and the same row pasted get one key", () => {
+    // The sheet read pads every row to the header width; a pasted row has
+    // what the clipboard had. Both must land on the same key, or a pasted
+    // row already imported would go in a second time.
+    const data = sheet({
+      headers: ["時間戳記", "姓名 / Legal Name", "Email", "備註"],
+      rows: [{ rowNumber: 2, cells: ["2026/12/21 下午 11:39:05", " 王小明", "ming@example.com", ""], serial: 46377.98547453704 }],
+    });
+    const fromSheet = sheetEntries("registration", data)[0];
+    const pasted = pastedEntry(
+      "registration",
+      data.headers,
+      ["2026/12/21 下午 11:39:05", "王小明 ", "ming@example.com"],
+      "America/Los_Angeles",
+    );
+    expect(pasted.entry?.key).toBe(fromSheet.key);
+    expect(pasted.entry?.submittedAt).toBe(fromSheet.submittedAt);
+    // And a different answer is a different key (the check isn't vacuous).
+    const other = pastedEntry("registration", data.headers, ["x", "王小明", "other@example.com"], "America/Los_Angeles");
+    expect(other.entry?.key).not.toBe(fromSheet.key);
+  });
+
   it("a whole copied row carries trailing empty columns: same key, no warning", () => {
     const p = pastedEntry("registration", headers, ["2026/12/21 23:39:05", "王小明", "ming@example.com", "", "", ""], "America/Los_Angeles");
     expect(p.warnings).toEqual([]);
@@ -289,5 +386,27 @@ describe("pasting a row copied from Sheets", () => {
 
   it("an empty row is refused", () => {
     expect(pastedEntry("waiver", ["姓名", "Email"], ["", " "], "America/Los_Angeles").error).toBe("這一列是空的");
+  });
+});
+
+describe("runReconcile: when the developer has to fix the setup", () => {
+  const tournament = { id: "t", registration_mode: "individual", registration_sheet_id: "SID", waiver_sheet_id: null } as Tournament;
+  // Not reached: the reader fails first.
+  const db = null as unknown as SupabaseClient;
+
+  it("no key: says so, and points the organizer at manual add", async () => {
+    const run = await runReconcile(db, tournament, "registration", () => decodeServiceAccountKey(undefined) as never);
+    expect(run).toMatchObject({
+      ok: false,
+      setup: true,
+      error: "對帳還沒啟用（需要開發者設定 Google service account）。在那之前，可以用下方的手動補件，把試算表的標題列和那一列一起貼上。",
+    });
+  });
+
+  it("a sheet the organizer can fix (not shared) gets no manual-add hint", async () => {
+    const run = await runReconcile(db, tournament, "registration", () => {
+      throw new GoogleSetupError("not_shared", "這份試算表沒有分享給 service account。");
+    });
+    expect(run.ok === false && run.error).toBe("這份試算表沒有分享給 service account。");
   });
 });

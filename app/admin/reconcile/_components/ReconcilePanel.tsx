@@ -35,6 +35,8 @@ type FormReport =
       counts: { sheet: number; db: number };
       matched: number;
       extra: number;
+      ignored: number;
+      duplicateContentRows: number[];
       missing: Missing[];
       notApplied: NotApplied[];
     };
@@ -56,7 +58,7 @@ interface ImportResult {
  * isn't applied (linking to the review list). Nothing is read until the
  * admin presses the button: each run calls Google.
  */
-export function ReconcilePanel({ disabled }: { disabled: boolean }) {
+export function ReconcilePanel() {
   const [report, setReport] = useState<Report | null>(null);
   const [busy, setBusy] = useState(false);
   const [imported, setImported] = useState<ImportResult[]>([]);
@@ -102,7 +104,7 @@ export function ReconcilePanel({ disabled }: { disabled: boolean }) {
     <section className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-semibold">與 Google Sheet 對帳</h2>
-        <Button size="sm" onClick={check} disabled={disabled || busy}>
+        <Button size="sm" onClick={check} disabled={busy}>
           <RefreshCw className={`size-4 ${busy ? "animate-spin" : ""}`} />
           {report ? "重新對帳" : "開始對帳"}
         </Button>
@@ -119,7 +121,7 @@ export function ReconcilePanel({ disabled }: { disabled: boolean }) {
         </p>
       )}
       {report?.forms.map((f) => (
-        <FormCard key={f.kind} f={f} busy={busy || disabled} onImport={importRows} />
+        <FormCard key={f.kind} f={f} busy={busy} onImport={importRows} />
       ))}
       {imported.length > 0 && (
         <div className="rounded-lg border border-border/40 p-3 text-xs">
@@ -174,7 +176,13 @@ function FormCard({
       <p className="text-[11px] text-muted-foreground">
         分頁「{f.sheetTitle}」· 對上 {f.matched} 筆
         {f.extra > 0 && ` · 系統多 ${f.extra} 筆（手動補件、測試送出等，Sheet 上沒有）`}
+        {f.ignored > 0 && ` · 已忽略 ${f.ignored} 筆`}
       </p>
+      {f.duplicateContentRows.length > 0 && (
+        <p className="text-[11px] text-muted-foreground">
+          第 {f.duplicateContentRows.join("、")} 列和已補入的一列內容完全相同（同一份內容送了兩次），不需要再補入
+        </p>
+      )}
       {problems === 0 && <p className="mt-2 text-xs text-emerald-400">沒有漏單，也沒有待處理的送出。</p>}
 
       {f.missing.length > 0 && (

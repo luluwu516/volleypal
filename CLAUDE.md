@@ -143,7 +143,7 @@ public/sw.js, manifest.webmanifest, offline.html   PWA
 | `FORM_WEBHOOK_SHARED_SECRET` | 要和 Apps Script 的 `SHARED_SECRET` 一致 |
 | `NEXT_PUBLIC_APP_TZ` | 預設 `America/Los_Angeles`，所有時間顯示都以此為準 |
 | `RESEND_API_KEY` / `ALERT_EMAIL_TO` / `ALERT_EMAIL_FROM` | 三個都設才啟用告警 |
-| `GOOGLE_SERVICE_ACCOUNT_KEY` | 選填（D9 對帳）。Google service account 的 JSON 金鑰整份轉 base64、一行：`base64 -i key.json \| tr -d '\n'`。只有一個部署（D2），所以只有一個 service account；換盃賽時，新盃賽的回應試算表分享給同一個 service account。沒設定時對帳頁會說明怎麼設定，其他功能不受影響。建立步驟見 [google-apps-script/README.md](google-apps-script/README.md)〈Reconciliation〉 |
+| `GOOGLE_SERVICE_ACCOUNT_KEY` | 選填（D9 對帳）。Google service account 的 JSON 金鑰整份轉 base64、一行：`base64 -i key.json \| tr -d '\n'`。只有一個部署（D2），所以只有一個 service account；換盃賽時，新盃賽的回應試算表分享給同一個 service account。沒設定時對帳頁告訴主辦「需要開發者設定」，並請他先用手動補件，其他功能不受影響（主辦看不到 repo，所以錯誤訊息不指向 README）。建立步驟見 [google-apps-script/README.md](google-apps-script/README.md)〈對帳：service account〉 |
 | `GOOGLE_SHEETS_API_URL` | **只給測試用**：本機整合測試把 Sheets API 指向假的伺服器。正式部署不設定（預設 `https://sheets.googleapis.com`）。`NODE_ENV=production`（`next build` / `next start`、Vercel）時一律忽略，避免誤設時把存取權杖送到別的主機，所以本機的假 Google 伺服器只能搭配 `next dev` |
 
 只有一個部署，所以只有一組（D2）。`.env.local` 是正式環境的金鑰，不要 commit，也不要把內容送到任何外部服務。Google service account 的金鑰也一樣：只放在 Vercel 的環境變數和 `.env.local`，不能進 repo 或任何其他檔案。
@@ -536,10 +536,10 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 - 頁面在 `/admin/reconcile`（「對帳與補件」，從 `/admin/teams` 上方進入）。試算表在賽事設定的「規則與表單連結」填，可以貼整個網址，PATCH route 會取出 ID（[extractSheetId()](lib/google/sheets.ts)）
 - **哪幾份試算表**（2026-12 決定）：`registration_sheet_id` 和 `waiver_sheet_id`。隊伍模式的隊伍報名表**沿用 `registration_sheet_id`**（一個部署只會是一種報名方式），沒有新增欄位
 - **讀取**（[lib/google/](lib/google/)）：不用 googleapis 套件，用 Node 的 crypto 簽 RS256 JWT 換 token，只要求 `spreadsheets.readonly`。回應分頁用「第一欄標題是 時間戳記 / Timestamp」找，不看分頁名稱。答案讀顯示值（和 Apps Script 的 namedValues 一樣），時間戳記讀序號（serial number），再用試算表本身的時區換成 UTC。讀取失敗時分成：沒設定金鑰、金鑰無效、沒分享（訊息裡附上要分享的 service account email）、ID 錯誤、Sheets API 沒啟用、找不到回應分頁、網路錯誤，每一種都說明怎麼修
-- **比對**（[lib/reconcile.ts](lib/reconcile.ts)，2026-12 決定）：回應試算表**沒有 Google 的回應 ID**，所以用時間戳記比對：Sheet 的時間戳記和 `submitted_at`（Apps Script 送的 Google 時間戳記）相差 2 秒內；同一秒有好幾筆時 email 相同的優先，再來是時間最近的。補入過的列用 row key 精確比對（見下面）。結果分成：對上、**Sheet 有、系統沒有**（trigger 沒送到）、**收到了但不是 applied**（連到待處理清單）、系統多的（手動補件、Apps Script 的測試送出，只顯示數量）。兩邊的總筆數都顯示
+- **比對**（[lib/reconcile.ts](lib/reconcile.ts)，2026-12 決定）：回應試算表**沒有 Google 的回應 ID**，所以用時間戳記比對：Sheet 的時間戳記和 `submitted_at`（Apps Script 送的 Google 時間戳記）相差 2 秒內；同一秒有好幾筆時 email 相同的優先，再來是時間最近的。補入過的列用 row key 精確比對（見下面）。結果分成：對上、**Sheet 有、系統沒有**（trigger 沒送到）、**收到了但還沒處理好**（`needs_review`，或停在 `received` 超過 5 分鐘的「處理中斷」，連到待處理清單）、系統多的（手動補件、Apps Script 的測試送出，只顯示數量）。**已忽略的不算問題**（主辦已經決定了），只顯示筆數（2026-12 決定）；卡片的琥珀色只看漏單和還沒處理好的。兩邊的總筆數都顯示。時間戳記換算的已知限制：夏令時間結束那晚 01:00–02:00 重複的一小時一律當成夏令時間，那一小時內的送出可能同時出現在漏單和系統多的（決定不修，見 `serialToIso()` 的註解）
 - **一鍵補入和手動補件都走 webhook 的同一條路**：「先存再處理」抽成 [lib/forms/ingest.ts](lib/forms/ingest.ts) 的 `ingestSubmission()`，webhook、`POST /api/admin/reconcile/import`、`POST /api/admin/manual-submission` 三者共用
-- **row key**：`sheet:<form_type>:<答案內容的 sha1 前 16 碼>`，不含時間戳記格、不含尾端空白格，存成 `form_response_id`。所以同一列補入兩次（連按、兩支手機、補入後又手動貼）會撞到唯一索引，只存一次。一鍵補入時瀏覽器只送 key，伺服器重新讀 Sheet，只補還在漏單清單裡的列
-- **手動補件**（2026-12 決定）：報名表（隊伍模式是隊伍報名表）和 waiver 都能用。主辦貼上一整列（TSV，支援引號裡的換行），標題列能讀 Sheet 就自動讀，讀不到時請主辦一起貼標題列。預覽時列出「題目 → 答案」和送出時間，並警告：格數不符、時間戳記讀不懂（會用送出的時間）、這一列已經補入過、資料庫已有同一時間的送出。送出時伺服器重新解析，不信任預覽
+- **row key**：`sheet:<form_type>:<答案內容的 sha1 前 16 碼>`，不含時間戳記格、不含尾端空白格，存成 `form_response_id`。所以同一列補入兩次（連按、兩支手機、補入後又手動貼）會撞到唯一索引，只存一次。答案完全相同的兩列 key 也相同（同一份內容送了兩次）：其中一列補入後，另一列列成「內容相同的重複送出」（只顯示列號），不算漏單。一鍵補入時瀏覽器只送 key，伺服器重新讀 Sheet，只補還在漏單清單裡的列
+- **手動補件**（2026-12 決定）：報名表（隊伍模式是隊伍報名表）和 waiver 都能用。主辦貼上一整列（TSV，支援引號裡的換行；開頭的引號只有在結束引號後面緊接 Tab、換行或結尾時才算包住整格，其他照字面保留），標題列能讀 Sheet 就自動讀，讀不到時請主辦一起貼標題列。時間戳記一律用試算表的時區解讀（主辦自己貼標題列時也會讀試算表）；讀不到試算表時用 `NEXT_PUBLIC_APP_TZ`，預覽會註明是用哪個時區解讀的。預覽時列出「題目 → 答案」和送出時間，並警告：格數不符、時間戳記讀不懂（會用送出的時間）、這一列已經補入過、資料庫已有同一時間的送出。送出時伺服器重新解析，不信任預覽
 - 三個 route 都用 `requireUnlockedAdmin()`；對帳每分鐘最多 10 次（每次都會呼叫 Google）
 
 **D10. `waivers` 獨立成表。**

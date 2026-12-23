@@ -85,7 +85,7 @@ export function createSheetsReader({
     if (reasons.includes("SERVICE_DISABLED") || reasons.includes("ACCESS_NOT_CONFIGURED")) {
       throw new GoogleSetupError(
         "api_disabled",
-        "service account 所在的 Google Cloud 專案還沒啟用 Google Sheets API。到 Google Cloud →「API 和服務」→「程式庫」搜尋 Google Sheets API 並啟用，幾分鐘後再試。",
+        "對帳用的 Google Cloud 專案還沒啟用 Google Sheets API。請開發者到 Google Cloud →「API 和服務」→「程式庫」搜尋 Google Sheets API 並啟用，幾分鐘後再試。",
       );
     }
     if (res.status === 403) {
@@ -140,7 +140,6 @@ export function createSheetsReader({
         get(range, [
           ["valueRenderOption", "UNFORMATTED_VALUE"],
           ["dateTimeRenderOption", "SERIAL_NUMBER"],
-          ["majorDimension", "ROWS"],
         ]),
       ])) as { values?: unknown[][] }[];
       const values = formatted.values ?? [];

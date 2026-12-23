@@ -14,6 +14,8 @@ interface Preview {
   label: string;
   email: string | null;
   submittedAt: string | null;
+  timeZone: string;
+  timeZoneFromSheet: boolean;
   fields: { title: string; value: string }[];
   warnings: string[];
   alreadyImported: boolean;
@@ -28,7 +30,7 @@ const TEXTAREA =
  * header row comes from the sheet when the service account can read it;
  * otherwise the admin pastes it too.
  */
-export function ManualSubmission({ regLabel, disabled }: { regLabel: string; disabled: boolean }) {
+export function ManualSubmission({ regLabel }: { regLabel: string }) {
   const [kind, setKind] = useState<"registration" | "waiver">("registration");
   const [header, setHeader] = useState("");
   const [needHeader, setNeedHeader] = useState<string | null>(null);
@@ -146,7 +148,7 @@ export function ManualSubmission({ regLabel, disabled }: { regLabel: string; dis
       </div>
 
       {!preview ? (
-        <Button onClick={() => post("preview")} disabled={disabled || busy || !row.trim()}>
+        <Button onClick={() => post("preview")} disabled={busy || !row.trim()}>
           預覽
         </Button>
       ) : (
@@ -160,6 +162,13 @@ export function ManualSubmission({ regLabel, disabled }: { regLabel: string; dis
               : "沒有送出時間"}
             {" · "}標題列{preview.headerSource === "sheet" ? "從試算表讀取" : "用貼上的"}
           </p>
+          {preview.submittedAt && !preview.timeZoneFromSheet && (
+            // Without the sheet, the pasted timestamp was read in the app's
+            // zone; a sheet in another zone would put it hours off.
+            <p className="text-[11px] text-amber-300">
+              讀不到試算表，時間戳記是當成 {preview.timeZone} 的時間解讀的。試算表的時區在試算表的「檔案」→「設定」；如果不是這個時區（例如台灣時間），存進去的送出時間會差好幾個小時。
+            </p>
+          )}
           <dl className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-x-3 gap-y-1 text-xs">
             {preview.fields.map((f) => (
               <div key={f.title} className="contents">
@@ -177,7 +186,7 @@ export function ManualSubmission({ regLabel, disabled }: { regLabel: string; dis
             <Button variant="outline" className="flex-1" onClick={reset} disabled={busy}>
               修改
             </Button>
-            <Button className="flex-1" onClick={() => post("submit")} disabled={disabled || busy || preview.alreadyImported}>
+            <Button className="flex-1" onClick={() => post("submit")} disabled={busy || preview.alreadyImported}>
               確認送出
             </Button>
           </div>
