@@ -8,7 +8,7 @@ Google 表單每收到一筆回應，就由 Apps Script 的 `onFormSubmit` trigg
 
 | 檔案 | 用途 |
 |------|------|
-| [createForm.gs](createForm.gs) | 建立**個人報名**表單並接上 webhook。送出 `form_type: "registration"`。**注意：題目和說明目前是 2026 南加盃賽的內容，也沒有 MBTI、血型題目，使用前要先修改檔案開頭的 `FORM_TITLE`、`FORM_DESCRIPTION` 和題目。** |
+| [createForm.gs](createForm.gs) | 建立**個人報名**表單並接上 webhook。送出 `form_type: "registration"`。檔案裡沒有任何盃賽專屬內容，標題和說明都從 Script Properties 讀取。 |
 | [createCaptainTeamForm.gs](createCaptainTeamForm.gs) | 建立**隊伍報名**表單（隊長代表整隊填寫）並接上 webhook。送出 `form_type: "team_registration"`。檔案裡沒有任何盃賽專屬內容，標題和說明都從 Script Properties 讀取。 |
 | [attachFormWebhook.gs](attachFormWebhook.gs) | 把 webhook 接到**已經存在的個人報名表單**（去年的表單、協辦人做的表單等）。送出 `form_type: "registration"`。 |
 | [createWaiverForm.gs](createWaiverForm.gs) | 場地沒有提供 waiver 時，建立一份 waiver 表單。送出 `form_type: "waiver"`。 |
@@ -40,7 +40,7 @@ TOURNAMENT_ID        = <賽事 id，見下方說明>
 
 - `SHARED_SECRET` 必須和 Vercel 的 `FORM_WEBHOOK_SHARED_SECRET` **完全相同**，否則 webhook 會拒絕。
 - 報名表和 waiver 表用**同一個網址和同一個密鑰**，伺服器靠 `form_type` 分辨。
-- `TOURNAMENT_ID`：伺服器**不使用**這個值，一律使用目前這一屆的賽事。但個人報名表和 waiver 表的腳本仍要求它有值，可以填 Supabase `tournaments` 表那一筆的 `id`。填錯不會影響進件，只會在伺服器記錄留下一行警告。`createCaptainTeamForm.gs` 不需要這個屬性，沒設定也能正常進件。
+- `TOURNAMENT_ID`：伺服器**不使用**這個值，一律使用目前這一屆的賽事。`attachFormWebhook.gs` 和兩個 waiver 腳本仍要求它有值，可以填 Supabase `tournaments` 表那一筆的 `id`。填錯不會影響進件，只會在伺服器記錄留下一行警告。`createForm.gs` 和 `createCaptainTeamForm.gs` 不需要這個屬性，沒設定也能正常進件。
 
 ## 進件失敗時的通知信
 
@@ -84,16 +84,25 @@ Google 預設是**每天**彙整寄一封。建議改成**立即**通知，才�
 ### 個人報名（報名方式 = 個人報名）
 
 **用腳本建立新表單：**
-1. 修改 `createForm.gs` 開頭的標題、說明和題目（見上方表格的注意事項）。
-2. 貼進新的 Apps Script 專案，設定三個 Script Properties。
-3. 執行 `createVolleyPalForm`。執行記錄會印出公開網址，trigger 也會自動安裝。
+1. 把 `createForm.gs` 貼進新的 Apps Script 專案。
+2. 設定上面的 `SUPABASE_WEBHOOK_URL`、`SHARED_SECRET`，再加上：
+   ```
+   FORM_TITLE       = 表單標題（盃賽名稱和年份）
+   FORM_DESCRIPTION = 選填：規則、費用、截止日、外籍名額，顯示在表單最上方
+   ```
+3. 執行 `createVolleyPalForm`。執行記錄會印出公開網址、編輯網址和回應試算表網址，trigger 也會自動安裝。
+4. 表單的題目：姓名、暱稱、Email、電話、性別、國籍、場上位置、技術自評（S–D），以及選填的生日、MBTI、血型。
+   - 生日、MBTI、血型只用來分隊，沒填的人分隊時當作補位，會標示在隊伍上。
+   - 技術自評不會自動匯入：主辦在回應試算表看每個人的自評，再到「分隊」頁的球員列表填 1–10 分。
+   - 要增減題目或改標題時，標題要保留下方〈個人報名表〉表格裡的關鍵字。
+5. 選填：執行 `testOnFormSubmit` 試送一筆，確認後台有收到（見〈[不實際填表的測試](#不實際填表的測試)〉）。
 
 **使用自己的表單：**
 1. 先確認表單符合〈[使用自己的表單](#使用自己的表單必要條件)〉的條件。
 2. 打開表單 →「擴充功能」→「Apps Script」。
 3. 貼上 `attachFormWebhook.gs`，設定三個 Script Properties。
 4. 執行 `installTrigger`，第一次執行時同意授權。
-5. 執行 `testOnFormSubmit` 試送一筆，確認後台的候補名單有收到（見〈[不實際填表的測試](#不實際填表的測試)〉）。
+5. 執行 `testOnFormSubmit` 試送一筆，確認後台有收到（見〈[不實際填表的測試](#不實際填表的測試)〉）。
 
 ### Waiver
 
@@ -110,7 +119,7 @@ Google 預設是**每天**彙整寄一封。建議改成**立即**通知，才�
 
 ## 使用自己的表單：必要條件
 
-VolleyPal 依**題目標題**找答案：只要標題**包含**某個關鍵字（不分大小寫），就當成那個欄位。所以題目可以用中文或英文，也可以有補充文字，例如「國籍 (非台灣人僅接受前十位)」。
+VolleyPal 依**題目標題**找答案：只要標題**包含**某個關鍵字（不分大小寫），就當成那個欄位。所以題目可以用中文或英文，也可以有補充文字，例如「國籍（外籍名額有限）」。
 
 ### 個人報名表
 
@@ -183,7 +192,7 @@ VolleyPal 依**題目標題**找答案：只要標題**包含**某個關鍵字�
 
 | 腳本 | 報名方式相符時會看到 |
 |------|------|
-| `createForm.gs`、`attachFormWebhook.gs` | 候補名單多一位「Alex」（`test-player@example.com`；正式姓名 `createForm.gs` 是「Wang Xiaoming」，`attachFormWebhook.gs` 是「測試球員」） |
+| `createForm.gs`、`attachFormWebhook.gs` | 「候補」分頁下方的「尚未簽 waiver」多一位「Alex」（`test-player@example.com`；正式姓名 `createForm.gs` 是「Wang Xiaoming」，`attachFormWebhook.gs` 是「測試球員」）。再跑 waiver 腳本的測試，他就會移到候補名單 |
 | `createWaiverForm.gs`、`attachWaiverWebhook.gs` | 一筆 `test-player@example.com` 的 waiver。先跑過報名表的測試的話，會配對到那位測試報名者；沒有的話，出現在「未配對 waiver」 |
 | `createCaptainTeamForm.gs` | 隊伍審核多一隊「測試隊」加一串數字，3 位隊員。3 人少於每隊人數下限時，隊伍照樣建立，「待處理表單」另外多一筆「隊伍人數不符」 |
 
