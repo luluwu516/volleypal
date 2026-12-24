@@ -9,14 +9,14 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { LogoutButton } from "./_components/LogoutButton";
 import { LockButton } from "./_components/LockButton";
-import { LockedBanner } from "@/components/LockedBanner";
 
 export const dynamic = "force-dynamic";
 
+// requireAdminPage() sends a locked (referee mode) session to /admin/score,
+// so nothing here needs a locked state.
 export default async function AdminHome() {
   const sess = await requireAdminPage();
   const tournament = await getCurrentTournament().catch(() => null);
-  const locked = Boolean(sess.locked);
   const undecided = tournament ? await undecidedTies(tournament) : [];
 
   return (
@@ -28,8 +28,6 @@ export default async function AdminHome() {
         <LogoutButton />
       </div>
 
-      {locked && <LockedBanner />}
-
       {undecided.length > 0 && (
         <Link
           href="/admin/scheduler"
@@ -40,7 +38,7 @@ export default async function AdminHome() {
       )}
 
       {tournament ? (
-        <TournamentCardLink disabled={locked}>
+        <TournamentCardLink>
           {/* gap-1 + py-3 override the shadcn defaults (gap-6 + py-6) so
               this info card stays compact — it's only two lines of text. */}
           <Card className="gap-1 py-3 transition-colors hover:border-border">
@@ -81,49 +79,31 @@ export default async function AdminHome() {
               ? strategyLabel(tournament.grouping_strategy)
               : "尚未設定"
           }
-          disabled={locked}
         />
         <AdminTile
           href="/admin/scheduler"
           title="賽程"
           subtitle="生成 / 重排"
-          disabled={locked}
         />
         <AdminTile href="/admin/score" title="計分" subtitle="挑場比賽" />
         <AdminTile
           href="/admin/announce"
           title="廣播"
           subtitle="緊急公告"
-          disabled={locked}
         />
       </div>
 
-      {!locked && (
-        <div className="pt-1">
-          <LockButton />
-          <p className="text-xs text-muted-foreground mt-1.5 text-center">
-            鎖定後僅能計分,其他控制需 PIN 解鎖
-          </p>
-        </div>
-      )}
+      <div className="pt-1">
+        <LockButton />
+        <p className="text-xs text-muted-foreground mt-1.5 text-center">
+          鎖定後僅能計分,其他控制需 PIN 解鎖
+        </p>
+      </div>
     </div>
   );
 }
 
-function TournamentCardLink({
-  disabled,
-  children,
-}: {
-  disabled: boolean;
-  children: React.ReactNode;
-}) {
-  if (disabled) {
-    return (
-      <div aria-disabled className="pointer-events-none opacity-60">
-        {children}
-      </div>
-    );
-  }
+function TournamentCardLink({ children }: { children: React.ReactNode }) {
   return (
     <Link
       href="/admin/settings"
@@ -135,35 +115,15 @@ function TournamentCardLink({
   );
 }
 
-function AdminTile({
-  href,
-  title,
-  subtitle,
-  disabled = false,
-}: {
-  href: string;
-  title: string;
-  subtitle: string;
-  disabled?: boolean;
-}) {
-  const inner = (
-    <Button
-      variant="outline"
-      className="w-full h-20 flex-col"
-      disabled={disabled}
-    >
-      <span>{title}</span>
-      <span className="text-xs text-muted-foreground">{subtitle}</span>
-    </Button>
+function AdminTile({ href, title, subtitle }: { href: string; title: string; subtitle: string }) {
+  return (
+    <Link href={href}>
+      <Button variant="outline" className="w-full h-20 flex-col">
+        <span>{title}</span>
+        <span className="text-xs text-muted-foreground">{subtitle}</span>
+      </Button>
+    </Link>
   );
-  if (disabled) {
-    return (
-      <div aria-disabled className="pointer-events-none">
-        {inner}
-      </div>
-    );
-  }
-  return <Link href={href}>{inner}</Link>;
 }
 
 /** Labels of D24 step-6 ties nobody has decided yet. Best-effort: a read
