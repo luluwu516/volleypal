@@ -15,7 +15,6 @@ const TZ = process.env.NEXT_PUBLIC_APP_TZ || "America/Los_Angeles";
 
 interface Props {
   waitlist: Registration[];
-  disabled?: boolean;
 }
 
 /**
@@ -32,7 +31,7 @@ interface Props {
  * carries a `reason` code we surface inline in red so admin knows why the
  * click didn't take.
  */
-export function WaitlistTable({ waitlist, disabled = false }: Props) {
+export function WaitlistTable({ waitlist }: Props) {
   const router = useRouter();
   const [armed, setArmed] = useState<Set<string>>(new Set());
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -109,7 +108,7 @@ export function WaitlistTable({ waitlist, disabled = false }: Props) {
                   aria-label={`已收到 ${displayName(r)} 的款項`}
                   checked={isArmed}
                   onChange={() => toggleArm(r.id)}
-                  disabled={disabled || isBusy}
+                  disabled={isBusy}
                   className="size-5 rounded border-input accent-emerald-500 shrink-0"
                 />
                 <div className="flex-1 min-w-0 flex items-center gap-2">
@@ -135,7 +134,7 @@ export function WaitlistTable({ waitlist, disabled = false }: Props) {
                 <Button
                   size="sm"
                   onClick={() => confirm(r.id)}
-                  disabled={disabled || !isArmed || isBusy}
+                  disabled={!isArmed || isBusy}
                   className="shrink-0"
                 >
                   {isBusy && busyId === r.id ? "..." : "確認"}

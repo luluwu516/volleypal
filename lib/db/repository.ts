@@ -119,6 +119,20 @@ export async function hasRegistrationsOrTeams(tournamentId: string): Promise<boo
   return (regs.count ?? 0) > 0 || (teams.count ?? 0) > 0;
 }
 
+/**
+ * Whether any match is live or finished. From then on teams can't be rebuilt
+ * or removed (一鍵分隊 / 取消分隊 would delete the scores with the matches).
+ */
+export async function hasStartedMatches(tournamentId: string): Promise<boolean> {
+  const { count, error } = await supabaseAdmin()
+    .from("matches")
+    .select("id", { count: "exact", head: true })
+    .eq("tournament_id", tournamentId)
+    .in("status", ["live", "finished"]);
+  if (error) throw error;
+  return (count ?? 0) > 0;
+}
+
 /** D25: the logo's cache key, from its updated_at. */
 export function logoVersion(updatedAt: string): number {
   return new Date(updatedAt).getTime();

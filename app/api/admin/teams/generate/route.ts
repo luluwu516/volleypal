@@ -15,6 +15,14 @@ import {
   type Player,
 } from "@/lib/teamBalancer";
 import { clampTeamCount } from "@/lib/tournamentFormat";
+import { errorText } from "@/lib/auth/guard";
+import { hasStartedMatches } from "@/lib/db/repository";
+import {
+  replaceTeams,
+  TEAMS_STALE_MESSAGE,
+  TEAMS_STARTED_MESSAGE,
+  type NewTeam,
+} from "@/lib/replaceTeams";
 import type { BloodType, GroupingStrategy, MbtiTypeCode } from "@/lib/db/types";
 
 const Body = z.object({
@@ -22,6 +30,9 @@ const Body = z.object({
   // Required when regenerating over an existing team set (PIN re-check to
   // prevent fat-fingered wipes after publish). Optional on first generation.
   pin: z.string().min(4).max(32).optional(),
+  // How many teams the organizer's screen showed. Another phone may have
+  // built teams since; then this one is refused instead of rebuilding them.
+  expectedTeamCount: z.number().int().min(0),
 });
 
 // Palette for team cards — 8 distinct hues so cards stay visually
@@ -39,41 +50,13 @@ const TEAM_COLORS = [
 ];
 
 export async function POST(req: Request) {
-  // Wrap the whole handler so any thrown DB error / zod parse fault comes
-  // back as a JSON response the client can actually read. Without this the
-  // caller sees a truncated body and only reports "Unexpected end of JSON
-  // input" — useless for diagnosing the real cause.
+  // Any thrown DB error / zod fault comes back as JSON the client can read,
+  // not a truncated body ("Unexpected end of JSON input").
   try {
     return await handleGenerate(req);
   } catch (e) {
-    // Supabase PostgrestError isn't an Error instance — it's a plain object
-    // { message, details, hint, code }. String(e) on it yields "[object
-    // Object]", which is what leaked to the toast the first time round.
-    // Extract the relevant string bits from any of: real Error, Postgrest,
-    // string, unknown.
-    let message: string;
-    let extra: Record<string, unknown> | null = null;
-    if (e instanceof Error) {
-      message = e.message;
-    } else if (e && typeof e === "object") {
-      const obj = e as Record<string, unknown>;
-      message =
-        typeof obj.message === "string" && obj.message.length > 0
-          ? obj.message
-          : JSON.stringify(obj);
-      extra = {
-        code: obj.code,
-        hint: obj.hint,
-        details: obj.details,
-      };
-    } else {
-      message = String(e);
-    }
-    console.error("teams/generate failed", { message, extra, error: e });
-    return NextResponse.json(
-      { error: `分隊失敗:${message}`, ...(extra ? { extra } : {}) },
-      { status: 500 },
-    );
+    console.error("teams/generate failed", e);
+    return NextResponse.json({ error: `分隊失敗：${errorText(e)}` }, { status: 500 });
   }
 }
 
@@ -91,13 +74,21 @@ async function handleGenerate(req: Request) {
   const { tournamentId } = body;
   const db = supabaseAdmin();
 
-  // Regeneration guard: if teams already exist for this tournament, require
-  // the logged-in admin's PIN. Same pattern as /api/admin/schedule/generate.
-  // Prevents an accidental re-run from wiping team_members after publish.
-  const { count: existingTeamCount } = await db
+  // Once a match is live or finished, rebuilding the teams would delete the
+  // scores with the schedule. Checked again inside replace_teams().
+  if (await hasStartedMatches(tournamentId)) {
+    return NextResponse.json({ error: TEAMS_STARTED_MESSAGE }, { status: 409 });
+  }
+  const { count: existingTeamCount, error: cErr } = await db
     .from("teams")
     .select("id", { count: "exact", head: true })
     .eq("tournament_id", tournamentId);
+  if (cErr) throw cErr;
+  if ((existingTeamCount ?? 0) !== body.expectedTeamCount) {
+    return NextResponse.json({ error: TEAMS_STALE_MESSAGE }, { status: 409 });
+  }
+  // Rebuilding over existing teams needs the admin's PIN (fat-finger wipes
+  // after publish). The first generation doesn't.
   if ((existingTeamCount ?? 0) > 0) {
     if (!body.pin) {
       return NextResponse.json(
@@ -219,74 +210,21 @@ async function handleGenerate(req: Request) {
     );
   }
 
-  // All strategies emit generic 「隊伍 1..N」 names + a rotating MIXED palette,
-  // regardless of internal grouping (火象/水象 or NF/NT/…). Rationale: teams
-  // are provisioned before match day and the schedule leaks team NAMES to
-  // participants; a name like 「火象 A」 would tip off which players are on
-  // it. Admins rename teams from the roster board after players pick their
-  // own name on match day.
-  interface TeamRow {
-    name: string;
-    element: null;
-    temperament: null;
-    color: string;
-    members: Player[];
-  }
-  const teamRows: TeamRow[] = result.teams.map((t, i) => ({
+  // Generic 「隊伍 1..N」 names and a rotating palette for every strategy: the
+  // schedule shows team names before match day, and a name like 「火象 A」
+  // would tell players who is on it. Admins rename teams on the board.
+  const teams: NewTeam[] = result.teams.map((t, i) => ({
     name: `隊伍 ${i + 1}`,
-    element: null,
-    temperament: null,
     color: TEAM_COLORS[i % TEAM_COLORS.length],
-    members: t.members,
+    members: t.members.map((p) => p.id),
   }));
-
-  // Wipe existing teams + matches for this tournament. Cascades drop members + sets.
-  const { error: delMatchesErr } = await db
-    .from("matches")
-    .delete()
-    .eq("tournament_id", tournamentId);
-  if (delMatchesErr) throw new Error(`delete matches: ${delMatchesErr.message}`);
-  const { error: delTeamsErr } = await db
-    .from("teams")
-    .delete()
-    .eq("tournament_id", tournamentId);
-  if (delTeamsErr) throw new Error(`delete teams: ${delTeamsErr.message}`);
-
-  for (let i = 0; i < teamRows.length; i++) {
-    const t = teamRows[i];
-    const { data: inserted, error: teamErr } = await db
-      .from("teams")
-      .insert({
-        tournament_id: tournamentId,
-        name: t.name,
-        element: t.element,
-        temperament: t.temperament,
-        color: t.color,
-        seed: i + 1,
-      })
-      .select("id")
-      .single();
-    if (teamErr)
-      throw new Error(
-        `insert team ${t.name} (seed ${i + 1}): ${teamErr.message}${teamErr.details ? " · " + teamErr.details : ""}`,
-      );
-    if (t.members.length > 0) {
-      const memberRows = t.members.map((p) => ({
-        team_id: inserted.id,
-        registration_id: p.id,
-      }));
-      const { error: mErr } = await db.from("team_members").insert(memberRows);
-      if (mErr)
-        throw new Error(
-          `insert team_members for ${t.name} (${memberRows.length} rows): ${mErr.message}${mErr.details ? " · " + mErr.details : ""}`,
-        );
-    }
-  }
+  const refused = await replaceTeams(tournamentId, body.expectedTeamCount, teams);
+  if (refused) return refused;
 
   // The board recomputes these from the members it shows (teamNote), so
   // they stay true after drags; returned here for the toast.
-  const notes = teamRows
+  const notes = result.teams
     .map((t) => teamNote(strategy, t.members))
     .filter((n): n is string => n !== null);
-  return NextResponse.json({ ok: true, teams: teamRows.length, strategy, notes });
+  return NextResponse.json({ ok: true, teams: teams.length, strategy, notes });
 }

@@ -1,149 +1,155 @@
 /**
- * VolleyPal — one-shot Apps Script to create the registration Google Form
- * and wire up the onFormSubmit trigger that POSTs each submission to the
- * VolleyPal /api/form-webhook endpoint.
+ * VolleyPal — individual registration form (報名方式 = 個人報名).
  *
- * One-time setup:
- *   1. Open https://script.google.com → New project
- *   2. Paste this whole file as Code.gs
- *   3. File → Project properties → Script properties, add:
+ * Creates the Google Form and installs the onFormSubmit trigger that POSTs
+ * each submission to /api/form-webhook with form_type "registration".
+ *
+ * Nothing about a particular tournament is written in this file: the title
+ * and the description (rules, venue, fees, how many non-Taiwanese players
+ * are accepted) come from Script Properties, so the same file serves every
+ * tournament.
+ *
+ * Question titles are what the server reads (lib/forms/parse.ts matches
+ * keywords in them) — keep 姓名 / 暱稱 / Email / 電話 / 生日 / 性別 / 國籍 /
+ * 場上位置 / MBTI / 血型 in the titles if you edit the form by hand.
+ * 技術自評 isn't read by the server: organizers see it in the response sheet
+ * and turn it into the 1–10 rating on /admin/teams.
+ *
+ * Setup:
+ *   1. https://script.google.com → New project, paste this whole file.
+ *   2. Project Settings → Script properties:
  *        SUPABASE_WEBHOOK_URL = https://<your-app>.vercel.app/api/form-webhook
- *        SHARED_SECRET        = (same value as FORM_WEBHOOK_SHARED_SECRET in Vercel)
- *        TOURNAMENT_ID        = <uuid of the current tournament row in Supabase>
- *   4. Save the project (give it a name like "VolleyPal Form")
- *   5. Select function: createVolleyPalForm → Run
- *      (will prompt for permissions on first run — approve)
- *   6. After it finishes, check the execution log for:
- *        - Public form URL (give this to participants)
- *        - Edit URL (for organizers to tweak the form)
- *        - Responses sheet URL (Supabase is master, but Sheets is the backup)
- *
- * The onFormSubmit trigger is installed automatically. To re-create the
- * form later (e.g. for next year's tournament), bump FORM_TITLE and re-run
- * createVolleyPalForm; it will produce a NEW form (the old one stays).
+ *        SHARED_SECRET        = (= FORM_WEBHOOK_SHARED_SECRET in Vercel)
+ *        FORM_TITLE           = e.g. 2027 XX 盃 報名表
+ *        FORM_DESCRIPTION     = (optional) rules, fees, deadline, foreign quota…
+ *        TOURNAMENT_ID        = (optional, logged only; the server always
+ *                               uses its own tournament)
+ *   3. Select createVolleyPalForm → Run, approve the permissions.
+ *   4. The Execution log prints the form URL, the edit URL and the response
+ *      sheet URL.
+ *   5. Optional: run testOnFormSubmit to POST a fake player, then check the
+ *      候補 tab on /admin/teams.
  */
 
-var FORM_TITLE = '2026 南加雙11星座盃 報名表';
-var FORM_DESCRIPTION =
-  '請填寫以下基本資料以完成報名。盃賽詳情請看競賽規章\n' +
-  '⚠ 生日將用於星座分隊，請務必正確填寫。';
+var EMAIL_PATTERN = '^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$';
+var MBTI_CHOICES = [
+  'INTJ', 'INTP', 'ENTJ', 'ENTP',
+  'INFJ', 'INFP', 'ENFJ', 'ENFP',
+  'ISTJ', 'ISFJ', 'ESTJ', 'ESFJ',
+  'ISTP', 'ISFP', 'ESTP', 'ESFP',
+  '不知道'
+];
 
 function createVolleyPalForm() {
   var props = PropertiesService.getScriptProperties();
-  var required = ['SUPABASE_WEBHOOK_URL', 'SHARED_SECRET', 'TOURNAMENT_ID'];
+  var required = ['SUPABASE_WEBHOOK_URL', 'SHARED_SECRET', 'FORM_TITLE'];
   for (var i = 0; i < required.length; i++) {
     if (!props.getProperty(required[i])) {
       throw new Error(
         'Missing Script property: ' + required[i] +
-        '. Set it via File → Project properties → Script properties before running.'
+        '. Set it in Project Settings → Script properties before running.'
       );
     }
   }
+  var title = props.getProperty('FORM_TITLE');
+  var description = props.getProperty('FORM_DESCRIPTION') || '';
 
-  var form = FormApp.create(FORM_TITLE);
-  form.setDescription(FORM_DESCRIPTION)
+  var form = FormApp.create(title);
+  form.setDescription(
+        (description ? description + '\n\n' : '') +
+        '生日、MBTI、血型只用來分隊，都是選填。'
+      )
       .setCollectEmail(false)            // we ask for email explicitly so it's in responses
       .setLimitOneResponsePerUser(false) // multiple devices OK, dedup happens server-side by email
       .setAllowResponseEdits(true)
       .setShowLinkToRespondAgain(false);
 
-  // 姓名 — the passport / legal name, used as the waiver-match fallback
-  // and shown to admin in the details popover. Nickname goes in the next
-  // question.
+  // 姓名 — the legal name, the waiver-match fallback and what admins see in
+  // the details popover. Nickname is the next question.
   form.addTextItem()
       .setTitle('姓名 / Legal Name')
-      .setHelpText('請填寫護照上的英文拼音（例：Wang Xiaoming），或中文全名。此欄用於對照 waiver 表單。')
+      .setHelpText('請填和 waiver 上相同的名字：護照上的英文拼音（例：Wang Xiaoming）或中文全名。')
       .setRequired(true);
 
-  // Preferred name — optional day-to-day nickname. Falls back to 姓名 when
-  // blank via displayName() on the app side.
   form.addTextItem()
       .setTitle('暱稱 / Preferred Name')
       .setHelpText('日常稱呼，例：Alex。留空則顯示上方姓名。')
       .setRequired(false);
 
-  // Email (used as dedup key in /api/form-webhook)
-  var emailRegex = '^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$';
+  // Email: the dedup key, and how waivers are matched to players.
   form.addTextItem()
       .setTitle('Email')
+      .setHelpText('waiver 請用同一個 email 填寫。')
       .setRequired(true)
       .setValidation(
         FormApp.createTextValidation()
           .setHelpText('請輸入有效的 email 地址')
-          .requireTextMatchesPattern(emailRegex)
+          .requireTextMatchesPattern(EMAIL_PATTERN)
           .build()
       );
 
-  // 電話 (optional)
   form.addTextItem()
       .setTitle('電話')
       .setHelpText('比賽當天緊急聯絡用，選填')
       .setRequired(false);
 
-  // 生日 (date)
-  form.addDateItem()
-      .setTitle('生日')
-      .setHelpText('用於星座分隊，年份請填正確')
-      .setIncludesYear(true)
-      .setRequired(true);
-
-  // 性別
   form.addMultipleChoiceItem()
       .setTitle('性別')
       .setChoiceValues(['男', '女'])
       .setRequired(true);
 
-  // 性別
+  // The server counts anything with 非台 as non-Taiwanese; keep the choices.
   form.addMultipleChoiceItem()
-      .setTitle('國籍 (非台灣人僅接受前十位報名成功者)')
+      .setTitle('國籍')
       .setChoiceValues(['台灣', '非台灣'])
       .setRequired(true);
 
-  // 場上位置
   form.addListItem()
       .setTitle('場上位置')
       .setHelpText('希望每個隊伍盡量都有一位舉球員')
-      .setChoiceValues([
-        '舉球員 (Setter)',
-        '非舉球員 (Non-setter)',
-      ])
+      .setChoiceValues(['舉球員 (Setter)', '非舉球員 (Non-setter)'])
       .setRequired(true);
 
-  // 社交軟體聯絡方式
-  form.addTextItem()
-      .setTitle('Facebook')
-      .setHelpText('將用於賽事通知與聯絡')
-      .setRequired(true);
-
-  // 聚餐意願
   form.addMultipleChoiceItem()
-      .setTitle('聚餐意願')
-      .setChoiceValues(['參加', '不參加'])
+      .setTitle('技術自評')
+      .setHelpText('依自己的程度選，S 最高、D 最低。主辦會參考它平均分隊。')
+      .setChoiceValues(['S', 'A', 'B', 'C', 'D'])
       .setRequired(true);
 
-  // Install the onFormSubmit trigger so submissions push to Vercel
-  removeExistingFormTriggers_(form);
-  ScriptApp.newTrigger('onFormSubmit')
-    .forForm(form)
-    .onFormSubmit()
-    .create();
+  // Optional: only the zodiac / 生肖, MBTI and blood-type ways of building
+  // teams use them; a player without one is placed last and noted.
+  form.addDateItem()
+      .setTitle('生日')
+      .setHelpText('選填，用於星座或生肖分隊，年份請填正確')
+      .setIncludesYear(true)
+      .setRequired(false);
 
-  // Optional: create a linked responses spreadsheet (backup view for organizers)
-  var ssName = FORM_TITLE + ' — 回應';
-  var ss = SpreadsheetApp.create(ssName);
+  form.addListItem()
+      .setTitle('MBTI')
+      .setHelpText('選填，用於 MBTI 分隊')
+      .setChoiceValues(MBTI_CHOICES)
+      .setRequired(false);
+
+  form.addMultipleChoiceItem()
+      .setTitle('血型')
+      .setHelpText('選填，用於血型分隊')
+      .setChoiceValues(['A', 'B', 'O', 'AB', '不知道'])
+      .setRequired(false);
+
+  removeExistingFormTriggers_(form);
+  ScriptApp.newTrigger('onFormSubmit').forForm(form).onFormSubmit().create();
+
+  // The response sheet is what the organizer reconciles against.
+  var ss = SpreadsheetApp.create(title + ' — 回應');
   form.setDestination(FormApp.DestinationType.SPREADSHEET, ss.getId());
-  // Save the spreadsheet ID so the error logger can openById() — the trigger
-  // runs in a standalone script context where getActiveSpreadsheet() is null.
+  // Saved so the error logger can openById() — the trigger runs in a
+  // standalone script context where getActiveSpreadsheet() is null.
   props.setProperty('RESPONSES_SHEET_ID', ss.getId());
 
-  Logger.log('=== VolleyPal form created ===');
-  Logger.log('Public URL (share with participants):');
-  Logger.log('  ' + form.getPublishedUrl());
-  Logger.log('Short URL: ' + form.shortenFormUrl(form.getPublishedUrl()));
-  Logger.log('Edit URL (organizers):');
-  Logger.log('  ' + form.getEditUrl());
-  Logger.log('Responses spreadsheet:');
-  Logger.log('  ' + ss.getUrl());
+  Logger.log('=== VolleyPal registration form created ===');
+  Logger.log('Public URL: ' + form.getPublishedUrl());
+  Logger.log('Edit URL:   ' + form.getEditUrl());
+  Logger.log('Sheet URL:  ' + ss.getUrl());
   Logger.log('onFormSubmit trigger installed and pointing at ' +
              props.getProperty('SUPABASE_WEBHOOK_URL'));
 }
@@ -180,8 +186,7 @@ function onFormSubmit(e) {
   var props = PropertiesService.getScriptProperties();
   var url = props.getProperty('SUPABASE_WEBHOOK_URL');
   var secret = props.getProperty('SHARED_SECRET');
-  var tournamentId = props.getProperty('TOURNAMENT_ID');
-  if (!url || !secret || !tournamentId) {
+  if (!url || !secret) {
     throw new Error('Missing script properties');
   }
 
@@ -191,7 +196,8 @@ function onFormSubmit(e) {
                Object.keys(e).join(','));
   }
   var payload = {
-    tournament_id: tournamentId,
+    // Optional and unused by the server (it has one tournament); logged only.
+    tournament_id: props.getProperty('TOURNAMENT_ID'),
     submitted_at: responseTimestamp_(e),
     form_response_id: responseId_(e),
     form_type: 'registration',
@@ -246,16 +252,17 @@ function testOnFormSubmit() {
   // To reset the test lane between runs, delete this row from Supabase.
   var fakeEvent = {
     namedValues: {
-      '姓名 / Legal Name':  ['Wang Xiaoming'],
+      '姓名 / Legal Name':     ['Wang Xiaoming'],
       '暱稱 / Preferred Name': ['Alex'],
-      'Email':               ['test-player@example.com'],
-      '電話':                ['0900000000'],
-      '生日':                ['1990/06/15'],
-      '性別':                ['女'],
-      '國籍':                ['台灣'],
-      '場上位置':            ['舉球員 (Setter)'],
-      'Facebook':            ['fb.com/test'],
-      '聚餐意願':            ['參加']
+      'Email':                 ['test-player@example.com'],
+      '電話':                  ['0900000000'],
+      '性別':                  ['女'],
+      '國籍':                  ['台灣'],
+      '場上位置':              ['舉球員 (Setter)'],
+      '技術自評':              ['B'],
+      '生日':                  ['1990-06-15'],
+      'MBTI':                  ['INFP'],
+      '血型':                  ['O']
     }
   };
   onFormSubmit(fakeEvent);

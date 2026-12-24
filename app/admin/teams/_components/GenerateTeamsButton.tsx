@@ -70,9 +70,11 @@ export function GenerateTeamsButton({
       const res = await fetch("/api/admin/teams/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          willReplace ? { tournamentId, pin } : { tournamentId },
-        ),
+        body: JSON.stringify({
+          tournamentId,
+          expectedTeamCount: existingCount,
+          ...(willReplace ? { pin } : {}),
+        }),
       });
       const json = await res.json();
       if (!res.ok) {
@@ -118,7 +120,7 @@ export function GenerateTeamsButton({
           <DialogDescription>
             {willReplace ? (
               <>
-                將刪除目前 {existingCount} 個隊伍,重新分成 {teamCount} 隊(策略:{strategyLabel(strategy)})。已建立的賽程也會被清空。
+                將刪除目前 {existingCount} 個隊伍,重新分成 {teamCount} 隊(策略:{strategyLabel(strategy)})。尚未開打的賽程也會一併清空,分隊後要重新產生賽程。
                 <span className="block mt-2 text-[11px]">
                   {namingHint(teamCount)}
                 </span>

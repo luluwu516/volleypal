@@ -158,28 +158,33 @@ export function normalizeNationality(raw: string | null): boolean {
  * Taiwan) the date came back a day early. Numbers are picked out and built
  * with Date.UTC; month names get an explicit " UTC" before parsing.
  *
- * The rules are the ones the native parser applied before (on a UTC
- * server), kept so no stored answer changes meaning:
- *   y/m/d          month 1–12, day 1–31; a day past the month's end rolls
- *                  over (1990/02/30 → 1990-03-02)
+ * The rules:
+ *   y/m/d          a date that exists, year ≥ 100
  *   a/b/y          month/day/year when a ≤ 12 and b ≤ 31 (2-digit year:
  *                  < 50 → 20xx); otherwise day/month/year (2-digit year:
- *                  < 30 → 20xx), rolling over likewise
+ *                  < 30 → 20xx)
+ * A date that doesn't exist (1990/02/30, 4/31) is null in every format,
+ * month names included; it used to roll into the next month.
  * Separators: / - .
  */
 export function parseBirthday(raw: string | null): string | null {
   const s = raw?.trim();
   if (!s) return null;
+  // A date that doesn't exist (2/30, 4/31, 2/29 off a leap year) is null,
+  // not rolled into the next month: it's a typo, and a null birthday shows
+  // up as 未填生日 on the teams where a made-up 3/2 would pass unnoticed.
+  // Years below 100 are refused too — Date.UTC would read 0090 as 1990.
   const utc = (y: number, m: number, d: number) => {
+    if (y < 100) return null;
     const date = new Date(Date.UTC(y, m - 1, d));
-    return Number.isNaN(date.getTime()) ? null : date.toISOString().slice(0, 10);
+    if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) {
+      return null;
+    }
+    return date.toISOString().slice(0, 10);
   };
 
   const ymd = s.match(/^(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})$/);
-  if (ymd) {
-    const [y, m, d] = [+ymd[1], +ymd[2], +ymd[3]];
-    return m >= 1 && m <= 12 && d >= 1 && d <= 31 ? utc(y, m, d) : null;
-  }
+  if (ymd) return utc(+ymd[1], +ymd[2], +ymd[3]);
 
   const abY = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/);
   if (abY) {
@@ -191,9 +196,14 @@ export function parseBirthday(raw: string | null): string | null {
     return utc(yRaw.length === 2 ? y + (y < 30 ? 2000 : 1900) : y, b, a);
   }
 
-  // Month names (Jun 15, 1990 / 15 Jun 1990): pinned to UTC.
+  // Month names (Jun 15, 1990 / 15 Jun 1990): pinned to UTC. The parser rolls
+  // Feb 30 into March too, so the day it read must be the day written.
   const named = new Date(`${s} UTC`);
-  if (!Number.isNaN(named.getTime())) return named.toISOString().slice(0, 10);
+  if (!Number.isNaN(named.getTime())) {
+    const day = s.match(/(?<!\d)(\d{1,2})(?!\d)/);
+    if (day && +day[1] !== named.getUTCDate()) return null;
+    return named.getUTCFullYear() < 100 ? null : named.toISOString().slice(0, 10);
+  }
   // Anything carrying its own time zone (1990-06-15T00:00:00Z).
   const native = new Date(s);
   return Number.isNaN(native.getTime()) ? null : native.toISOString().slice(0, 10);

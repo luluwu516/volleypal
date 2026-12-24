@@ -129,13 +129,19 @@ export function imbalance(
  * proportion to `counts`. D15: 32/28/22/18 players over 10 teams → 3/3/2/2.
  * A category never gets more teams than it has players; one whose share
  * rounds to zero gets none and its players join other teams.
+ *
+ * With fewer classified players than teams (blood type is optional, and
+ * most may not know theirs) every category gets one team per player and the
+ * result sums to less than `teamCount`: the remaining teams belong to no
+ * category (home null) and take the fill-ins.
  */
 export function allocateTeams(counts: number[], teamCount: number): number[] {
   const total = counts.reduce((s, c) => s + c, 0);
   if (total === 0) return counts.map(() => 0);
+  const target = Math.min(teamCount, total);
   const quotas = counts.map((c) => (c * teamCount) / total);
-  const out = quotas.map(Math.floor);
-  let left = teamCount - out.reduce((s, x) => s + x, 0);
+  const out = quotas.map((q, i) => Math.min(Math.floor(q), counts[i]));
+  let left = target - out.reduce((s, x) => s + x, 0);
   const order = quotas
     .map((q, i) => ({ i, frac: q - Math.floor(q) }))
     .sort((a, b) => b.frac - a.frac || counts[b.i] - counts[a.i] || a.i - b.i);
@@ -147,12 +153,18 @@ export function allocateTeams(counts: number[], teamCount: number): number[] {
     }
   }
   // Only reachable when categories are tiny (fewer players than their share
-  // rounds up to); give the rest to whoever still has players to spare.
-  for (let i = 0; left > 0 && i < counts.length; i = (i + 1) % counts.length) {
-    if (out[i] < counts[i]) {
-      out[i]++;
-      left--;
+  // rounds up to); give the rest to whoever still has players to spare. A
+  // lap that places nobody ends it — this once looped forever.
+  while (left > 0) {
+    let placed = false;
+    for (let i = 0; i < counts.length && left > 0; i++) {
+      if (out[i] < counts[i]) {
+        out[i]++;
+        left--;
+        placed = true;
+      }
     }
+    if (!placed) break;
   }
   return out;
 }
@@ -212,7 +224,7 @@ export function buildTeams(
   const all = teams.map((_, i) => i);
 
   const fills = pool.filter((p) => classOf(p) === FILL);
-  let leftovers: Player[] = [];
+  const leftovers: Player[] = [];
 
   if (mode === "together" && classifier) {
     const counts = classifier.categories.map((c) => pool.filter((p) => classOf(p) === c).length);
@@ -229,7 +241,8 @@ export function buildTeams(
       next += alloc[ci];
       for (const p of members) teams[pickTeam(idx)].push(p);
     });
-    if (next === 0) leftovers = []; // nobody classifiable: everyone is a fill
+    // Teams from `next` on (fewer classified players than teams) keep home
+    // null and are filled below with leftovers and fill-ins.
   } else {
     const cats = classifier ? classifier.categories : ["all"];
     for (const c of cats) {

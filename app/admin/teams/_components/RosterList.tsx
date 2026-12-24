@@ -45,10 +45,8 @@ const SIGN_ZH: Record<string, string> = {
 
 export function RosterList({
   registrations,
-  disabled = false,
 }: {
   registrations: Registration[];
-  disabled?: boolean;
 }) {
   const router = useRouter();
   const { withSkill, setSkill } = useSkillStore();
@@ -184,7 +182,7 @@ export function RosterList({
                 <SkillPicker
                   value={r.skill_level}
                   onChange={(v) => updateSkill(r, v)}
-                  disabled={disabled || savingIds.has(r.id)}
+                  disabled={savingIds.has(r.id)}
                 />
               </li>
             );

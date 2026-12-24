@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   extractRegistration,
@@ -63,13 +65,30 @@ describe("parseBirthday", () => {
     expect(parseBirthday("15/6/29")).toBe("2029-06-15");
   });
 
-  it("a day past the month's end rolls over, as before; impossible months are null", () => {
-    expect(parseBirthday("2/30/1990")).toBe("1990-03-02");
-    expect(parseBirthday("1990/02/30")).toBe("1990-03-02");
-    expect(parseBirthday("Feb 30, 1990")).toBe("1990-03-02");
+  it("a date that doesn't exist is null, not rolled into the next month", () => {
+    expect(parseBirthday("2/30/1990")).toBeNull();
+    expect(parseBirthday("1990/02/30")).toBeNull();
+    expect(parseBirthday("1990-04-31")).toBeNull();
+    expect(parseBirthday("31/4/1990")).toBeNull();
+    expect(parseBirthday("Feb 30, 1990")).toBeNull();
+    expect(parseBirthday("30 Feb 1990")).toBeNull();
     expect(parseBirthday("1990/13/01")).toBeNull();
     expect(parseBirthday("abc")).toBeNull();
     expect(parseBirthday("")).toBeNull();
+  });
+
+  it("29 February only in a leap year", () => {
+    expect(parseBirthday("1992-02-29")).toBe("1992-02-29");
+    expect(parseBirthday("2/29/1992")).toBe("1992-02-29");
+    expect(parseBirthday("Feb 29, 2000")).toBe("2000-02-29");
+    expect(parseBirthday("1990-02-29")).toBeNull();
+    expect(parseBirthday("29/2/1900")).toBeNull(); // 1900: not a leap year
+  });
+
+  it("a year below 100 is null, not read as 19xx", () => {
+    expect(parseBirthday("0090-06-15")).toBeNull();
+    expect(parseBirthday("6/15/0090")).toBeNull();
+    expect(parseBirthday("0001-01-01")).toBeNull();
   });
 });
 
@@ -103,6 +122,59 @@ describe("extractRegistration", () => {
       asked_nationality: true,
       blood_type: null,
     });
+  });
+
+  it("reads every question of the form createForm.gs builds", () => {
+    // The titles as the script writes them, with the answers a player
+    // would give. A title renamed in the script, or an alias dropped from
+    // the parser, fails here instead of on the live form.
+    const answers: Record<string, string> = {
+      "姓名 / Legal Name": "Wang Xiaoming",
+      "暱稱 / Preferred Name": "Alex",
+      Email: "Test-Player@Example.com",
+      電話: "0900000000",
+      性別: "女",
+      國籍: "非台灣",
+      場上位置: "舉球員 (Setter)",
+      技術自評: "B",
+      生日: "1990-06-15",
+      MBTI: "INFP",
+      血型: "AB",
+    };
+    const script = readFileSync(path.join(__dirname, "../google-apps-script/createForm.gs"), "utf8");
+    const titles = [...script.matchAll(/\.setTitle\('([^']+)'\)/g)].map((m) => m[1]);
+    expect(titles.sort()).toEqual(Object.keys(answers).sort());
+
+    const r = extractRegistration(
+      Object.fromEntries(Object.entries(answers).map(([k, v]) => [k, [v]])),
+    );
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.fields).toEqual({
+      name: "Wang Xiaoming",
+      preferred_name: "Alex",
+      gender: "female",
+      birthday: "1990-06-15",
+      position: "setter",
+      mbti: "INFP",
+      email: "test-player@example.com",
+      phone: "0900000000",
+      is_taiwanese: false,
+      asked_nationality: true,
+      blood_type: "AB",
+    });
+
+    // The optional questions left blank, or answered 不知道.
+    const blank = extractRegistration(
+      Object.fromEntries(
+        Object.entries({ ...answers, 生日: "", MBTI: "不知道", 血型: "不知道" }).map(([k, v]) => [k, [v]]),
+      ),
+    );
+    expect(blank.ok && [blank.fields.birthday, blank.fields.mbti, blank.fields.blood_type]).toEqual([
+      null,
+      null,
+      null,
+    ]);
   });
 
   it("reads the optional blood type question (D23)", () => {

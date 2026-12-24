@@ -23,20 +23,6 @@ import {
 import { teamNote } from "@/lib/teamBalancer";
 import { useSkillStore } from "./SkillStore";
 
-const ELEMENT_DOT: Record<string, string> = {
-  fire: "bg-red-500/80",
-  earth: "bg-amber-600/80",
-  air: "bg-violet-400/80",
-  water: "bg-cyan-500/80",
-};
-
-const TEMPERAMENT_STYLE: Record<string, { label: string; className: string }> = {
-  NF: { label: "NF", className: "bg-purple-500/20 text-purple-200" },
-  NT: { label: "NT", className: "bg-sky-500/20 text-sky-200" },
-  SJ: { label: "SJ", className: "bg-green-500/20 text-green-200" },
-  SP: { label: "SP", className: "bg-amber-500/20 text-amber-200" },
-};
-
 interface Member {
   registration_id: string;
   team_id: string;
@@ -47,7 +33,8 @@ interface Props {
   registrations: Registration[];
   initialMembers: Member[];
   strategy: GroupingStrategy;
-  disabled?: boolean;
+  /** Per-team foreign cap when the quota is per team; null otherwise. */
+  foreignCap: number | null;
 }
 
 // Chip colours by category position — every classifier has four categories
@@ -82,7 +69,8 @@ function computeMetrics(members: Registration[]) {
   const setters = members.filter((m) => m.position === "setter").length;
   const skills = members.map((m) => m.skill_level).filter((n): n is number => typeof n === "number");
   const avgSkill = skills.length > 0 ? skills.reduce((a, b) => a + b, 0) / skills.length : null;
-  return { female, male, setters, avgSkill };
+  const foreign = members.filter((m) => !m.is_taiwanese).length;
+  return { female, male, setters, avgSkill, foreign };
 }
 
 export function TeamsBoard({
@@ -90,7 +78,7 @@ export function TeamsBoard({
   registrations,
   initialMembers,
   strategy,
-  disabled = false,
+  foreignCap,
 }: Props) {
   const router = useRouter();
   const { classifier, mode } = strategyParts(strategy);
@@ -174,6 +162,7 @@ export function TeamsBoard({
       {teams.map((t) => {
         const teamMembers = membersByTeam.get(t.id) ?? [];
         const metrics = computeMetrics(teamMembers);
+        const overCap = foreignCap !== null && metrics.foreign > foreignCap;
         // Computed from who is on the team now, so a manual move shows up
         // here at once (and nothing needs storing).
         const note = teamNote(
@@ -184,25 +173,11 @@ export function TeamsBoard({
           <Card key={t.id}>
             <CardHeader>
               <CardTitle className="text-base flex items-center gap-2 min-w-0">
-                {t.element && (
-                  <span
-                    className={`size-2.5 rounded-full shrink-0 ${ELEMENT_DOT[t.element] ?? "bg-muted"}`}
-                  />
-                )}
-                {t.temperament && TEMPERAMENT_STYLE[t.temperament] && (
-                  <span
-                    className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold tracking-wider ${TEMPERAMENT_STYLE[t.temperament].className}`}
-                  >
-                    {TEMPERAMENT_STYLE[t.temperament].label}
-                  </span>
-                )}
                 <span className="truncate">{t.name}</span>
-                {!disabled && (
-                  <RenamePopover
-                    team={t}
-                    onRenamed={() => router.refresh()}
-                  />
-                )}
+                <RenamePopover
+                  team={t}
+                  onRenamed={() => router.refresh()}
+                />
               </CardTitle>
               <div className="flex items-center gap-3 text-xs text-muted-foreground tabular-nums">
                 {/* Amber when this team is short of the fullest one — a seat
@@ -222,7 +197,22 @@ export function TeamsBoard({
                 {metrics.setters > 0 && (
                   <span title="舉球員">🙌🏻 {metrics.setters}</span>
                 )}
+                {metrics.foreign > 0 && (
+                  <span
+                    title="非台灣"
+                    className={overCap ? "text-amber-400 font-semibold" : undefined}
+                  >
+                    非台灣 {metrics.foreign}
+                  </span>
+                )}
               </div>
+              {/* Per-team foreign cap: 一鍵分隊 never goes over it, but a
+                  manual move can. Not blocked, only flagged. */}
+              {overCap && (
+                <p className="text-xs text-amber-400">
+                  非台灣 {metrics.foreign} 人,超過每隊上限 {foreignCap} 人
+                </p>
+              )}
               {note && (
                 <p className="text-xs text-amber-300/90">{note}</p>
               )}
@@ -270,7 +260,6 @@ export function TeamsBoard({
                             teams={teams}
                             membersByTeam={membersByTeam}
                             onMove={(targetTeamId) => move(m.id, targetTeamId)}
-                            disabled={disabled}
                           />
                         </div>
                       </li>
@@ -381,13 +370,11 @@ function MovePopover({
   teams,
   membersByTeam,
   onMove,
-  disabled,
 }: {
   currentTeamId: string;
   teams: Team[];
   membersByTeam: Map<string, Registration[]>;
   onMove: (targetTeamId: string) => void;
-  disabled: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const targets = teams.filter((t) => t.id !== currentTeamId);
@@ -396,8 +383,7 @@ function MovePopover({
       <PopoverTrigger asChild>
         <button
           type="button"
-          disabled={disabled}
-          className="size-9 -m-1 grid place-items-center rounded hover:bg-white/10 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+          className="size-9 -m-1 grid place-items-center rounded hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
           aria-label="移動到其他隊伍"
         >
           <ArrowRightLeft className="size-4" />
@@ -421,19 +407,7 @@ function MovePopover({
                     setOpen(false);
                   }}
                 >
-                  <span className="flex items-center gap-2">
-                    {t.element && (
-                      <span
-                        className={`size-2 rounded-full ${ELEMENT_DOT[t.element] ?? "bg-muted"}`}
-                      />
-                    )}
-                    {t.temperament && (
-                      <span className="text-[9px] font-semibold tracking-wider text-muted-foreground">
-                        {t.temperament}
-                      </span>
-                    )}
-                    {t.name}
-                  </span>
+                  <span>{t.name}</span>
                   <span className="text-xs text-muted-foreground tabular-nums">
                     {size}
                   </span>
