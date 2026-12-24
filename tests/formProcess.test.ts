@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { processSubmission, type SubmissionToProcess } from "../lib/forms/process";
+import { outcomePatch, processSubmission, type SubmissionToProcess } from "../lib/forms/process";
 import { FORCEABLE_REASONS } from "../lib/forms/review";
 import { sameName } from "../lib/forms/parse";
 import { googleResponseId } from "../lib/forms/envelope";
@@ -66,7 +66,7 @@ function fakeDb(tables: Record<string, Row[]>) {
 }
 
 const T = "tournament-1";
-const ctx = { registrationMode: "individual" as const, teamSize: { min: 6, max: 12 } };
+const ctx = { registrationMode: "individual" as const, teamSize: { min: 6, max: 12 }, registrationClosesAt: null };
 const sub = (
   id: string,
   responses: Record<string, string[]>,
@@ -382,5 +382,191 @@ describe("processSubmission: a submission older than the data it would replace",
       expect(out.status === "needs_review" && out.reason).toBe("duplicate_team");
       expect(out.detail).not.toContain("比目前的隊伍名單舊");
     });
+  });
+});
+
+describe("processSubmission: registrations sent after the deadline", () => {
+  // sub() is sent 2027-01-10T18:00Z (10:00 in Los Angeles).
+  const closed = { ...ctx, registrationClosesAt: "2027-01-10T17:59:59.000Z" };
+  const open = { ...ctx, registrationClosesAt: "2027-01-10T18:00:00.000Z" };
+  const meili = () => sub("sub-1", form("Wang Meili", "w@example.com"));
+
+  it("late → after_deadline with both times, nothing written", async () => {
+    const t: Record<string, Row[]> = { registrations: [] };
+    const out = await processSubmission(fakeDb(t), meili(), closed);
+    expect(out.status === "needs_review" && out.reason).toBe("after_deadline");
+    expect(out.detail).toContain("送出時間 2027/01/10 10:00，報名截止時間 2027/01/10 09:59");
+    expect(t.registrations).toHaveLength(0);
+  });
+
+  it("sent exactly at the deadline, or with no deadline → written", async () => {
+    for (const c of [open, ctx]) {
+      const t: Record<string, Row[]> = { registrations: [] };
+      expect((await processSubmission(fakeDb(t), meili(), c)).status).toBe("applied");
+      expect(t.registrations).toHaveLength(1);
+    }
+  });
+
+  it("no submitted_at → judged (and shown) by the receive time", async () => {
+    const out = await processSubmission(fakeDb({}), { ...meili(), submitted_at: null }, closed);
+    expect(out.status === "needs_review" && out.reason).toBe("after_deadline");
+    expect(out.detail).toContain("沒有表單的送出時間，用系統收到的時間");
+  });
+
+  it("照樣加入 writes it", async () => {
+    const t: Record<string, Row[]> = { registrations: [] };
+    const out = await processSubmission(fakeDb(t), meili(), { ...closed, overrides: "after_deadline" });
+    expect(out.status).toBe("applied");
+    expect(t.registrations).toHaveLength(1);
+  });
+
+  it("照樣加入 still runs the other checks", async () => {
+    const t: Record<string, Row[]> = {
+      registrations: [{ id: "r-0", tournament_id: T, email: "w@example.com", name: "Wang Daming", submission_id: null }],
+    };
+    const out = await processSubmission(fakeDb(t), meili(), { ...closed, overrides: "after_deadline" });
+    expect(out.status === "needs_review" && out.reason).toBe("email_shared");
+    expect(t.registrations[0].name).toBe("Wang Daming");
+  });
+
+  it("answering the next reason keeps the deadline decision (waived)", async () => {
+    const t: Record<string, Row[]> = {
+      registrations: [{ id: "r-0", tournament_id: T, email: "w@example.com", name: "Wang Daming", submission_id: null }],
+    };
+    const out = await processSubmission(fakeDb(t), meili(), {
+      ...closed,
+      overrides: "email_shared",
+      deadlineWaived: true,
+    });
+    expect(out.status).toBe("applied");
+    expect(t.registrations[0]).toMatchObject({ name: "Wang Meili", submission_id: "sub-1" });
+  });
+
+  it("re-applying a processing error still checks the deadline", async () => {
+    for (const overrides of ["processing_error", "stuck"]) {
+      const out = await processSubmission(fakeDb({}), meili(), { ...closed, overrides });
+      expect(out.status === "needs_review" && out.reason).toBe("after_deadline");
+    }
+  });
+
+  it("once accepted, retrying an error or a stuck row doesn't hold it again; not accepted, it does", async () => {
+    for (const overrides of ["processing_error", "stuck"]) {
+      const t: Record<string, Row[]> = { registrations: [] };
+      const accepted = await processSubmission(fakeDb(t), meili(), { ...closed, overrides, deadlineWaived: true });
+      expect(accepted.status).toBe("applied");
+      expect(t.registrations).toHaveLength(1);
+      const notYet = await processSubmission(fakeDb({}), meili(), { ...closed, overrides, deadlineWaived: false });
+      expect(notYet.status === "needs_review" && notYet.reason).toBe("after_deadline");
+    }
+  });
+
+  it("a broken form says what's wrong, not that it's late", async () => {
+    const noName = await processSubmission(fakeDb({}), sub("sub-1", { Email: ["w@example.com"] }), closed);
+    expect(noName.status === "needs_review" && noName.reason).toBe("missing_name");
+    const wrongMode = await processSubmission(fakeDb({}), meili(), { ...closed, registrationMode: "team" });
+    expect(wrongMode.status === "needs_review" && wrongMode.reason).toBe("wrong_form_for_mode");
+  });
+
+  it("an edit after the deadline is held; the registration it would update is untouched", async () => {
+    const t: Record<string, Row[]> = {
+      registrations: [{ id: "r-0", tournament_id: T, email: "w@example.com", name: "Wang Meili", position: "setter", submission_id: "sub-0" }],
+      form_submissions: [{ id: "sub-0", tournament_id: T, submitted_at: "2027-01-05T18:00:00.000Z", form_response_id: "2_R:1000" }],
+    };
+    const edit = sub("sub-1", form("Wang Meili", "w@example.com", { "場上位置 / Position": ["libero"] }), "2_R:2000");
+    const out = await processSubmission(fakeDb(t), edit, closed);
+    expect(out.status === "needs_review" && out.reason).toBe("after_deadline");
+    expect(t.registrations[0]).toMatchObject({ position: "setter", submission_id: "sub-0" });
+  });
+
+  it("waivers aren't checked: a late one still matches", async () => {
+    const t: Record<string, Row[]> = {
+      registrations: [{ id: "r-0", tournament_id: T, email: "w@example.com", name: "Wang Meili" }],
+      waivers: [],
+      form_submissions: [],
+    };
+    const out = await processSubmission(fakeDb(t), sub("w-1", { Email: ["w@example.com"] }, null, "waiver"), closed);
+    expect(out.status).toBe("applied");
+    expect(t.waivers[0]).toMatchObject({ registration_id: "r-0", match_method: "auto_email" });
+  });
+
+  describe("team form", () => {
+    const teamForm = {
+      隊伍名稱: ["排球好朋友"],
+      隊長姓名: ["王小明"],
+      "隊長 Email": ["cap@example.com"],
+      "隊員 2 姓名": ["李大華"],
+      "隊員 2 Email": ["lee@example.com"],
+    };
+    const team = () => sub("sub-t", teamForm, null, "team_registration");
+    const teamClosed = { ...closed, registrationMode: "team" as const, teamSize: { min: 2, max: 12 } };
+    // Records each apply_team_submission call; answers "created".
+    const withRpc = () => {
+      const calls: Record<string, unknown>[] = [];
+      const db = {
+        ...fakeDb({}),
+        rpc: async (_name: string, args: Record<string, unknown>) => {
+          calls.push(args);
+          return { data: { status: "applied", created: true, members: 2 }, error: null };
+        },
+      } as unknown as SupabaseClient;
+      return { db, calls };
+    };
+
+    it("late → after_deadline, no team created", async () => {
+      const { db, calls } = withRpc();
+      const out = await processSubmission(db, team(), teamClosed);
+      expect(out.status === "needs_review" && out.reason).toBe("after_deadline");
+      expect(calls).toHaveLength(0);
+    });
+
+    it("照樣加入 creates it (and still runs the RPC's duplicate checks: no replace)", async () => {
+      const { db, calls } = withRpc();
+      const out = await processSubmission(db, team(), { ...teamClosed, overrides: "after_deadline" });
+      expect(out.status).toBe("applied");
+      expect(calls).toHaveLength(1);
+      expect(calls[0].p_replace).toBe(false);
+    });
+
+    it("以新名單取代 after 照樣加入 replaces instead of flipping back to after_deadline", async () => {
+      const { db, calls } = withRpc();
+      await processSubmission(db, team(), { ...teamClosed, overrides: "duplicate_team", deadlineWaived: true });
+      expect(calls).toHaveLength(1);
+      expect(calls[0].p_replace).toBe(true);
+    });
+  });
+
+  it("is appliable", () => {
+    expect(FORCEABLE_REASONS.has("after_deadline")).toBe(true);
+  });
+});
+
+describe("outcomePatch", () => {
+  const now = "2027-03-02T00:00:00.000Z";
+  const by = { by: "admin-1", how: "applied" as const };
+  const applied = { status: "applied" as const, detail: "新增報名" };
+  const review = { status: "needs_review" as const, reason: "duplicate_team", detail: "已有隊伍" };
+  const failed = { status: "needs_review" as const, reason: "processing_error", detail: "處理時發生錯誤" };
+
+  it("applying after_deadline stamps deadline_waived_at in the same patch, whatever the outcome", () => {
+    for (const o of [applied, review, failed]) {
+      expect(outcomePatch(o, by, "after_deadline", now)).toMatchObject({ deadline_waived_at: now });
+    }
+    expect(outcomePatch(review, by, "after_deadline", now)).toMatchObject({
+      status: "needs_review",
+      review_reason: "duplicate_team",
+    });
+    expect(outcomePatch(applied, by, "after_deadline", now)).toMatchObject({
+      status: "applied",
+      resolution: "applied",
+      resolved_by: "admin-1",
+    });
+  });
+
+  it("any other reason, or a first run, leaves deadline_waived_at alone", () => {
+    for (const r of ["duplicate_team", "email_shared", "processing_error", "stuck", undefined]) {
+      for (const o of [applied, review]) {
+        expect(outcomePatch(o, r ? by : undefined, r, now)).not.toHaveProperty("deadline_waived_at");
+      }
+    }
   });
 });

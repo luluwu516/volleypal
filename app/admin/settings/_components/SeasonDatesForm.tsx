@@ -97,6 +97,7 @@ export function SeasonDatesForm({
         <div>
           <Label htmlFor="reg-closes">報名截止</Label>
           <Input id="reg-closes" type="datetime-local" value={closes} onChange={(e) => setCloses(e.target.value)} />
+          <p className="mt-1 text-xs text-muted-foreground">截止後才送出的報名不會直接加入，會列入待處理表單</p>
         </div>
         <div>
           <Label htmlFor="match-day">比賽日</Label>

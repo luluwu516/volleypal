@@ -63,6 +63,10 @@ export interface FormSubmission {
   resolved_by: string | null;
   resolved_at: string | null;
   resolution: string | null;
+  /** When an organizer accepted this registration although it was sent
+   *  after registration closed (照樣加入, 0008). Later re-runs skip the
+   *  deadline check. Null = not accepted, or never late. */
+  deadline_waived_at: string | null;
 }
 
 /** One waiver signature, matched or not (D10). */

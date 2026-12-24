@@ -23,7 +23,10 @@ import type { FormSubmission } from "@/lib/db/types";
  *             overruling (possible_duplicate, email_shared) or simply
  *             retrying (processing_error, stuck). On duplicate_team it
  *             replaces the existing team's roster with this one (D7). Only
- *             offered for FORCEABLE_REASONS.
+ *             offered for FORCEABLE_REASONS. Applying after_deadline also
+ *             stamps deadline_waived_at, in the same write as the outcome,
+ *             so a later 套用 of whatever the re-run stops at next (or a
+ *             retry of an error) doesn't hold it for the deadline again.
  *   ignore  → dismiss. Reversible, so no PIN.
  *   resolve → "I fixed this by hand" (e.g. added the player myself).
  *   reopen  → put an ignored item back on the list.
@@ -94,6 +97,8 @@ export async function POST(
         .update({
           status: "needs_review",
           review_reason: sub.review_reason ?? "reopened",
+          // deadline_waived_at stays: the admin already accepted this late
+          // registration, and reopening doesn't undo that.
           resolution: null,
           resolved_by: null,
           resolved_at: null,
@@ -177,12 +182,17 @@ export async function POST(
       outcome = await processSubmission(db, sub, {
         registrationMode: tournament.registration_mode,
         teamSize: { min: tournament.min_team_size, max: tournament.max_team_size },
+        registrationClosesAt: tournament.registration_closes_at,
         overrides: reason,
+        deadlineWaived: sub.deadline_waived_at != null,
       });
     } catch (e) {
       outcome = processingError(e);
     }
-    await recordOutcome(db, id, outcome, { by: sess.adminId, how: "applied" });
+    // One write for both paths above: on after_deadline it also stamps
+    // deadline_waived_at, whether the re-run applied, stopped at another
+    // reason, or failed.
+    await recordOutcome(db, id, outcome, { by: sess.adminId, how: "applied" }, reason);
     if (outcome.status !== "applied") {
       return NextResponse.json({ error: outcome.detail }, { status: 409 });
     }

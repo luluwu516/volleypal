@@ -34,7 +34,10 @@ export class StoreFailed extends Error {}
 
 export async function ingestSubmission(
   db: SupabaseClient,
-  tournament: Pick<Tournament, "id" | "registration_mode" | "min_team_size" | "max_team_size">,
+  tournament: Pick<
+    Tournament,
+    "id" | "registration_mode" | "min_team_size" | "max_team_size" | "registration_closes_at"
+  >,
   input: IngestInput,
 ): Promise<IngestResult> {
   const { data: stored, error: storeErr } = await db
@@ -62,6 +65,7 @@ export async function ingestSubmission(
       outcome = await processSubmission(db, stored, {
         registrationMode: tournament.registration_mode,
         teamSize: { min: tournament.min_team_size, max: tournament.max_team_size },
+        registrationClosesAt: tournament.registration_closes_at,
       });
     } catch (e) {
       console.error("ingest: processing failed", e);
