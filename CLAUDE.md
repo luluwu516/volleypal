@@ -104,7 +104,8 @@ components/
 lib/
   tournamentFormat.ts    從設定推導賽制形狀
   scheduler.ts           小組循環 + 淘汰賽骨架 + 場地 / 時段 / 裁判分配
-  autoFillKnockout.ts    比賽結束後自動把隊伍填進下一輪
+  autoFillKnockout.ts    比賽結束後自動把隊伍填進下一輪；結果收回時清掉下一輪
+  matchWinner.ts         計分頁的自動勝方（先比勝局數，再比總得分）
   matchLabels.ts         比賽與隊伍來源的顯示文字（v2，由結構產生）
   teamBalancer.ts        分隊策略
   ranking.ts             積分排名與 tiebreak
@@ -156,7 +157,7 @@ public/sw.js, manifest.webmanifest, offline.html   PWA
 - **後台 API 都要經過** [lib/auth/getSession.ts](lib/auth/getSession.ts) 的 `getAdminSession()`（它也負責 D18 的「停用立即失效」）：
   - **既有的 route** 都直接呼叫 `getAdminSession()`，自己檢查：沒有 `adminId` 回 401；一般後台寫入在 `sess.locked`（裁判模式）時回 403；計分 route（`app/api/match/[matchId]/**` 的 score / serving / status）在鎖定時照常可用。這幾個 route 還留著「鎖定到某一場（`sess.lockedMatchId`）時，其他場回 403」的檢查，但**目前沒有任何畫面會設定 `lockedMatchId`**（唯一的鎖定按鈕在 `/admin`，不帶場次），所以實際上鎖定不限場次
   - 同一個檔案裡的 `requireUnlockedAdmin()`（一般寫入）、`requireAdminSession()`（只要登入）把上面的檢查包成函式，失敗時**拋出** `Response`（401 / 403）。Route handler 不會自動處理拋出的 `Response`，所以新 route 使用時要接住並回傳它：`try { sess = await requireUnlockedAdmin(); } catch (e) { if (e instanceof Response) return e; throw e; }`。[lib/auth/guard.ts](lib/auth/guard.ts) 的 `unlockedAdminOr()` 把這段包好了，回傳 `{ sess }` 或要回傳的 `{ response }`（D9 的 route 用它；隊伍審核的 route 是直接寫 try/catch）
-- **PIN 二次確認**（`PinConfirmDialog` + 後端再驗 PIN + rate limit）用在不可逆或影響大的操作：重新分隊（已有隊伍時）、重新產生賽程（已有賽程時）、刪除未配對 waiver、匯入備份，以及 v2 的隊伍報名「以新名單取代」（會刪除被移除隊員的報名）和「刪除隊伍」（會刪除全隊的報名）。新增這類操作時沿用同樣模式。**可以復原的操作不需要 PIN。**
+- **PIN 二次確認**（`PinConfirmDialog` + 後端再驗 PIN + rate limit）用在不可逆或影響大的操作：重新分隊（已有隊伍時）、重新產生賽程（已有賽程、但還沒有比賽開打時）、刪除未配對 waiver、匯入備份，以及 v2 的隊伍報名「以新名單取代」（會刪除被移除隊員的報名）和「刪除隊伍」（會刪除全隊的報名）。新增這類操作時沿用同樣模式。**可以復原的操作不需要 PIN。**
 - **登入只輸入 PIN，沒有帳號名稱**：[lib/auth/pin.ts](lib/auth/pin.ts) 拿 PIN 逐一和每位 admin 的 hash 比對，第一個相符的就是登入者。所以 PIN 本身就是身分，**PIN 不得重複**。
 - **RLS**：anon key 只能讀 tournaments（不含回應試算表 ID 和 `tie_orders`，用欄位權限藏起來；authenticated 也一樣）/ matches / match_sets / announcements；teams / team_members 要到 `teams_public_at` 才能讀，隊伍模式只限已確認的隊伍（`0003`）；registrations（個資）、admins、score_edits 完全不開放。所有寫入都走 API route + service role。
 - **Session 從登入算起 24 小時過期**（一個比賽日）。`getAdminSession()` 看 session 裡的 `loggedInAt`：超過 24 小時或沒有這個值，就和已停用的 admin 一樣當成未登入（`sessionExpired()`，[lib/auth/session.ts](lib/auth/session.ts)）。只靠 cookie 的期限不夠：iron-session 每次 `save()`（例如進入裁判模式）都會重新發一個新期限的 cookie，加密內容本身也有自己的有效期限。同一處也會檢查 admin 是否已停用，停用立即失效（D18）。改 PIN 不會讓其他手機登出；要讓某支手機立刻失效，只能停用那位 admin
@@ -400,12 +401,13 @@ v1 推導：爭冠組 = 各組前 2 名交叉準決賽（A1–B2、B1–A2）→
 
 ### 排名：[lib/ranking.ts](lib/ranking.ts)
 
-Tiebreak：勝場 → 總得分 → 局數比 → 分數比（已改為 D24，見〈D24 已實作〉）。只計 finished；canceled 不計，也不卡淘汰賽。限時小組賽可能在局中結束，由領先方獲勝。
+Tiebreak：勝場 → 總得分 → 局數比 → 分數比（已改為 D24，見〈D24 已實作〉）。只計 finished；canceled 不計，也不卡淘汰賽。限時小組賽可能在局中結束，由領先方獲勝。（現行的「領先方」見下面〈計分〉的自動勝方。）
 
 ### 計分
 
 - 加減分一律走 `bump_match_score()` RPC（`INSERT ... ON CONFLICT DO UPDATE`），避免兩支手機同時計分時遺失更新；發球權轉換在同一交易內。**不要改成先 SELECT 再 UPDATE。**
 - 每場每個 admin + IP 每分鐘最多 60 次寫入
+- **自動勝方**（現行規則，2026-12 決定，[lib/matchWinner.ts](lib/matchWinner.ts) 的 `matchWinner()`）：先比勝局數；勝局數相同（限時預賽在 1:1 或某局中途結束）才比總得分；兩者都相同就由主辦在計分頁手動選。0:0 的局不算，局中途平分的局不算任何一方的勝局。v1 只看總得分，三局兩勝時會把 1:2 但總分較高的一方判成勝方。自動勝方只是「結束比賽」按鈕上的建議，status route 記錄主辦按下的那一方
 - 裁判模式：`/api/auth/lock` 把 session 鎖定，鎖定後可以計所有比賽，其他後台操作和頁面都被擋下（見〈權限與安全〉），解鎖要重新輸入 PIN
 
 ### `/admin/teams` 的區塊
@@ -706,14 +708,16 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 - **scheduler**（[lib/scheduler.ts](lib/scheduler.ts)）吃 `deriveFormat()` 的結果，產生 `stage` / `group_label` / `tier` / `round` / `slot` 和 `team_a_from` / `team_b_from`，2 組和 4 組都能用。測試把每一種合法設定（2 組 4–16 隊、4 組 8–16 隊、各種 `tier_options`）的場次和 `deriveFormat()` 宣稱的逐一比對
 - **蛇行種子**一般化成 `seedIntoGroups(ids, G)`：4 組是 A B C D D C B A …，A 組拿 1 號、D 組拿 4 號種子，A–D、B–C 的交叉對戰才等於 1 對 4、2 對 3
 - 淘汰賽分兩波：只靠小組排名的場次（各級準決賽、2 隊級別的那一場）先打，等準決賽結果的後打；同一波內金級優先
-- **autoFill**（[lib/autoFillKnockout.ts](lib/autoFillKnockout.ts)）：純函式 `planKnockoutFills()` 加上寫入的 `advanceBracket()`。每次有比賽 finished 就整個跑一次，不管是哪一場。小組賽是否結束由規則本身檢查，不信任呼叫端。兩邊分開判斷，主辦手動填了一邊，另一邊仍會補上；寫入時帶 `team_x_id is null` 條件，讀取後才被手動改的也不會被覆蓋。讀回的來源用 `SourceSchema` 驗證，不合格就不填
+- **autoFill**（[lib/autoFillKnockout.ts](lib/autoFillKnockout.ts)）：純函式 `planKnockoutFills()` 加上寫入的 `advanceBracket()`。status route 每次改狀態、取消、還原、同分決定之後都整個跑一次，不管是哪一場。小組賽是否結束由規則本身檢查，不信任呼叫端（取消最後一場預賽也會結束預賽，四強隨即填入）。兩邊分開判斷；寫入時帶 `team_x_id is null` 和 `team_x_from is not null` 條件，讀取後才被手動改的也不會被覆蓋。讀回的來源用 `SourceSchema` 驗證，不合格就不填
+- **手動指派淘汰賽隊伍**（2026-12 決定）：賽程頁每場 pending 的淘汰賽，兩邊各有「指派隊伍」選單（[KnockoutTeamPicker.tsx](components/admin/KnockoutTeamPicker.tsx)，`POST /api/admin/schedule/match/[id]/team`，`requireUnlockedAdmin()`，不需要 PIN）。做法和裁判一樣：寫入隊伍時把那一邊的 `team_x_from` 清成 null，代表手動，autoFill 和下面的清除都不碰它。選「清除（待定）」時隊伍和來源都清成 null，畫面顯示「待定」。不能選另一邊同一隊；同一時段已在別場上場的隊伍只標示、不阻擋；隊伍模式只列已確認的隊伍。寫入帶 `status = 'pending'` 條件。用途例如：準決賽因退賽取消，把留下來的隊伍指派進決賽
+- **結果收回**（2026-12 決定）：比賽從 finished 改回其他狀態（或改了勝方）、或 canceled 還原成 pending 時，`planUnfills()` 列出依這場結果填入的格子：淘汰賽是來源為這場勝者 / 敗者的格子，預賽是同組 `group_rank` 來源的格子（其他組的名次不變），裁判是 `referee_from` 指向這場或同組名次的。沒有來源（手動指派）的不算。受影響的比賽還沒開打（pending、canceled）就清回 null，status route 和還原 route 寫完狀態後清除，再跑 autoFill 重新填；已經 live 或 finished 的比賽：有隊伍是依這場結果填的，就回 409 並列出是哪幾場，不改狀態；只有裁判是依這場結果填的，不擋也不清（裁判已經在執法，事後換掉沒有意義，擋下反而讓主辦改不了比分，例如金級決賽進行中、裁判是銀級準決賽 1 敗者時，仍可修正銀級準決賽 1）。已知不處理的時間差：一支手機剛結束、另一支同時改回 live，前者的 autoFill 可能在清除之後才寫入舊結果（要放進同一個 RPC 才能完全避免，見 `applyUnfills()` 的註解）
+- **取消 / 還原單場**：更新帶 `status = 'pending'` / `'canceled'` 條件，沒更新到就回 409；取消後跑 autoFill
 - 淘汰賽裁判：見〈D13 已實作〉
 - **顯示文字**在 [lib/matchLabels.ts](lib/matchLabels.ts)：`sourceLabel()`（「A 組 #1」「金級準決賽 1 勝者」）、`matchLabel()`（「預賽 A 組」「金級準決賽」）、後台計分用的 `rawMatchLabel()`（「group A」「silver semifinal 1」）。Bracket、ScheduleList、計分頁、CSV 都改用它們
 - **D12 用語**：級別標題「🥈 銀級（5-8 名）」；金級以下的決賽 / 季軍戰用名次命名（「銀級 5-6 名」「銀級 7-8 名」），金級維持「決賽」「季軍戰」；沒打季軍戰時「並列第 7 名」。每個級別以上都剛好 4 隊，所以名次起點固定是 1 / 5 / 9，不需要 format
 - **Bracket** 的分級從**已產生的比賽**推導（`formatOfSchedule()`），不看設定，因為產生賽程後改設定不會改變賽程。不打的級別和銅級以下依位置顯示「9-12 名依預賽成績」，預賽結束後列出隊伍和名次（`placementBands()`：每個名次各組互比，用原本的 tiebreak，#3 全部排在 #4 前面）
 - **排名頁**固定三個分頁：賽程 / 預賽 / 淘汰賽。4 組時一組一個分頁會變成 6 個分頁，手機上太擠，所以各組疊在「預賽」裡，超過 2 組時上方有跳到各組的按鈕
-- 已知：重新產生賽程會保留已 finished 的比賽（v1 行為）。如果有已 finished 的**淘汰賽**，新產生的同位置場次會撞到 `matches_knockout_position` 唯一索引而失敗（回錯誤，不會寫壞資料）
-- 已知：重新產生賽程時，已打完的小組賽會出現重複對戰（保留下來的 finished 比賽加上新產生的整套循環）。尚未修正
+- **有任何比賽 live 或 finished 之後就不能重新產生賽程**（2026-12 決定）：generate route 在刪除之前檢查，回 409；賽程頁也依同樣條件停用按鈕並說明。開打後要調整，用取消 / 還原單場、改裁判、指派淘汰賽隊伍。重新產生時刪除全部 pending / canceled 的比賽再整套重建，所以不會撞到 `matches_knockout_position` 唯一索引，也不會出現重複對戰（以前保留 finished 的比賽：有 finished 的淘汰賽時，刪除已經執行、插入才失敗，賽程只剩打完的場次；已打完的預賽會多一套重複對戰）
 
 **D21. `form_submissions` 記錄所有表單送出。**
 - webhook 收到每一筆送出（個人報名、隊伍報名、waiver），**都先原樣存入再處理**，並記錄結果：

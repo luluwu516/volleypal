@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
+import { SCHEDULE_STARTED_MESSAGE } from "@/lib/scheduler";
 import {
   Dialog,
   DialogContent,
@@ -20,6 +21,8 @@ interface Props {
   defaultCourts: number;
   defaultDuration: number;
   existingCount: number;
+  /** Matches live or finished: the schedule can't be regenerated then. */
+  startedCount: number;
   teamCount: number;
   /** From the derived format; null when the settings make no format. */
   numTeams: number | null;
@@ -29,7 +32,6 @@ interface Props {
   matchDayDate: string | null;
   /** tournaments.day_starts_at ("HH:MM[:SS]"); null = 09:00. */
   dayStartsAt: string | null;
-  disabled?: boolean;
 }
 
 /** The match day at the settings' start time; next Saturday if no date is set. */
@@ -49,13 +51,15 @@ export function GenerateScheduleForm({
   defaultCourts,
   defaultDuration,
   existingCount,
+  startedCount,
   teamCount,
   numTeams,
   blockedReason = null,
   matchDayDate,
   dayStartsAt,
-  disabled = false,
 }: Props) {
+  // Same rule as the route, shown before the button rather than after it.
+  const locked = startedCount > 0;
   const router = useRouter();
   const [courts, setCourts] = useState(defaultCourts);
   const [duration, setDuration] = useState(defaultDuration);
@@ -147,7 +151,6 @@ export function GenerateScheduleForm({
             max={6}
             value={courts}
             onChange={(e) => setCourts(Number(e.target.value))}
-            disabled={disabled}
           />
         </div>
         <div>
@@ -159,7 +162,6 @@ export function GenerateScheduleForm({
             max={120}
             value={duration}
             onChange={(e) => setDuration(Number(e.target.value))}
-            disabled={disabled}
           />
         </div>
         <div>
@@ -174,16 +176,19 @@ export function GenerateScheduleForm({
             type="datetime-local"
             value={startsAt}
             onChange={(e) => setStartsAt(e.target.value)}
-            disabled={disabled}
             className="appearance-none max-w-full text-sm"
           />
         </div>
-        {existingCount > 0 && (
-          <p className="text-xs text-amber-400">
-            ⚠ 已有 {existingCount} 場比賽。pending 場次會被清除重排，已 finished 的會保留,重排需再次輸入 PIN。
-          </p>
+        {locked ? (
+          <p className="text-xs text-amber-400">⚠ {SCHEDULE_STARTED_MESSAGE}。</p>
+        ) : (
+          existingCount > 0 && (
+            <p className="text-xs text-amber-400">
+              ⚠ 已有 {existingCount} 場比賽。重新產生會清除全部場次（含已取消的、已指派的裁判和隊伍）後重排，需再次輸入 PIN。
+            </p>
+          )
         )}
-        <Button onClick={run} disabled={busy || disabled}>
+        <Button onClick={run} disabled={busy || locked}>
           {busy ? "生成中…" : "生成賽程"}
         </Button>
       </CardContent>
@@ -206,7 +211,7 @@ export function GenerateScheduleForm({
               <DialogTitle>確認重排賽程</DialogTitle>
             </div>
             <DialogDescription>
-              已有賽程存在,輸入你的 PIN 以確認要清除 pending 場次並重新生成。
+              已有賽程存在，輸入你的 PIN 以確認要清除全部場次並重新產生。
             </DialogDescription>
             <Input
               type="password"

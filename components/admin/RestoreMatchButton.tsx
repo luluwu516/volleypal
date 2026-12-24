@@ -15,11 +15,9 @@ import { RotateCcw } from "lucide-react";
 export function RestoreMatchButton({
   matchId,
   label,
-  disabled,
 }: {
   matchId: string;
   label: string;
-  disabled?: boolean;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -49,7 +47,7 @@ export function RestoreMatchButton({
     <button
       type="button"
       onClick={run}
-      disabled={disabled || busy}
+      disabled={busy}
       className="shrink-0 grid place-items-center size-8 -m-1 rounded text-muted-foreground hover:text-emerald-400 hover:bg-emerald-500/10 disabled:opacity-40"
       aria-label={`還原 ${label}`}
       title="還原此場比賽"

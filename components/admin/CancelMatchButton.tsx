@@ -23,11 +23,9 @@ import {
 export function CancelMatchButton({
   matchId,
   label,
-  disabled,
 }: {
   matchId: string;
   label: string;
-  disabled?: boolean;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -66,7 +64,7 @@ export function CancelMatchButton({
       <button
         type="button"
         onClick={() => setOpen(true)}
-        disabled={disabled || busy}
+        disabled={busy}
         className="shrink-0 grid place-items-center size-8 -m-1 rounded text-muted-foreground hover:text-red-400 hover:bg-red-500/10 disabled:opacity-40"
         aria-label={`取消 ${label}`}
         title="取消此場比賽"
@@ -93,7 +91,7 @@ export function CancelMatchButton({
             </div>
             <DialogDescription>
               確定要取消「{label}」？此比賽將標記為已取消,球員在賽程 / 淘汰賽仍可看到,但不會進行。
-              重新生成賽程可還原。輸入 PIN 確認。
+              取消後可在賽程列表按「還原」。輸入 PIN 確認。
             </DialogDescription>
             <Input
               type="password"

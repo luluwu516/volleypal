@@ -1,9 +1,11 @@
 import { describe, it, expect } from "vitest";
 import {
   planKnockoutFills,
+  planUnfills,
   groupStageComplete,
   type FillMatch,
   type FillUpdate,
+  type UnfillClear,
 } from "../lib/autoFillKnockout";
 import { buildFullSchedule, seedIntoGroups } from "../lib/scheduler";
 import { deriveFormat, type FormatConfig } from "../lib/tournamentFormat";
@@ -241,7 +243,7 @@ describe("D13: the planned referee fills like a team", () => {
   it("a loser-sourced referee fills once its match is finished", () => {
     const { rows, standings } = rowsFor({ numTeams: 8 });
     const final = at(rows, "gold", "final");
-    expect(final.referee_from).not.toBeNull();
+    expect(final.referee_from?.type).toBe("loser");
     finishGroups(rows);
     for (let i = 0; i < 6; i++) {
       apply(rows, planKnockoutFills(rows, standings));
@@ -277,5 +279,135 @@ describe("D13: the planned referee fills like a team", () => {
     finishGroups(rows);
     const u = planKnockoutFills(rows, standings).find((x) => x.id === semi.id);
     expect(u?.referee_team_id).toBe(standings.A[2]);
+  });
+});
+
+function clear(rows: FillMatch[], clears: UnfillClear[]) {
+  for (const c of clears) {
+    const r = rows.find((x) => x.id === c.id)!;
+    if (c.team_a) r.team_a_id = null;
+    if (c.team_b) r.team_b_id = null;
+    if (c.referee) r.referee_team_id = null;
+  }
+}
+
+describe("taking a result back (planUnfills)", () => {
+  /** 2 × 4 with the group stage done and the semis filled. */
+  function semisFilled() {
+    const { rows, standings } = rowsFor({ numTeams: 8 });
+    finishGroups(rows);
+    apply(rows, planKnockoutFills(rows, standings));
+    return { rows, standings };
+  }
+
+  it("semi finished → reopened → finished the other way: the final gets the new winner", () => {
+    const { rows, standings } = semisFilled();
+    const s1 = at(rows, "gold", "semifinal", 1);
+    const [x, y] = [s1.team_a_id!, s1.team_b_id!];
+    s1.status = "finished";
+    s1.winner_team_id = x;
+    apply(rows, planKnockoutFills(rows, standings));
+    expect(at(rows, "gold", "final").team_a_id).toBe(x);
+    expect(at(rows, "gold", "third_place").team_a_id).toBe(y);
+
+    // Reopened: the status route writes the status first, then clears.
+    s1.status = "live";
+    s1.winner_team_id = null;
+    const plan = planUnfills(rows, s1.id);
+    expect(plan.blocked).toEqual([]);
+    clear(rows, plan.clears);
+    expect(at(rows, "gold", "final").team_a_id).toBeNull();
+    expect(at(rows, "gold", "third_place").team_a_id).toBeNull();
+
+    s1.status = "finished";
+    s1.winner_team_id = y;
+    apply(rows, planKnockoutFills(rows, standings));
+    expect(at(rows, "gold", "final").team_a_id).toBe(y);
+    expect(at(rows, "gold", "third_place").team_a_id).toBe(x);
+  });
+
+  it("a referee filled from the reopened match is cleared too", () => {
+    const { rows } = semisFilled();
+    const s1 = at(rows, "gold", "semifinal", 1);
+    s1.status = "finished";
+    s1.winner_team_id = s1.team_a_id;
+    const final = at(rows, "gold", "final");
+    final.referee_from = { type: "loser", tier: "gold", round: "semifinal", slot: 1 };
+    final.referee_team_id = s1.team_b_id;
+    s1.status = "live";
+    const c = planUnfills(rows, s1.id).clears.find((x) => x.id === final.id);
+    expect(c?.referee).toBe(true);
+  });
+
+  it("a group result changed: that group's knockout slots clear and refill from the new standings", () => {
+    const { rows, standings } = semisFilled();
+    const [A, B] = [[...standings.A], [...standings.B]];
+    const g = rows.find((r) => r.stage === "group" && r.group_label === "A")!;
+    g.status = "live";
+    g.winner_team_id = null;
+    const plan = planUnfills(rows, g.id);
+    expect(plan.blocked).toEqual([]);
+    clear(rows, plan.clears);
+    // Group A's slots are empty; group B's are untouched.
+    expect(at(rows, "gold", "semifinal", 1)).toMatchObject({ team_a_id: null, team_b_id: B[1] });
+    expect(at(rows, "gold", "semifinal", 2)).toMatchObject({ team_a_id: B[0], team_b_id: null });
+
+    // The corrected result swaps A's top two.
+    g.status = "finished";
+    const newStandings = { ...standings, A: [A[1], A[0], A[2], A[3]] };
+    apply(rows, planKnockoutFills(rows, newStandings));
+    expect(at(rows, "gold", "semifinal", 1).team_a_id).toBe(A[1]);
+    expect(at(rows, "gold", "semifinal", 2).team_b_id).toBe(A[0]);
+  });
+
+  it("the next round already started → blocked, nothing cleared", () => {
+    const { rows } = semisFilled();
+    const s1 = at(rows, "gold", "semifinal", 1);
+    const g = rows.find((r) => r.stage === "group" && r.group_label === "A")!;
+    s1.status = "live";
+    const plan = planUnfills(rows, g.id);
+    expect(plan.blocked.map((m) => m.id)).toEqual([s1.id]);
+    expect(plan.clears.find((c) => c.id === s1.id)).toBeUndefined();
+  });
+
+  it("a started match whose referee alone came from the change: not blocked, not cleared", () => {
+    const { rows } = semisFilled();
+    const s1 = at(rows, "gold", "semifinal", 1);
+    s1.status = "finished";
+    s1.winner_team_id = s1.team_a_id;
+    const final = at(rows, "gold", "final");
+    final.status = "live";
+    final.team_a_id = null; // its teams don't come from semi 1 here
+    final.referee_from = { type: "loser", tier: "gold", round: "semifinal", slot: 1 };
+    final.referee_team_id = s1.team_b_id;
+    s1.status = "live";
+    let plan = planUnfills(rows, s1.id);
+    expect(plan.blocked).toEqual([]);
+    expect(plan.clears.find((c) => c.id === final.id)).toBeUndefined();
+
+    // A team from semi 1 as well → blocked as before.
+    final.team_a_id = s1.team_a_id;
+    plan = planUnfills(rows, s1.id);
+    expect(plan.blocked.map((m) => m.id)).toContain(final.id);
+    expect(plan.clears.find((c) => c.id === final.id)).toBeUndefined();
+  });
+
+  it("a team or referee set by hand (no source) is never cleared", () => {
+    const { rows } = semisFilled();
+    const s1 = at(rows, "gold", "semifinal", 1);
+    s1.team_a_from = null; // assigned by hand
+    s1.referee_from = null;
+    s1.referee_team_id = "t8";
+    const g = rows.find((r) => r.stage === "group" && r.group_label === "A")!;
+    const c = planUnfills(rows, g.id).clears.find((x) => x.id === s1.id);
+    expect(c?.team_a).toBeUndefined();
+    expect(c?.referee).toBeUndefined();
+  });
+
+  it("an empty slot, or a match the source doesn't feed, isn't listed", () => {
+    const { rows } = semisFilled();
+    const s1 = at(rows, "gold", "semifinal", 1);
+    // Nothing filled from semi 1 yet.
+    expect(planUnfills(rows, s1.id)).toEqual({ clears: [], blocked: [] });
   });
 });

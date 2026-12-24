@@ -11,6 +11,8 @@ import {
   byGroupRecordLabel,
   refereeLabel,
   rankDestinations,
+  needsManualReferee,
+  statusLabel,
 } from "../lib/matchLabels";
 import { deriveFormat, type Format } from "../lib/tournamentFormat";
 
@@ -39,9 +41,9 @@ describe("display text is generated from the structure (D20)", () => {
     );
   });
 
-  it("falls back to TBD for a missing or unrecognised source", () => {
-    expect(sourceLabel(null)).toBe("TBD");
-    expect(sourceLabel({ type: "nonsense" } as never)).toBe("TBD");
+  it("falls back to 待定 for a missing or unrecognised source", () => {
+    expect(sourceLabel(null)).toBe("待定");
+    expect(sourceLabel({ type: "nonsense" } as never)).toBe("待定");
   });
 
   it("labels group and knockout matches", () => {
@@ -138,9 +140,44 @@ describe("referee line", () => {
       ),
     ).toBe("金級準決賽 1 敗者");
   });
-  it("no team, no plan → 現場協調 (null for the admin to flag)", () => {
+  it("no team, no plan → 現場協調", () => {
     expect(refereeLabel({ stage: "knockout", referee_team_id: null, referee_from: null }, teams)).toBe("現場協調");
     expect(refereeLabel({ stage: "group", referee_team_id: null, referee_from: null }, teams)).toBe("現場協調");
+  });
+});
+
+describe("needsManualReferee: the admin's 需要手動指派 flag", () => {
+  const m = (over: Partial<Parameters<typeof needsManualReferee>[0]>) => ({
+    stage: "knockout" as const,
+    status: "pending",
+    referee_team_id: null,
+    referee_from: null,
+    ...over,
+  });
+  it("a knockout match still to play with no referee and no plan", () => {
+    expect(needsManualReferee(m({}))).toBe(true);
+    expect(needsManualReferee(m({ status: "live" }))).toBe(true);
+  });
+  it("not when a team or a plan is set", () => {
+    expect(needsManualReferee(m({ referee_team_id: "t1" }))).toBe(false);
+    expect(
+      needsManualReferee(m({ referee_from: { type: "loser", tier: "gold", round: "semifinal", slot: 1 } })),
+    ).toBe(false);
+  });
+  it("never for a group match: its referee was planned at generation", () => {
+    expect(needsManualReferee(m({ stage: "group" }))).toBe(false);
+  });
+  it("not once the match is finished or canceled", () => {
+    expect(needsManualReferee(m({ status: "finished" }))).toBe(false);
+    expect(needsManualReferee(m({ status: "canceled" }))).toBe(false);
+  });
+});
+
+describe("statusLabel", () => {
+  it("player-facing status in Chinese", () => {
+    expect(["pending", "live", "finished", "canceled"].map(statusLabel)).toEqual([
+      "未開始", "進行中", "已結束", "已取消",
+    ]);
   });
 });
 

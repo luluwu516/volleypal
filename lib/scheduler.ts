@@ -493,3 +493,7 @@ export function buildFullSchedule(input: SchedulerInput): ScheduledTournament {
   );
   return { groupMatches, knockoutMatches };
 }
+
+/** Shown when a schedule with a live or finished match is regenerated. */
+export const SCHEDULE_STARTED_MESSAGE =
+  "已有比賽開打或結束，不能重新產生賽程。要調整請用取消／還原單場比賽、改裁判、指派隊伍";

@@ -17,7 +17,6 @@ interface Props {
   match: Match;
   slotMatches: Match[];
   teams: Team[];
-  disabled?: boolean;
 }
 
 /**
@@ -34,7 +33,6 @@ export function RefereePicker({
   match,
   slotMatches,
   teams,
-  disabled = false,
 }: Props) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -95,7 +93,7 @@ export function RefereePicker({
       <PopoverTrigger asChild>
         <button
           type="button"
-          disabled={disabled || pending}
+          disabled={pending}
           className={`inline-flex items-center gap-1 rounded border px-2 py-1.5 text-xs min-h-9 hover:bg-white/5 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${
             needsManual
               ? "border-amber-500/60 bg-amber-500/10 text-amber-200"

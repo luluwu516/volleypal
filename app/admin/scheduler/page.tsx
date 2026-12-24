@@ -9,7 +9,6 @@ import { tieOrdersOf } from "@/lib/tieOrders";
 import { TieDecisions } from "./_components/TieDecisions";
 import { GenerateScheduleForm } from "./_components/GenerateScheduleForm";
 import { ScheduleList } from "@/components/admin/ScheduleList";
-import { LockedBanner } from "@/components/LockedBanner";
 import { EmptyState } from "@/components/EmptyState";
 import { requireAdminPage } from "@/lib/auth/getSession";
 import { formatOfTournament } from "@/lib/tournamentFormat";
@@ -20,7 +19,7 @@ export const dynamic = "force-dynamic";
 
 export default async function SchedulerPage() {
   const tournament = await getCurrentTournament();
-  const sess = await requireAdminPage();
+  await requireAdminPage();
   if (!tournament) {
     return (
       <div className="flex flex-col gap-4">
@@ -34,7 +33,6 @@ export default async function SchedulerPage() {
       </div>
     );
   }
-  const locked = Boolean(sess.locked);
   const [matches, teams] = await Promise.all([
     listMatches(tournament.id),
     listTeams(tournament.id),
@@ -46,13 +44,18 @@ export default async function SchedulerPage() {
   const teamMode = tournament.registration_mode === "team";
   const confirmedCount = teams.filter((t) => t.confirmed_at !== null).length;
   const countIssue = teamMode ? scheduleTeamCountIssue(confirmedCount, tournament.num_groups) : null;
+  // Team mode: only confirmed teams are scheduled, so only they are offered
+  // when assigning a referee or a knockout team. Every scheduled team is
+  // confirmed (confirmation can't be withdrawn once a team is scheduled), so
+  // the names on the list are unaffected.
+  const scheduleTeams = teamMode ? teams.filter((t) => t.confirmed_at !== null) : teams;
+  const startedCount = matches.filter((m) => m.status === "live" || m.status === "finished").length;
   const format =
     teamMode && countIssue
       ? null
       : formatOfTournament(teamMode ? { ...tournament, num_teams: confirmedCount } : tournament);
   return (
     <div className="flex flex-col gap-4">
-      {locked && <LockedBanner />}
       <h1 className="text-xl font-bold">賽程</h1>
       {countIssue ? (
         <p className="text-xs text-amber-400">
@@ -79,29 +82,26 @@ export default async function SchedulerPage() {
       <TieDecisions
         ties={ties}
         teamNames={Object.fromEntries(teams.map((t) => [t.id, t.name]))}
-        disabled={locked}
+        // TieDecisions is reviewed separately; requireAdminPage() already
+        // keeps locked (referee mode) sessions off this page.
+        disabled={false}
       />
       <GenerateScheduleForm
         tournamentId={tournament.id}
         defaultCourts={tournament.num_courts}
         defaultDuration={tournament.match_duration_min}
         existingCount={matches.length}
+        startedCount={startedCount}
         teamCount={teamMode ? confirmedCount : teams.length}
         numTeams={format?.numTeams ?? null}
         blockedReason={countIssue}
         matchDayDate={tournament.match_day_date}
         dayStartsAt={tournament.day_starts_at}
-        disabled={locked}
       />
 
       <section className="mt-2">
         <h2 className="text-sm font-semibold mb-2">已排定賽程</h2>
-        <ScheduleList
-          matches={matches}
-          teams={teams}
-          editable
-          disabled={locked}
-        />
+        <ScheduleList matches={matches} teams={scheduleTeams} editable />
       </section>
     </div>
   );

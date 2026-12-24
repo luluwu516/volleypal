@@ -7,6 +7,8 @@ import { deriveFormat, TierOptionsSchema } from "@/lib/tournamentFormat";
 import { findAdminByPin } from "@/lib/auth/pin";
 import { tryRateLimit, clientIp } from "@/lib/rateLimit";
 import { confirmedSeedOrder, scheduleTeamCountIssue } from "@/lib/teamReview";
+import { errorText, jsonError } from "@/lib/auth/guard";
+import { SCHEDULE_STARTED_MESSAGE } from "@/lib/scheduler";
 
 const Body = z.object({
   tournamentId: z.string().uuid(),
@@ -17,40 +19,59 @@ const Body = z.object({
 });
 
 export async function POST(req: Request) {
+  try {
+    return await generate(req);
+  } catch (e) {
+    console.error("schedule generate failed", e);
+    return jsonError(errorText(e), 500);
+  }
+}
+
+async function generate(req: Request) {
   const sess = await getAdminSession();
-  if (!sess.adminId) {
-    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  if (!sess.adminId) return jsonError("unauthorized", 401);
+  if (sess.locked) return jsonError("locked", 403);
+  const parsed = Body.safeParse(await req.json().catch(() => null));
+  if (!parsed.success || Number.isNaN(Date.parse(parsed.data.startsAt))) {
+    return jsonError("場地數、每場時間或起始時間格式不正確", 400);
   }
-  if (sess.locked) {
-    return NextResponse.json({ error: "locked" }, { status: 403 });
-  }
-  const body = Body.parse(await req.json());
+  const body = parsed.data;
   const db = supabaseAdmin();
+
+  // Once any match is live or finished the schedule can't be regenerated
+  // (2026-12 decision). Regenerating used to keep finished matches, which
+  // collided with the knockout's unique position index (after the delete had
+  // already run — wiping the rest of the day) and doubled every played group
+  // fixture. After kickoff the schedule changes one match at a time: cancel /
+  // restore, referee, assigning a knockout team.
+  const { count: startedCount, error: sErr } = await db
+    .from("matches")
+    .select("id", { count: "exact", head: true })
+    .eq("tournament_id", body.tournamentId)
+    .in("status", ["live", "finished"]);
+  if (sErr) throw sErr;
+  if ((startedCount ?? 0) > 0) return jsonError(SCHEDULE_STARTED_MESSAGE, 409);
 
   // Regeneration guard: if the tournament already has a schedule, require the
   // logged-in admin to re-enter their PIN. Prevents fat-finger regenerations
-  // that would wipe pending matches (referees, adjustments etc.) mid-event.
-  const { count: existingCount } = await db
+  // that would wipe the schedule (referees, cancellations etc.).
+  const { count: existingCount, error: cErr } = await db
     .from("matches")
     .select("id", { count: "exact", head: true })
     .eq("tournament_id", body.tournamentId);
+  if (cErr) throw cErr;
   if ((existingCount ?? 0) > 0) {
     if (!body.pin) {
       return NextResponse.json(
-        { error: "pin_required", message: "已有賽程,請輸入 PIN 確認重排" },
+        { error: "pin_required", message: "已有賽程，請輸入 PIN 確認重排" },
         { status: 401 },
       );
     }
     if (!(await tryRateLimit(`schedule-regen:${clientIp(req)}`, 5, 60))) {
-      return NextResponse.json(
-        { error: "嘗試次數過多,請稍後再試" },
-        { status: 429 },
-      );
+      return jsonError("嘗試次數過多，請稍後再試", 429);
     }
     const admin = await findAdminByPin(body.pin);
-    if (!admin || admin.id !== sess.adminId) {
-      return NextResponse.json({ error: "PIN 不正確" }, { status: 401 });
-    }
+    if (!admin || admin.id !== sess.adminId) return jsonError("PIN 不正確", 401);
   }
 
   // Size, groups and per-tier options live on the tournament row so the
@@ -61,9 +82,7 @@ export async function POST(req: Request) {
     .eq("id", body.tournamentId)
     .maybeSingle();
   if (trErr) throw trErr;
-  if (!tournamentRow) {
-    return NextResponse.json({ error: "找不到賽事" }, { status: 404 });
-  }
+  if (!tournamentRow) return jsonError("找不到賽事", 404);
   // Team mode (D7): the schedule is the confirmed teams, in the admin's
   // seed order, and the team count follows them (2026-12 decision) — the
   // settings' count is only an estimate there. Unconfirmed teams may never
@@ -135,12 +154,15 @@ export async function POST(req: Request) {
     startsAt: new Date(body.startsAt),
   });
 
-  // Clear pending matches; preserve finished
-  await db
+  // Nothing has started (checked above), so the whole schedule goes. Only
+  // pending / canceled rows are deleted, so a match a phone started in the
+  // moment since the check survives rather than losing its score.
+  const { error: delErr } = await db
     .from("matches")
     .delete()
     .eq("tournament_id", body.tournamentId)
-    .neq("status", "finished");
+    .in("status", ["pending", "canceled"]);
+  if (delErr) throw delErr;
 
   // Knockout referees are planned now as referee_from (D13) and resolved to
   // a team by autoFill, the same way as the teams.
@@ -165,7 +187,7 @@ export async function POST(req: Request) {
   if (insErr) throw insErr;
 
   // Also persist the chosen settings on the tournament
-  await db
+  const { error: tUpdErr } = await db
     .from("tournaments")
     .update({
       num_courts: body.numCourts,
@@ -173,6 +195,7 @@ export async function POST(req: Request) {
       ...(teamMode ? { num_teams: format.numTeams } : {}),
     })
     .eq("id", body.tournamentId);
+  if (tUpdErr) throw tUpdErr;
 
   return NextResponse.json({ ok: true, matches: rows.length });
 }

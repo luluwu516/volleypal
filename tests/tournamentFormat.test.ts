@@ -452,23 +452,25 @@ describe("formatOfTournament", () => {
 });
 
 describe("estimateDayEnd (D11)", () => {
-  it("start + slots × match length", () => {
-    const f = deriveFormat({ numTeams: 8, numGroups: 2, groupRounds: 1 });
-    const slots = minSlotCount(f, 2);
-    const e = estimateDayEnd(f, 2, 30, "09:00");
-    expect(e.slots).toBe(slots);
-    expect(e.endMin).toBe(9 * 60 + slots * 30);
-    expect(e.label).toBe(`${String(Math.floor(e.endMin / 60)).padStart(2, "0")}:${String(e.endMin % 60).padStart(2, "0")}`);
-    expect(e.late).toBe(false);
+  // Fixed times, worked out by hand from the format (30-min matches, 09:00):
+  //   8 / 2 groups, 2 courts: 12 group matches, 2 at a time → 6 slots;
+  //     4 semis → 2, 2 finals + 2 third-place → 2. 10 slots → 14:00
+  //   12 / 2 groups, 2 courts: 30 → 15; 6 semis → 3, 6 → 3. 21 → 19:30
+  //   12 / 2 groups, 3 courts: 30 → 10; 6 → 2, 6 → 2. 14 → 16:00
+  //   12 / 4 groups, 2 courts: 12 → 6; 6 → 3, 6 → 3. 12 → 15:00
+  // The last three are D11's own example (CLAUDE.md).
+  const end = (numTeams: number, numGroups: number, courts: number) =>
+    estimateDayEnd(deriveFormat({ numTeams, numGroups, groupRounds: 1 }), courts, 30, "09:00");
+
+  it("8 teams, 2 groups, 2 courts → 14:00", () => {
+    expect(end(8, 2, 2)).toMatchObject({ slots: 10, label: "14:00", late: false });
   });
 
-  it("D11's own example: 12 teams, 30 min — 2 × 6 on 2 courts runs late, 4 × 3 doesn't", () => {
-    const twoGroups = estimateDayEnd(deriveFormat({ numTeams: 12, numGroups: 2, groupRounds: 1 }), 2, 30, "09:00");
-    const fourGroups = estimateDayEnd(deriveFormat({ numTeams: 12, numGroups: 4, groupRounds: 1 }), 2, 30, "09:00");
-    expect(twoGroups.endMin).toBeGreaterThan(LATE_FINISH_MIN);
-    expect(twoGroups.late).toBe(true);
-    expect(fourGroups.endMin).toBeLessThanOrEqual(LATE_FINISH_MIN);
-    expect(fourGroups.late).toBe(false);
+  it("D11's example: 12 teams in 2 groups run late on 2 courts, not on 3; 4 groups fit on 2", () => {
+    expect(end(12, 2, 2)).toMatchObject({ slots: 21, label: "19:30", late: true });
+    expect(end(12, 2, 3)).toMatchObject({ slots: 14, label: "16:00", late: false });
+    expect(end(12, 4, 2)).toMatchObject({ slots: 12, label: "15:00", late: false });
+    expect(LATE_FINISH_MIN).toBe(18 * 60);
   });
 
   it("accepts HH:MM:SS as Postgres returns it, and defaults to 09:00", () => {

@@ -5,7 +5,8 @@ import { fmtTime } from "@/lib/formatTime";
 import { RefereePicker } from "@/components/admin/RefereePicker";
 import { CancelMatchButton } from "@/components/admin/CancelMatchButton";
 import { RestoreMatchButton } from "@/components/admin/RestoreMatchButton";
-import { matchLabel, needsManualReferee, refereeLabel, teamOrSource } from "@/lib/matchLabels";
+import { KnockoutTeamPicker } from "@/components/admin/KnockoutTeamPicker";
+import { matchLabel, refereeLabel, statusLabel, teamOrSource } from "@/lib/matchLabels";
 
 // Player-facing labels come from lib/matchLabels, generated from the match's
 // D20 position. The scoring screens deliberately show the raw English
@@ -15,12 +16,11 @@ export function ScheduleList({
   matches,
   teams,
   editable = false,
-  disabled = false,
 }: {
   matches: Match[];
+  /** Names for every match; on the admin page also the teams the pickers offer. */
   teams: Team[];
   editable?: boolean;
-  disabled?: boolean;
 }) {
   if (matches.length === 0) {
     return (
@@ -99,23 +99,15 @@ export function ScheduleList({
                           }
                           className="text-[10px] shrink-0"
                         >
-                          {m.status}
+                          {statusLabel(m.status)}
                         </Badge>
                       )
                     )}
                     {editable && m.status === "pending" && (
-                      <CancelMatchButton
-                        matchId={m.id}
-                        label={matchLabel(m)}
-                        disabled={disabled}
-                      />
+                      <CancelMatchButton matchId={m.id} label={matchLabel(m)} />
                     )}
                     {editable && isCanceled && (
-                      <RestoreMatchButton
-                        matchId={m.id}
-                        label={matchLabel(m)}
-                        disabled={disabled}
-                      />
+                      <RestoreMatchButton matchId={m.id} label={matchLabel(m)} />
                     )}
                   </div>
                   {/* Team names get their own line: names are admin- or
@@ -124,28 +116,33 @@ export function ScheduleList({
                       ~150px on a 375pt phone, i.e. truncated to nothing.
                       pl-14 (w-12 court column + gap-2) indents this and the
                       referee line to start under the phase badge. */}
-                  <p
-                    className={`text-sm break-words pl-14 ${
-                      isCanceled ? "line-through text-muted-foreground" : ""
-                    }`}
-                  >
-                    {teamOrSource(m.team_a_id, m.team_a_from, teams)}{" "}
-                    <span className="text-muted-foreground">vs</span>{" "}
-                    {teamOrSource(m.team_b_id, m.team_b_from, teams)}
-                  </p>
+                  {editable && m.stage === "knockout" && m.status === "pending" ? (
+                    // A match still to play can have either side assigned by
+                    // hand (e.g. a semi was canceled after a withdrawal).
+                    <div className="text-sm pl-14 flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <KnockoutTeamPicker match={m} side="a" slotMatches={slotMatches} teams={teams} />
+                      <span className="text-muted-foreground">vs</span>
+                      <KnockoutTeamPicker match={m} side="b" slotMatches={slotMatches} teams={teams} />
+                    </div>
+                  ) : (
+                    <p
+                      className={`text-sm break-words pl-14 ${
+                        isCanceled ? "line-through text-muted-foreground" : ""
+                      }`}
+                    >
+                      {teamOrSource(m.team_a_id, m.team_a_from, teams)}{" "}
+                      <span className="text-muted-foreground">vs</span>{" "}
+                      {teamOrSource(m.team_b_id, m.team_b_from, teams)}
+                    </p>
+                  )}
                   <div className="text-[11px] text-muted-foreground pl-14 flex items-center gap-2">
                     <span>裁判：</span>
                     {editable ? (
-                      <RefereePicker
-                        match={m}
-                        slotMatches={slotMatches}
-                        teams={teams}
-                        disabled={disabled}
-                      />
+                      <RefereePicker match={m} slotMatches={slotMatches} teams={teams} />
                     ) : (
-                      <span className={needsManualReferee(m) ? "text-amber-300" : ""}>
-                        🦓 {needsManualReferee(m) ? "需要手動指派" : refereeLabel(m, teams)}
-                      </span>
+                      // Players see the referee or where it comes from; the
+                      // 需要手動指派 flag is the admin's.
+                      <span>🦓 {refereeLabel(m, teams)}</span>
                     )}
                   </div>
                 </div>
