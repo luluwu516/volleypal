@@ -9,9 +9,12 @@ import { Input } from "@/components/ui/input";
 import { downloadBackup } from "@/app/admin/settings/_components/ExportButton";
 import {
   DEFAULT_CLEAR,
+  DEFAULT_DISABLE_OTHER_ADMINS,
   DEFAULT_RESET,
   applyClearImplications,
   confirmNameMatches,
+  newSeasonIssue,
+  normalizeName,
   type ClearChoice,
   type ResetChoice,
 } from "@/lib/newSeason";
@@ -27,18 +30,25 @@ export interface SeasonCounts {
 }
 
 /**
- * D17, in four steps. Steps 2–4 stay disabled until step 1's download has
- * actually produced a file: the server keeps its own snapshot regardless,
+ * D17, in five steps. A new season is nearly always the next cup on this
+ * shared deployment, so it asks for the new name and year, and resets last
+ * cup's venue, links and branding unless unticked.
+ *
+ * Steps 2–5 stay disabled until step 1's download has actually produced a
+ * file: the server keeps its own snapshot regardless,
  * but the organizer's copy is the one they can open without the developer.
  */
 export function NewSeasonWizard({
   name,
   year,
+  thisYear,
   matchDayAhead,
   counts,
 }: {
   name: string;
   year: number;
+  /** Today's year in the event's timezone: the new year's starting value. */
+  thisYear: number;
   /** The match day, if it hasn't passed yet: probably the wrong moment. */
   matchDayAhead: string | null;
   counts: SeasonCounts;
@@ -48,7 +58,10 @@ export function NewSeasonWizard({
   const [downloading, setDownloading] = useState(false);
   const [clear, setClear] = useState<ClearChoice>(DEFAULT_CLEAR);
   const [reset, setReset] = useState<ResetChoice>(DEFAULT_RESET);
-  const [disableOthers, setDisableOthers] = useState(false);
+  const [disableOthers, setDisableOthers] = useState(DEFAULT_DISABLE_OTHER_ADMINS);
+  const [newName, setNewName] = useState("");
+  // Never below the current year: that's refused anyway.
+  const [newYear, setNewYear] = useState(String(Math.max(thisYear, year)));
   const [typedName, setTypedName] = useState("");
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
@@ -56,6 +69,8 @@ export function NewSeasonWizard({
 
   const { effective, forced } = applyClearImplications(clear);
   const nameOk = confirmNameMatches(typedName, name);
+  const next = { name: normalizeName(newName), year: Number(newYear) };
+  const nextIssue = newSeasonIssue(next, { name, year });
 
   async function download() {
     setDownloading(true);
@@ -79,15 +94,22 @@ export function NewSeasonWizard({
         body: JSON.stringify({
           pin,
           confirm_name: typedName,
+          expected_name: name,
           expected_year: year,
+          new_name: next.name,
+          new_year: next.year,
           clear: effective,
           reset,
           disable_other_admins: disableOthers,
         }),
       });
-      const j = (await res.json().catch(() => ({}))) as { error?: string; year?: number };
+      const j = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        name?: string;
+        year?: number;
+      };
       if (!res.ok) throw new Error(j.error ?? `HTTP ${res.status}`);
-      toast.success(`已開始 ${j.year} 年，請到賽事設定填寫報名時間和比賽日`);
+      toast.success(`已開始「${j.name} · ${j.year}」，請到賽事設定填寫報名時間、比賽日和其他資訊`);
       router.push("/admin/settings");
       router.refresh();
     } catch (err) {
@@ -99,7 +121,7 @@ export function NewSeasonWizard({
   return (
     <div className="flex flex-col gap-5">
       <p className="text-sm text-muted-foreground">
-        把「{name} · {year}」清空，改成 {year + 1} 年，給下一屆使用。賽事網址和表單連線都不變。
+        把「{name} · {year}」清空，交給下一屆（通常是下一個盃賽）使用。網址不變。
       </p>
       {matchDayAhead && (
         <p className="flex gap-2 rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-sm text-amber-300">
@@ -125,7 +147,39 @@ export function NewSeasonWizard({
         disabled={!downloaded || busy}
         className="flex flex-col gap-5 min-w-0 disabled:opacity-50"
       >
-        <Step n={2} title="選擇要清空的資料">
+        <Step n={2} title="新的賽事名稱和年份">
+          <label className="text-xs text-muted-foreground" htmlFor="new-name">
+            新的賽事名稱
+          </label>
+          <Input
+            id="new-name"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            placeholder="例如：2028 北加台灣人排球盃"
+            maxLength={120}
+            autoComplete="off"
+          />
+          <label className="text-xs text-muted-foreground" htmlFor="new-year">
+            年份
+          </label>
+          <Input
+            id="new-year"
+            type="number"
+            inputMode="numeric"
+            min={year}
+            value={newYear}
+            onChange={(e) => setNewYear(e.target.value)}
+            className="w-28"
+          />
+          <p className="text-xs text-muted-foreground">
+            同一年的另一個盃賽，年份可以不變，但不能早於目前的 {year} 年。
+          </p>
+          {nextIssue && newName.trim() !== "" && (
+            <p className="text-xs text-amber-300">{nextIssue}</p>
+          )}
+        </Step>
+
+        <Step n={3} title="選擇要清空的資料">
           <Toggle
             checked={effective.registrations}
             onChange={(v) => setClear({ ...clear, registrations: v })}
@@ -155,7 +209,7 @@ export function NewSeasonWizard({
             detail={`${counts.announcements} 則`}
           />
           <p className="text-xs text-muted-foreground pt-1">
-            以下設定預設保留，勾選才會清空：
+            以下是上一個盃賽的設定，預設清空；同一個盃賽的話可以取消勾選保留：
           </p>
           <Toggle
             checked={reset.venue}
@@ -189,15 +243,20 @@ export function NewSeasonWizard({
           />
         </Step>
 
-        <Step n={3} title="確認變更">
+        <Step n={4} title="確認變更">
           <ul className="text-sm list-disc pl-5 flex flex-col gap-1">
-            <li>年份：{year} → {year + 1}</li>
+            <li>
+              賽事名稱：{name} → {next.name || "（尚未填寫）"}
+            </li>
+            <li>
+              年份：{year} → {Number.isInteger(next.year) ? next.year : "（尚未填寫）"}
+            </li>
             <li>報名開始 / 截止時間、比賽日、隊伍公開時間會清空，請之後到賽事設定重新填寫</li>
-            <li>賽事名稱、賽制、場地數、比賽時間等設定保留</li>
+            <li>賽制、場地數、比賽時間等設定保留，請到賽事設定確認</li>
           </ul>
         </Step>
 
-        <Step n={4} title="輸入賽事名稱和 PIN">
+        <Step n={5} title="輸入目前的賽事名稱和 PIN">
           <form onSubmit={submit} className="flex flex-col gap-2">
             <label className="text-xs text-muted-foreground" htmlFor="confirm-name">
               請輸入「{name}」
@@ -220,8 +279,12 @@ export function NewSeasonWizard({
               placeholder="輸入你的 PIN"
             />
             {error && <p className="text-sm text-red-400">{error}</p>}
-            <Button type="submit" variant="destructive" disabled={!nameOk || pin.length < 4}>
-              {busy ? "處理中…" : `清空並開始 ${year + 1} 年`}
+            <Button
+              type="submit"
+              variant="destructive"
+              disabled={!nameOk || pin.length < 4 || nextIssue !== null}
+            >
+              {busy ? "處理中…" : nextIssue ? "請先填寫新的賽事名稱和年份" : `清空並開始「${next.name} · ${next.year}」`}
             </Button>
           </form>
         </Step>

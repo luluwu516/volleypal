@@ -4,30 +4,38 @@ import { getAdminSession } from "@/lib/auth/getSession";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { verifyAdminPin } from "@/lib/auth/pin";
 import { tryRateLimit, clientIp } from "@/lib/rateLimit";
-import { buildBackupPayload } from "@/lib/backup";
-import { applyClearImplications, confirmNameMatches } from "@/lib/newSeason";
+import { snapshotBeforeChange } from "@/lib/backup";
+import {
+  applyClearImplications,
+  confirmNameMatches,
+  newSeasonIssue,
+  normalizeName,
+} from "@/lib/newSeason";
 
 /**
  * Start a new season (D17): clear this year's data from the one tournament
- * row and move it to next year, keeping its id (D1).
+ * row and hand it to the next cup under its name and year, keeping its id
+ * (D1).
  *
  * The page makes the admin download a backup before this can be reached, but
  * that's a client-side gate; the guarantee is here: the current state is
  * written to import_backups first, and nothing is cleared if that fails —
  * same as import.
  *
- * Confirmation is the admin's own PIN plus the tournament name typed out.
- * The PIN proves intent; the name proves they read which tournament this is
- * (with one deployment per tournament, two tabs on two deployments look
- * identical).
+ * Confirmation is the admin's own PIN plus the CURRENT tournament name typed
+ * out: the PIN proves intent, the name proves they read which tournament is
+ * about to be cleared.
  */
 
 const Body = z.object({
   pin: z.string().min(1).max(32),
   confirm_name: z.string().max(200),
-  // The year shown on the page. The RPC refuses if it has moved on, so a
-  // double submit doesn't skip a year.
+  // The name and year shown on the page. The RPC refuses if either has moved
+  // on, so a double submit or a second admin doesn't clear twice.
+  expected_name: z.string().max(200),
   expected_year: z.number().int(),
+  new_name: z.string().max(120),
+  new_year: z.number().int().min(2000).max(2100),
   clear: z.object({
     registrations: z.boolean(),
     teams: z.boolean(),
@@ -38,8 +46,9 @@ const Body = z.object({
   disable_other_admins: z.boolean(),
 });
 
+const STALE = "賽事名稱或年份已經變更（可能已有人開始新一屆），請重新整理頁面";
 const REFUSAL: Record<string, [number, string]> = {
-  stale: [409, "賽事年份已經變更（可能已有人開始新一屆），請重新整理頁面"],
+  stale: [409, STALE],
   actor_disabled: [401, "你的帳號已被停用"],
   no_tournament: [404, "尚未建立賽事"],
 };
@@ -81,42 +90,36 @@ export async function POST(req: Request) {
     if (!t) {
       return NextResponse.json({ error: "尚未建立賽事" }, { status: 404 });
     }
+    // Stale first: after a season starts the name usually changes, so a
+    // double submit would otherwise read as a typo in the typed name.
+    if (t.year !== body.expected_year || t.name !== body.expected_name) {
+      return NextResponse.json({ error: STALE, reason: "stale" }, { status: 409 });
+    }
     if (!confirmNameMatches(body.confirm_name, t.name)) {
       return NextResponse.json({ error: "賽事名稱不相符" }, { status: 400 });
     }
-    if (t.year !== body.expected_year) {
-      const [status, message] = REFUSAL.stale;
-      return NextResponse.json({ error: message, reason: "stale" }, { status });
+    const next = { name: normalizeName(body.new_name), year: body.new_year };
+    const issue = newSeasonIssue(next, { name: t.name, year: t.year });
+    if (issue) {
+      return NextResponse.json({ error: issue }, { status: 400 });
     }
 
-    // Snapshot first; abort on any failure. See lib/backup.ts.
-    let snapshot;
-    try {
-      snapshot = await buildBackupPayload(db);
-    } catch (e) {
-      return NextResponse.json(
-        { error: `無法建立備份,已中止:${errorMessage(e)}`, stage: "snapshot" },
-        { status: 500 },
-      );
-    }
-    if (snapshot) {
-      const { error: backupErr } = await db.from("import_backups").insert({
-        created_by: sess.adminId,
-        reason: `before new season (${t.year} → ${t.year + 1})`,
-        payload: { ...snapshot, snapshotted_at: new Date().toISOString() },
-      });
-      if (backupErr) {
-        return NextResponse.json(
-          { error: `無法建立備份,已中止:${backupErr.message}`, stage: "snapshot" },
-          { status: 500 },
-        );
-      }
+    const snapshotError = await snapshotBeforeChange(
+      db,
+      sess.adminId,
+      `before new season (${t.name} ${t.year} → ${next.name} ${next.year})`,
+    );
+    if (snapshotError) {
+      return NextResponse.json({ error: snapshotError, stage: "snapshot" }, { status: 500 });
     }
 
     const { effective } = applyClearImplications(body.clear);
     const { data, error } = await db.rpc("start_new_season", {
       p_actor: sess.adminId,
       p_expected_year: body.expected_year,
+      p_expected_name: body.expected_name,
+      p_new_name: next.name,
+      p_new_year: next.year,
       p_clear_registrations: effective.registrations,
       p_clear_teams: effective.teams,
       p_clear_matches: effective.matches,
@@ -127,12 +130,24 @@ export async function POST(req: Request) {
       p_disable_other_admins: body.disable_other_admins,
     });
     if (error) throw error;
-    const result = data as { status: string; year?: number; deleted?: Record<string, number> };
+    const result = data as {
+      status: string;
+      name?: string;
+      year?: number;
+      deleted?: Record<string, number>;
+    };
     if (result.status !== "ok") {
+      // bad_year / blank_name / unchanged were checked above by the same
+      // rules; the RPC repeats them as the guarantee.
       const [status, message] = REFUSAL[result.status] ?? [400, result.status];
       return NextResponse.json({ error: message, reason: result.status }, { status });
     }
-    return NextResponse.json({ ok: true, year: result.year, deleted: result.deleted });
+    return NextResponse.json({
+      ok: true,
+      name: result.name,
+      year: result.year,
+      deleted: result.deleted,
+    });
   } catch (e) {
     console.error("new season failed", e);
     return NextResponse.json({ error: errorMessage(e) }, { status: 400 });

@@ -3,7 +3,6 @@ import { requireAdminPage } from "@/lib/auth/getSession";
 import { getCurrentTournament } from "@/lib/db/repository";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { formatInTimeZone } from "date-fns-tz";
-import { LockedBanner } from "@/components/LockedBanner";
 import { EmptyState } from "@/components/EmptyState";
 import { NewSeasonWizard, type SeasonCounts } from "./_components/NewSeasonWizard";
 
@@ -18,7 +17,6 @@ const TZ = process.env.NEXT_PUBLIC_APP_TZ || "America/Los_Angeles";
  */
 export default async function NewSeasonPage() {
   const sess = await requireAdminPage();
-  const locked = Boolean(sess.locked);
   const tournament = await getCurrentTournament();
 
   const header = (
@@ -78,26 +76,22 @@ export default async function NewSeasonPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      {locked && <LockedBanner />}
       {header}
-      {locked ? (
-        <p className="text-sm text-muted-foreground">裁判模式下無法操作。</p>
-      ) : (
-        <NewSeasonWizard
-          // Remount when the year moves on (someone else finished it), so
-          // the downloaded-backup gate starts over.
-          key={tournament.year}
-          name={tournament.name}
-          year={tournament.year}
-          matchDayAhead={
-            tournament.match_day_date &&
-            tournament.match_day_date >= formatInTimeZone(new Date(), TZ, "yyyy-MM-dd")
-              ? tournament.match_day_date
-              : null
-          }
-          counts={counts}
-        />
-      )}
+      <NewSeasonWizard
+        // Remount when the season moves on (someone else finished it), so
+        // the downloaded-backup gate starts over.
+        key={`${tournament.year}|${tournament.name}`}
+        name={tournament.name}
+        year={tournament.year}
+        thisYear={Number(formatInTimeZone(new Date(), TZ, "yyyy"))}
+        matchDayAhead={
+          tournament.match_day_date &&
+          tournament.match_day_date >= formatInTimeZone(new Date(), TZ, "yyyy-MM-dd")
+            ? tournament.match_day_date
+            : null
+        }
+        counts={counts}
+      />
     </div>
   );
 }
