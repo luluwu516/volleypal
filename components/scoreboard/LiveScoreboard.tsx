@@ -4,12 +4,12 @@ import { useEffect, useRef, useState } from "react";
 import { WifiOff } from "lucide-react";
 import type { Match, MatchSet, Tournament } from "@/lib/db/types";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
-import type { Source } from "@/lib/tournamentFormat";
 import { matchLabel, refereeLabel, teamOrSource } from "@/lib/matchLabels";
 import { MatchTimer } from "@/components/MatchTimer";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { fmtTime } from "@/lib/formatTime";
+import { currentSet } from "@/lib/currentSet";
 
 // Small hook wrapping navigator.onLine. Tells us whether the device thinks
 // it has connectivity so we can differentiate "server error" from "you're
@@ -43,6 +43,9 @@ interface ApiPayload {
 
 const BASE_POLL_MS = 5_000;
 const MAX_POLL_MS = 60_000;
+// A request hanging on dead venue WiFi would otherwise freeze the scores
+// without the stale warning; past this it counts as a failure.
+const TIMEOUT_MS = 10_000;
 
 export function LiveScoreboard() {
   const [data, setData] = useState<ApiPayload | null>(null);
@@ -67,7 +70,10 @@ export function LiveScoreboard() {
 
     const fetchOnce = async (): Promise<number> => {
       try {
-        const res = await fetch("/api/scores", { cache: "no-store" });
+        const res = await fetch("/api/scores", {
+          cache: "no-store",
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+        });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const json = await res.json();
         if (!alive) return nextDelay();
@@ -96,8 +102,10 @@ export function LiveScoreboard() {
       stop();
     };
     // retryTick is included so pressing "再試一次" while offline actually
-    // re-runs the fetch loop from scratch.
-  }, [retryTick]);
+    // re-runs the fetch loop from scratch. online: when the connection comes
+    // back the loop restarts and fetches at once, instead of waiting out a
+    // backoff of up to a minute.
+  }, [retryTick, online]);
 
   // Cold-start with no data. Distinguish "device is offline" (actionable)
   // from "we hit the server but it failed" (server-side issue).
@@ -199,9 +207,7 @@ export function LiveScoreboard() {
                 <ScoreCard
                   match={slot.match}
                   teams={data.teams}
-                  sets={(setsByMatch.get(slot.match.id) ?? []).sort(
-                    (a, b) => a.set_no - b.set_no,
-                  )}
+                  sets={setsByMatch.get(slot.match.id) ?? []}
                   timeLimitMin={
                     slot.match.stage === "group"
                       ? data.tournament?.group_stage_time_limit_min ?? null
@@ -230,8 +236,8 @@ export function LiveScoreboard() {
                     squeeze the time into two lines; the time never wraps. */}
                 <div className="flex items-start justify-between gap-2">
                   <span className="min-w-0 break-words">
-                    {teamName(m.team_a_id, m.team_a_from, data.teams)} vs{" "}
-                    {teamName(m.team_b_id, m.team_b_from, data.teams)}
+                    {teamOrSource(m.team_a_id, m.team_a_from, data.teams)} vs{" "}
+                    {teamOrSource(m.team_b_id, m.team_b_from, data.teams)}
                   </span>
                   <span className="text-muted-foreground text-xs shrink-0 whitespace-nowrap pt-0.5">
                     Court {m.court ?? "?"}
@@ -250,14 +256,6 @@ export function LiveScoreboard() {
   );
 }
 
-function teamName(
-  id: string | null,
-  source: Source | null,
-  teams: TeamName[],
-): string {
-  return teamOrSource(id, source, teams);
-}
-
 function IdleCourtCard({ court }: { court: number }) {
   return (
     <div className="h-full rounded-2xl border-2 border-dashed border-zinc-600/70 bg-zinc-500/10 p-6 min-h-[240px] flex flex-col items-center justify-center gap-2 text-center">
@@ -269,6 +267,7 @@ function IdleCourtCard({ court }: { court: number }) {
   );
 }
 
+// Court cards hold live matches only (see courtSlots).
 function ScoreCard({
   match,
   teams,
@@ -280,19 +279,15 @@ function ScoreCard({
   sets: MatchSet[];
   timeLimitMin: number | null;
 }) {
-  const sortedSets = [...sets].sort((a, b) => a.set_no - b.set_no);
-  const isLive = match.status === "live";
-  const currentSet =
-    sortedSets[sortedSets.length - 1] ??
-    ({ score_a: 0, score_b: 0, set_no: 1 } as MatchSet);
-  const a = teamName(match.team_a_id, match.team_a_from, teams);
-  const b = teamName(match.team_b_id, match.team_b_from, teams);
+  const setNo = currentSet(sets);
+  const a = teamOrSource(match.team_a_id, match.team_a_from, teams);
+  const b = teamOrSource(match.team_b_id, match.team_b_from, teams);
   const serving = match.serving_team_id;
 
-  // Ensure we always render 3 columns (Set 1/2/3) for consistent layout
+  // Always 3 columns (Set 1/2/3) for a steady layout.
   const displaySets = [1, 2, 3].map(
     (n) =>
-      sortedSets.find((s) => s.set_no === n) ?? {
+      sets.find((s) => s.set_no === n) ?? {
         match_id: match.id,
         set_no: n,
         score_a: 0,
@@ -301,23 +296,13 @@ function ScoreCard({
         updated_at: "",
       },
   );
+  const current = displaySets[setNo - 1];
 
   return (
-    <div
-      className={`rounded-2xl border p-4 flex flex-col gap-4 ${
-        isLive
-          ? "border-primary/40 bg-primary/5"
-          : "border-border/50"
-      }`}
-    >
+    <div className="rounded-2xl border p-4 flex flex-col gap-4 border-primary/40 bg-primary/5">
       <div className="flex items-center justify-between text-xs">
-        <span
-          className={`font-semibold uppercase tracking-wider ${
-            isLive ? "text-brand-strong" : "text-muted-foreground"
-          }`}
-        >
-          {isLive ? "● Live" : match.status} · Court {match.court ?? "?"} · Set{" "}
-          {currentSet.set_no}
+        <span className="font-semibold uppercase tracking-wider text-brand-strong">
+          ● Live · Court {match.court ?? "?"} · Set {setNo}
         </span>
         <MatchTimer
           startedAt={match.started_at}
@@ -357,11 +342,11 @@ function ScoreCard({
       {/* Current set big score */}
       <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3">
         <p className="text-center text-6xl font-bold tabular-nums bg-gradient-to-br from-primary to-brand-to bg-clip-text text-transparent">
-          {currentSet.score_a}
+          {current.score_a}
         </p>
         <p className="text-3xl text-muted-foreground">:</p>
         <p className="text-center text-6xl font-bold tabular-nums bg-gradient-to-br from-primary to-brand-to bg-clip-text text-transparent">
-          {currentSet.score_b}
+          {current.score_b}
         </p>
       </div>
 
@@ -375,9 +360,7 @@ function ScoreCard({
                 <th
                   key={s.set_no}
                   className={`text-center font-normal py-1 ${
-                    s.set_no === currentSet.set_no && isLive
-                      ? "text-brand-strong"
-                      : ""
+                    s.set_no === setNo ? "text-brand-strong" : ""
                   }`}
                 >
                   Set {s.set_no}
@@ -386,53 +369,48 @@ function ScoreCard({
             </tr>
           </thead>
           <tbody>
-            <tr>
-              <td className="py-1 truncate text-xs">{a}</td>
-              {displaySets.map((s) => {
-                const isCurrent = s.set_no === currentSet.set_no && isLive;
-                const won =
-                  !isCurrent && s.score_a > 0 && s.score_a > s.score_b;
-                return (
-                  <td
-                    key={s.set_no}
-                    className={`text-center tabular-nums py-1 ${
-                      isCurrent
-                        ? "font-bold text-brand-soft"
-                        : won
-                          ? "font-semibold text-amber-300"
-                          : "text-muted-foreground"
-                    }`}
-                  >
-                    {s.score_a || (isCurrent ? "0" : "—")}
-                  </td>
-                );
-              })}
-            </tr>
-            <tr>
-              <td className="py-1 truncate text-xs">{b}</td>
-              {displaySets.map((s) => {
-                const isCurrent = s.set_no === currentSet.set_no && isLive;
-                const won =
-                  !isCurrent && s.score_b > 0 && s.score_b > s.score_a;
-                return (
-                  <td
-                    key={s.set_no}
-                    className={`text-center tabular-nums py-1 ${
-                      isCurrent
-                        ? "font-bold text-brand-soft"
-                        : won
-                          ? "font-semibold text-amber-300"
-                          : "text-muted-foreground"
-                    }`}
-                  >
-                    {s.score_b || (isCurrent ? "0" : "—")}
-                  </td>
-                );
-              })}
-            </tr>
+            <SetRow name={a} sets={displaySets} setNo={setNo} side="a" />
+            <SetRow name={b} sets={displaySets} setNo={setNo} side="b" />
           </tbody>
         </table>
       </div>
     </div>
+  );
+}
+
+function SetRow({
+  name,
+  sets,
+  setNo,
+  side,
+}: {
+  name: string;
+  sets: MatchSet[];
+  setNo: number;
+  side: "a" | "b";
+}) {
+  return (
+    <tr>
+      <td className="py-1 truncate text-xs">{name}</td>
+      {sets.map((s) => {
+        const [mine, theirs] = side === "a" ? [s.score_a, s.score_b] : [s.score_b, s.score_a];
+        const isCurrent = s.set_no === setNo;
+        const won = !isCurrent && mine > 0 && mine > theirs;
+        return (
+          <td
+            key={s.set_no}
+            className={`text-center tabular-nums py-1 ${
+              isCurrent
+                ? "font-bold text-brand-soft"
+                : won
+                  ? "font-semibold text-amber-300"
+                  : "text-muted-foreground"
+            }`}
+          >
+            {mine || (isCurrent ? "0" : "—")}
+          </td>
+        );
+      })}
+    </tr>
   );
 }

@@ -6,16 +6,17 @@
  * (/api/*) always goes to the network so scores stay fresh.
  *
  * Strategies:
- *   - Same-origin GET navigation:  network-first, fall back to cached "/"
+ *   - Same-origin GET navigation:  network-first, fall back to the cached
+ *                                  page or offline.html; /admin/* never cached
  *   - Static assets (_next/static, /icon, manifest):  cache-first
  *   - /api/*:                       network-only (no SW intervention)
  */
 
 // Bump on any release that should replace what installed apps hold: a
 // changed file makes the browser install this worker, and activate deletes
-// every other cache. v8: the shared-deployment release (new pages, new
-// header, per-cup branding), so phones drop the old cached pages.
-const CACHE = "volleypal-v8";
+// every other cache. v9: admin pages are no longer cached (see the navigate
+// handler), so phones drop the admin pages v8 stored.
+const CACHE = "volleypal-v9";
 const OFFLINE_URL = "/offline.html";
 const SHELL = [
   "/",
@@ -83,16 +84,25 @@ self.addEventListener("fetch", (event) => {
   //   2. dedicated /offline.html so the URL bar reflects reality and the user
   //      knows why nothing loaded — never the "/" shell served under a
   //      different URL, which made navigations appear silently stuck.
+  // Admin pages are never stored: they hold registrants' emails and phones,
+  // and a cached copy would be served offline to whoever holds the phone
+  // next (a player with a referee-locked phone, or after logout), bypassing
+  // the server's login and lock checks. Offline they get offline.html.
   if (req.mode === "navigate") {
+    const cacheable = !url.pathname.startsWith("/admin");
     event.respondWith(
       fetch(req)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(req, copy));
+          if (cacheable) {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put(req, copy));
+          }
           return res;
         })
         .catch(() =>
-          caches.match(req).then((m) => m || caches.match(OFFLINE_URL)),
+          (cacheable ? caches.match(req) : Promise.resolve(undefined)).then(
+            (m) => m || caches.match(OFFLINE_URL),
+          ),
         ),
     );
   }

@@ -10,10 +10,14 @@ import {
   readFillMatches,
   unfillBlockedMessage,
 } from "@/lib/autoFillKnockout";
+import { STALE_VIEW_MESSAGE, staleView } from "@/lib/staleView";
 
 const Body = z.object({
   status: z.enum(["pending", "live", "finished"]),
   winnerSide: z.enum(["a", "b"]).optional(),
+  // What the scoreboard showed; see staleView().
+  expectedStatus: z.enum(["pending", "live", "finished", "canceled"]),
+  expectedWinnerTeamId: z.string().uuid().nullable(),
 });
 
 export async function POST(
@@ -28,7 +32,9 @@ export async function POST(
       return jsonError("locked to another match", 403);
     }
     const parsed = Body.safeParse(await req.json().catch(() => null));
-    if (!parsed.success) return jsonError("invalid body", 400);
+    // The scoreboard is the only caller; a page loaded before
+    // expectedStatus existed sends a body without it.
+    if (!parsed.success) return jsonError("請重新整理頁面後再操作", 400);
     const body = parsed.data;
     const db = supabaseAdmin();
 
@@ -39,6 +45,14 @@ export async function POST(
       .maybeSingle();
     if (mErr) throw mErr;
     if (!match) return jsonError("找不到這場比賽", 404);
+    if (
+      staleView(
+        { status: body.expectedStatus, winnerTeamId: body.expectedWinnerTeamId },
+        { status: match.status, winnerTeamId: match.winner_team_id },
+      )
+    ) {
+      return jsonError(STALE_VIEW_MESSAGE, 409);
+    }
 
     const patch: Record<string, unknown> = { status: body.status };
     if (body.status === "finished" && body.winnerSide) {
@@ -65,8 +79,15 @@ export async function POST(
       clears = plan.clears;
     }
 
-    const { error } = await db.from("matches").update(patch).eq("id", matchId);
+    // Conditional on what was read, so a change landing between the read and
+    // this write (another phone) is refused rather than overwritten.
+    let write = db.from("matches").update(patch).eq("id", matchId).eq("status", match.status);
+    write = match.winner_team_id
+      ? write.eq("winner_team_id", match.winner_team_id)
+      : write.is("winner_team_id", null);
+    const { data: written, error } = await write.select("id");
     if (error) throw error;
+    if (!written?.length) return jsonError(STALE_VIEW_MESSAGE, 409);
 
     // Cleared after the status write, so an advanceBracket() running for
     // another match now reads this one as not finished and can't refill.

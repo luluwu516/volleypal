@@ -44,7 +44,7 @@ CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）在 push / PR 到 `m
 - **Vercel 環境變數**：三個 Supabase 變數和 `FORM_WEBHOOK_SHARED_SECRET` **只設 Production**（service role key 和 webhook secret 設成 sensitive）。Preview 沒有 Supabase 變數，所以 **PR 的 Vercel Preview 部署一定會在環境變數檢查失敗**：這是刻意的，Preview 永遠不會連到正式資料庫，不影響 merge。`GOOGLE_SHEETS_API_URL` 不設定
 - **webhook secret 在上線時換過**，2026 南加的兩份表單已設成不接受回覆。南加舊的 Apps Script 會收到 401；南加 2027 年接表單時要用新的 secret
 - **Supabase 免費專案低活動 7 天會暫停**：[vercel.json](vercel.json) 的 Vercel Cron 每天 17:00 UTC 打一次 `/api/health`（會查資料庫），讓專案保持活躍。暫停後能恢復多久，Supabase 文件說法不一（90 天或 1 年），所以不要依賴手動恢復。到 Vercel → Settings → Cron Jobs 看執行紀錄
-- **Service worker**（[public/sw.js](public/sw.js)）：上線時 cache 名稱改成 `volleypal-v8`，讓已安裝的 PWA 換新 worker、清掉舊快取。之後的發版如果需要讓手機丟掉舊快取，就再加 1
+- **Service worker**（[public/sw.js](public/sw.js)）：目前 cache 名稱是 `volleypal-v9`。上線時是 v8；v9 起**後台頁面（`/admin/*`）不寫入快取**，離線時直接顯示 offline.html。理由：後台頁面有報名者的 email 和電話，存在快取裡的話，離線時任何拿到手機的人（例如拿著鎖定手機的球員、登出之後）都能打開，繞過伺服器的登入和鎖定檢查。改名成 v9 是為了讓已安裝的手機刪掉 v8 已經存下來的後台頁面。新 worker 沒有 `skipWaiting()`，要等手機關掉所有 VolleyPal 分頁、重新打開才會換上。之後的發版如果需要讓手機丟掉舊快取，就再加 1
 - **沒有 tournament 時**：首頁顯示「賽事資料準備中」，其他頁面顯示各自的空狀態。全新資料庫的第一筆：`insert into tournaments (name, year) values ('VolleyPal', 2027) returning id;`（其他欄位都有預設值，設定頁再改），回傳的 id 就是 Apps Script 的 `TOURNAMENT_ID`（伺服器不使用，隊伍報名表的腳本也不需要）。第一位 admin 用 `scripts/hash-pin.mjs`
 - **上線時還沒做完的**（2026-12-22）：北加的設定（設定頁）、Google service account（對帳用）、北加的報名表和 waiver 表接上 webhook（要用專案的隊伍報名表還是主辦方自己的表單，還在和主辦方討論）、主辦方的 admin 帳號
 
@@ -106,6 +106,8 @@ lib/
   scheduler.ts           小組循環 + 淘汰賽骨架 + 場地 / 時段 / 裁判分配
   autoFillKnockout.ts    比賽結束後自動把隊伍填進下一輪；結果收回時清掉下一輪
   matchWinner.ts         計分頁的自動勝方（先比勝局數，再比總得分）
+  currentSet.ts          目前在打的局（最後一局有分數的），公開比分卡和計分頁共用
+  staleView.ts           改比賽狀態時，比對畫面看到的狀態和勝方
   matchLabels.ts         比賽與隊伍來源的顯示文字（v2，由結構產生）
   teamBalancer.ts        分隊策略
   ranking.ts             積分排名與 tiebreak
@@ -153,7 +155,7 @@ public/sw.js, manifest.webmanifest, offline.html   PWA
 
 ## 權限與安全
 
-- **`proxy.ts`**：每個 request 產生 CSP nonce（`strict-dynamic`）；沒有 `volleypal_admin` cookie 的 `/admin/*` 直接導去登入。這裡只檢查 cookie 是否存在，真正的驗證在 Node runtime。
+- **`proxy.ts`**：每個 request 產生 CSP nonce（`strict-dynamic`）；`connect-src` 允許 `https://*.supabase.co` 和 `NEXT_PUBLIC_SUPABASE_URL` 的網域（計分頁直接用 anon key 讀比分；正式環境兩者相同，本機測試環境才需要後者）；沒有 `volleypal_admin` cookie 的 `/admin/*` 直接導去登入。這裡只檢查 cookie 是否存在，真正的驗證在 Node runtime。
 - **後台 API 都要經過** [lib/auth/getSession.ts](lib/auth/getSession.ts) 的 `getAdminSession()`（它也負責 D18 的「停用立即失效」）：
   - **既有的 route** 都直接呼叫 `getAdminSession()`，自己檢查：沒有 `adminId` 回 401；一般後台寫入在 `sess.locked`（裁判模式）時回 403；計分 route（`app/api/match/[matchId]/**` 的 score / serving / status）在鎖定時照常可用。這幾個 route 還留著「鎖定到某一場（`sess.lockedMatchId`）時，其他場回 403」的檢查，但**目前沒有任何畫面會設定 `lockedMatchId`**（唯一的鎖定按鈕在 `/admin`，不帶場次），所以實際上鎖定不限場次
   - 同一個檔案裡的 `requireUnlockedAdmin()`（一般寫入）、`requireAdminSession()`（只要登入）把上面的檢查包成函式，失敗時**拋出** `Response`（401 / 403）。Route handler 不會自動處理拋出的 `Response`，所以新 route 使用時要接住並回傳它：`try { sess = await requireUnlockedAdmin(); } catch (e) { if (e instanceof Response) return e; throw e; }`。[lib/auth/guard.ts](lib/auth/guard.ts) 的 `unlockedAdminOr()` 把這段包好了，回傳 `{ sess }` 或要回傳的 `{ response }`（D9 的 route 用它；隊伍審核的 route 是直接寫 try/catch）
@@ -185,6 +187,7 @@ Migration 在 [supabase/migrations/](supabase/migrations/)，用 `npm run migrat
 | `0001_init.sql` | v2 基準：所有 enum、資料表、RLS、grant 和 RPC（v1 的 0001–0006 已整併進來並刪除） |
 | `0002_lock_down_rpcs.sql` | 撤銷 `bump_match_score`、`import_tournament_payload`、`try_rate_limit`、`purge_stale_rate_limits` 對 public / anon / authenticated 的執行權限（只有 service role 能用）；tournaments 的隱藏欄位（回應試算表 ID、`tie_orders`）對 authenticated 也藏起來，做法同 0001 對 anon |
 | `0003_public_teams_confirmed_only.sql` | 重建 teams / team_members 的公開讀取 policy：除了到 `teams_public_at`，隊伍模式還要 `confirmed_at is not null`（個人模式的隊伍沒有 `confirmed_at`，不受影響）。公開頁本來就只列已確認的隊伍，這是讓 anon key 直接查詢也一樣 |
+| `0004_bump_score_lock_match.sql` | `bump_match_score()` 讀比賽狀態時加 `for update`：結束比賽和加分同時發生時，加分以前會讀到舊的 live、照樣寫入。現在會等結束比賽寫完，再以 `match_finished` 拒絕。只改這一行（和註解） |
 
 ### 主要資料表
 
@@ -407,6 +410,9 @@ Tiebreak：勝場 → 總得分 → 局數比 → 分數比（已改為 D24，�
 
 - 加減分一律走 `bump_match_score()` RPC（`INSERT ... ON CONFLICT DO UPDATE`），避免兩支手機同時計分時遺失更新；發球權轉換在同一交易內。**不要改成先 SELECT 再 UPDATE。**
 - 每場每個 admin + IP 每分鐘最多 60 次寫入
+- 已結束的比賽不能加減分（RPC 回 `match_finished`），要先「重新開放」。RPC 讀狀態時鎖住比賽列（`0004`），所以另一支手機同時按結束時，這一分會被拒絕，不會在結束後寫進去。以前的「直接設定比分」（`action: "set"`）沒有畫面使用，已刪除
+- **計分頁的失敗處理**（[AdminScoreboard.tsx](app/admin/score/[matchId]/_components/AdminScoreboard.tsx)）：加分、換發球、改狀態失敗（錯誤、10 秒逾時、斷線）時，**從伺服器重新讀這場的比分、發球權和狀態**（`readMatchState()`，用 anon key 讀 `matches` 和 `match_sets`），不回滾。回應遺失或逾時時，伺服器可能已經寫入；回滾後計分的人再按一次，就會多算一分。重新讀取也失敗時保留畫面，提示網路有問題
+- **兩支手機計同一場**：計分頁每 5 秒（頁面在前景時）重新讀一次，對方的分數和狀態 5 秒內出現；自己的請求還在進行中時不套用。改狀態時送出畫面上的狀態和勝方（`expectedStatus`、`expectedWinnerTeamId`），和資料庫不同就回 409（[lib/staleView.ts](lib/staleView.ts)），寫入也帶「讀到的狀態和勝方」條件，所以停在舊畫面的手機不能蓋掉另一支手機剛記錄的結果
 - **自動勝方**（現行規則，2026-12 決定，[lib/matchWinner.ts](lib/matchWinner.ts) 的 `matchWinner()`）：先比勝局數；勝局數相同（限時預賽在 1:1 或某局中途結束）才比總得分；兩者都相同就由主辦在計分頁手動選。0:0 的局不算，局中途平分的局不算任何一方的勝局。v1 只看總得分，三局兩勝時會把 1:2 但總分較高的一方判成勝方。自動勝方只是「結束比賽」按鈕上的建議，status route 記錄主辦按下的那一方
 - 裁判模式：`/api/auth/lock` 把 session 鎖定，鎖定後可以計所有比賽，其他後台操作和頁面都被擋下（見〈權限與安全〉），解鎖要重新輸入 PIN
 
