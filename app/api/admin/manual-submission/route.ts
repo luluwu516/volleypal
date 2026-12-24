@@ -10,6 +10,10 @@ import { REVIEW_REASON_LABEL } from "@/lib/forms/review";
 import { dbEntry, parseTsv, pastedEntry, reconcile } from "@/lib/reconcile";
 import { formLabel, formTypeFor } from "@/lib/reconcileRun";
 import type { SubmissionStatus } from "@/lib/db/types";
+import { submittedAfterDeadline } from "@/lib/forms/deadline";
+import { formatInTimeZone } from "date-fns-tz";
+
+const APP_TZ = process.env.NEXT_PUBLIC_APP_TZ || "America/Los_Angeles";
 
 /**
  * 手動補件 (D9): an admin pastes one row copied from the response sheet,
@@ -99,6 +103,17 @@ export async function POST(req: Request) {
     ).matched[0];
     if (near && !already) {
       warnings.push(`資料庫已經有同一時間送出的「${near.db.label}」，這一列可能已經收到了，送出前請先確認`);
+    }
+    // Late registrations are held for review (lib/forms/process): say so
+    // before the admin submits, judged the way processing will judge it.
+    const closesAt = tournament.registration_closes_at;
+    if (body.kind === "registration" && closesAt) {
+      const closes = formatInTimeZone(new Date(closesAt), APP_TZ, "yyyy/MM/dd HH:mm");
+      if (!entry.submittedAt) {
+        warnings.push(`時間戳記讀不懂時會用送出的時間：報名截止（${closes}）後送出的，會列入待處理`);
+      } else if (submittedAfterDeadline(entry.submittedAt, new Date().toISOString(), closesAt)) {
+        warnings.push(`這一列在報名截止（${closes}）後送出，會列入待處理`);
+      }
     }
 
     if (body.action === "preview") {

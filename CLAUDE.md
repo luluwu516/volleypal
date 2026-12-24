@@ -192,6 +192,7 @@ Migration 在 [supabase/migrations/](supabase/migrations/)，用 `npm run migrat
 | `0005_record_forfeit.sql` | 新 RPC `record_forfeit()`（計分頁的「棄權」）：鎖住比賽列，檢查狀態是 pending / live、兩隊都已確定、沒有任何得分，在同一個交易內寫入 25:0 ×2、結束比賽、記錄勝方和一筆 `score_edits`（`after.action = "forfeit"`）。已撤銷 public / anon / authenticated 的執行權限。只新增函式，和舊程式相容 |
 | `0006_import_keep_score_edits_new_season_name.sql` | `import_tournament_payload()`：`tie_orders` 缺欄位時補 `[]`（較早的格式 2 備份才能匯入）；匯入時保留 `score_edits`（見〈備份與還原〉）。`start_new_season()`：新增有預設值的 `p_new_name`、`p_new_year`、`p_expected_name`（見 D17）。加參數會變成另一個多載，所以先 drop 舊的簽名再建立；舊程式只帶原本 10 個具名參數時仍對得到新函式，照舊加 1 年、名稱不變（已用 supabase-js 驗證）。兩支都已撤銷 public / anon / authenticated 的執行權限 |
 | `0007_replace_teams_confirm_registration.sql` | 個人模式的兩支新 RPC，都已撤銷 public / anon / authenticated 的執行權限。`replace_teams()`（一鍵分隊、取消分隊）：鎖住 tournament 列，有比賽 live / finished 回 `started`、隊數和畫面上看到的不同回 `stale`、成員不是剛好整份正式名單回 `roster_changed`，都不改任何資料；通過後在同一個交易內刪除比賽和隊伍、插入新隊伍和成員。`confirm_registration()`（確認報名）：鎖住 tournament 列後數正式名單和外籍人數，再更新，兩個確認同時送出時不會一起超過上限。只新增函式，和舊程式相容；新程式需要它們，**要先套用再部署** |
+| `0008_form_submission_deadline_waived.sql` | `form_submissions` 新增 `deadline_waived_at timestamptz`：主辦按「照樣加入」接受截止後才送出的報名的時間（見〈D21 已實作〉的 `after_deadline`）。**可為 null、沒有預設值**：匯入 RPC 用 `jsonb_populate_recordset`，本來就不會套用預設值，可為 null 時較早的備份照樣能匯入，不用改匯入 RPC。這張表本來就只開放 service role，不加 policy。程式會寫入這個欄位，**要先套用再部署** |
 
 ### 主要資料表
 
@@ -520,7 +521,8 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
   - `email_in_other_team`：不可套用，要先把人從原本的隊伍移除
   - `team_size_out_of_range`：**隊伍照樣建立**，只是列入待處理；主辦修改名單後標記完成。不可套用（套用會建出第二支隊伍）
   - `missing_member_email`、`duplicate_email_in_roster`、`missing_name`（缺隊名、隊長姓名，或某格有資料但沒填姓名）、`wrong_form_for_mode`：都不寫入、不可套用
-  - 檢查順序：表單格式 → 同一隊 → email 在別隊 → 寫入 → 人數
+  - `after_deadline`：報名截止後才送出，不建立隊伍；可套用（「照樣加入」），套用後照常跑下面的檢查。規則見〈D21 已實作〉
+  - 檢查順序：表單格式 → 截止時間 → 同一隊 → email 在別隊 → 寫入 → 人數
 - **模式不符**：個人模式的部署收到隊伍報名、或反過來，都列為 `wrong_form_for_mode`，不寫入
 - **個人模式的流程不碰隊伍模式**：一鍵分隊、取消分隊、個人確認、退回候補、在隊伍間移動球員，這些 API 在隊伍模式回 409（[lib/auth/individualModeOnly.ts](lib/auth/individualModeOnly.ts)）。`/admin/teams` 在隊伍模式是「隊伍審核」，見下一段
 - **設定頁**：報名方式、每隊人數上下限（隊伍模式才顯示），隊伍模式下隱藏分隊策略。報名方式的鎖定看兩件事（[lib/registrationMode.ts](lib/registrationMode.ts) 的 `registrationModeLocked()`，回傳鎖住的原因或 null）：已有任何 registrations 或 teams（`hasRegistrationsOrTeams()`，含候補和未確認的），或已到 `registration_opens_at`。兩者都沒有才能切換；開始新一屆清空報名時也會清掉開始時間，所以兩個都會解開。設定頁在欄位下方顯示原因。PATCH route 只在「真的改變」時才查一次 registrations 和 teams 的數量，用資料庫的值再擋一次，回 409 和同一句原因。下限大於上限時回 400
@@ -751,7 +753,7 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 **D21. `form_submissions` 記錄所有表單送出。**
 - webhook 收到每一筆送出（個人報名、隊伍報名、waiver），**都先原樣存入再處理**，並記錄結果：
   - `applied`：已寫入報名、隊伍或 waiver
-  - `needs_review`：需要主辦處理，附原因代碼，例如 `duplicate_team`、`email_in_other_team`、`email_shared`、`parse_error`。完整清單和意思在 [lib/forms/review.ts](lib/forms/review.ts) 的 `REVIEW_REASON_LABEL`，可套用的在 `FORCEABLE_REASONS`
+  - `needs_review`：需要主辦處理，附原因代碼，例如 `duplicate_team`、`email_in_other_team`、`email_shared`、`after_deadline`、`parse_error`。完整清單和意思在 [lib/forms/review.ts](lib/forms/review.ts) 的 `REVIEW_REASON_LABEL`，可套用的在 `FORCEABLE_REASONS`
   - `ignored`：主辦決定忽略（可復原）
 - **待處理清單 = `needs_review` 的篩選結果**。主辦可以：「套用」（例如以新名單取代舊名單）、「忽略」、「手動處理後標記完成」。新增待處理狀況只需要加一個原因代碼
 - 解析失敗也要先存下來，不再只回錯誤給 Apps Script，讓資料只剩 Sheet 上那一份
@@ -770,7 +772,16 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 - **webhook 的外層欄位**（[lib/forms/envelope.ts](lib/forms/envelope.ts)）：除了 `responses`，每個欄位都接受「沒有這個欄位」和 `null`（Apps Script 沒設定的 Script Property 會送 `null`，`testOnFormSubmit` 的 `form_response_id` 也是 `null`）；`form_response_id` 是空字串時當成沒有。以前只接受字串，隊伍報名表沒設 `TOURNAMENT_ID` 時每一筆都變成 `parse_error`
 - **重送和編輯的去重 key**（2026-12 決定）：Apps Script 的 `responseId_()` 送「Google 的回覆 ID + ':' + 送出時間的毫秒數」。重試時兩者不變，撞到唯一索引就略過；**編輯過的回覆 ID 不變但送出時間會變**，所以是新的一筆。只用回覆 ID 的話，編輯會被當成重試丟掉。`googleResponseId()`（[lib/forms/envelope.ts](lib/forms/envelope.ts)）取 key 最後一個 `:` 前面那段，同一份回覆的每個版本都相同；對帳補入的 `sheet:…` key 和沒有 key 的不算。編輯後：個人報名同 email → 更新（**來自同一份回覆時，姓名不同也直接更新**，見 `email_shared`）；隊伍 → `duplicate_team`；waiver → 新增一筆，**同一份回覆的舊 waiver 如果還沒配對，自動標成已忽略**（`archived_by` 為 null，可復原；detail 會寫「自動忽略」），例如修正打錯的 email 後，舊的那筆不會留在未配對清單。已配對的舊 waiver 不動，同一人會有兩筆已配對的 waiver（任一筆都算已簽）。對帳時試算表那一列的時間戳記會變成編輯時間，對上編輯那一筆，原本那筆歸在「系統多的」
 - **原因代碼 `email_shared`**（個人模式，2026-12 決定）：email 已有人報名、但姓名不同（去頭尾、連續空白視為一個、不分大小寫，`sameName()`），**而且既有報名不是來自同一份 Google 回覆**（比對既有報名的 `submission_id` 那筆送出的 `googleResponseId()`；編輯會更新 `submission_id`，所以連續編輯也對得上）→ 不覆蓋，列入待處理，detail 列出兩個姓名。同一份回覆的編輯是本人改名字，直接更新。可套用，按鈕是「照樣更新」（照原本的方式更新既有報名）；不同人共用信箱時請後來的人換 email 重報，再忽略這筆。姓名相同時照舊直接更新
-- **套用只跳過該原因的檢查**：`ProcessContext.overrides` 是主辦正在套用的原因代碼，`possible_duplicate` / `email_shared` / `duplicate_team` 只在套用自己時才被跳過。重新套用 `processing_error` / `stuck` 是單純重跑，所有檢查照常（以前的 `force` 會跳過全部，重試一筆出錯的報名可能悄悄覆蓋別人）
+- **套用只跳過該原因的檢查**：`ProcessContext.overrides` 是主辦正在套用的原因代碼，`possible_duplicate` / `email_shared` / `duplicate_team` / `after_deadline` 只在套用自己時才被跳過。重新套用 `processing_error` / `stuck` 是單純重跑，所有檢查照常（以前的 `force` 會跳過全部，重試一筆出錯的報名可能悄悄覆蓋別人）。唯一的例外是已經接受過的截止時間，見下一點
+- **原因代碼 `after_deadline`**（個人報名和隊伍報名，2026-12 決定）：送出時間晚於 `registration_closes_at` 的報名，原始內容照樣存下來，但不寫入 registrations / teams，列入待處理（標籤「截止後才送出」，detail 寫送出時間和截止時間，以 `NEXT_PUBLIC_APP_TZ` 顯示）。理由：表單常常忘了關，截止後的報名會直接進候補或隊伍名單
+  - **時間**：用 Google 表單的送出時間（`submitted_at`），沒有時才用伺服器收到的時間（`received_at`）。剛好等於截止時間不算；`registration_closes_at` 是 null 時不檢查。用送出時間的理由：對帳補入的漏單和手動補件常常在截止後才進來，但當初是截止前送出的，照常寫入。判斷是純函式 `submittedAfterDeadline()`（[lib/forms/deadline.ts](lib/forms/deadline.ts)）
+  - **waiver 不檢查**，照常處理和自動配對：晚簽的 waiver 仍然有效
+  - **截止前送出、截止後才編輯的回覆**：編輯版的送出時間是編輯時間，一樣列入待處理，原本的報名不變
+  - **檢查順序**：表單格式（`parse_error`、`wrong_form_for_mode`、缺欄位）→ 截止時間 → 其他檢查（同 email、同一隊…）。表單本身有問題時，「照樣加入」也修不好，所以先說真正的問題；同 email、同一隊這些檢查要等主辦決定收這筆之後才有意義，套用後照常執行
+  - **套用**：按鈕「照樣加入」，`overrides = "after_deadline"`。套用後可能停在另一個原因（隊伍撞到既有隊伍 → `duplicate_team`、個人撞到 `email_shared`），同一筆繼續列在待處理、換成新原因。為了不讓兩個原因互換（主辦套用 `duplicate_team` 時截止檢查又把它變回 `after_deadline`），套用 `after_deadline` 時在寫入結果的同一次 update 裡記下 `form_submissions.deadline_waived_at`（`outcomePatch()`；結果是 applied、另一個原因或 processing_error 都寫）。之後的每次重跑（套用其他原因、重試 `processing_error` / `stuck`）看到有值（`ProcessContext.deadlineWaived`）就跳過截止檢查；沒接受過的，截止檢查照常。復原（reopen）不清掉它
+  - **只記截止時間，不做成通用的「已套用原因」清單**：`duplicate_team` 刻意每次都要預覽和 PIN（取代會刪除被移除隊員的報名），重試 `processing_error` 時也不取代。通用清單會讓重試在沒有 PIN 的情況下取代名單
+  - 三個進件管道（webhook、對帳一鍵補入、手動補件）都走 `ingestSubmission()`，行為相同。手動補件的預覽：時間戳記在截止後時警告「這一列在報名截止後送出，會列入待處理」；時間戳記讀不懂（會用送出的時間）時，提醒截止後送出的會列入待處理
+  - 主辦延後截止時間後，已經列入的不會自動處理，照樣手動套用
 - **較舊的送出不覆蓋較新的資料**（2026-12 決定）：對帳補入的漏單可能比已經寫入的資料舊（trigger 停擺時有人重填成功，之後才補入第一次的那列）。個人報名：同 email 已有報名時，比較既有報名的 `submission_id` 那筆送出和這筆送出的 `submitted_at`，這筆比較舊就不更新、不改 `submission_id`，回 applied 並寫明「這筆比既有報名的送出舊，沒有覆蓋」；這個檢查在 `email_shared` 之前，姓名不同也一樣。waiver 的自動配對照常。任一邊沒有 `submitted_at` 時照舊更新。隊伍報名：仍然列成 `duplicate_team`，但 detail 和「以新名單取代」的確認對話框會標示「這份名單比目前的隊伍名單舊」和兩個送出時間
 - **重新套用不重複寫入**：個人報名先查 `registrations.submission_id = 這筆送出`，有就直接回 applied（waiver 和隊伍本來就有同樣的檢查）。沒有 email 的報名停在「處理中斷」再套用時，才不會多一筆
 - **Apps Script 失敗時拋出錯誤**：五支 `.gs` 重試 3 次仍失敗、或回應是 401（secret 錯誤，不重試）時 `throw`，Google 把這次執行記成失敗並寄通知信給安裝 trigger 的人（預設每天彙整，README 建議改成立即）。以前只寫 log，執行紀錄顯示成功，不會有任何通知

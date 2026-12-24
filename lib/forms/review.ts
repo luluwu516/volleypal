@@ -26,6 +26,7 @@ export const REVIEW_REASON_LABEL: Record<string, string> = {
   team_size_out_of_range: "隊伍人數不符",
   missing_member_email: "隊員缺少 email",
   duplicate_email_in_roster: "名單內 email 重複",
+  after_deadline: "截止後才送出",
   stuck: "處理中斷",
   reopened: "已復原",
 };
@@ -41,6 +42,13 @@ export const REVIEW_REASON_LABEL: Record<string, string> = {
  *   processing_error / stuck → transient, or fixed since; just run it again
  *   not_supported_yet → becomes appliable once the feature ships
  *   duplicate_team → replace the existing team's roster with this one (D7)
+ *   after_deadline → the admin takes a registration sent after closing
+ *     (照樣加入). Recorded on the row (deadline_waived_at), so if the re-run
+ *     then stops at another check, answering that one — or retrying an
+ *     error — doesn't bring the deadline back. Only this decision is
+ *     remembered: duplicate_team must be confirmed (preview + PIN) on every
+ *     apply, and a remembered list of overruled reasons would let a retry of
+ *     processing_error replace a roster without a PIN.
  *
  * Not here, on purpose:
  *   email_in_other_team → re-running gives the same answer; someone has to
@@ -50,6 +58,7 @@ export const REVIEW_REASON_LABEL: Record<string, string> = {
  */
 export const FORCEABLE_REASONS = new Set([
   "duplicate_team",
+  "after_deadline",
   "possible_duplicate",
   "email_shared",
   "processing_error",

@@ -9,7 +9,12 @@
  * Admins re-run this from the review list ("套用") with `overrides`: the
  * review reason they are answering, whose check is then skipped (see
  * FORCEABLE_REASONS in ./review). Only that one — 套用 on a processing error
- * still runs every check, so a retry can't quietly overwrite someone.
+ * still runs every check, so a retry can't quietly overwrite someone. The
+ * one exception is the deadline: once an admin has accepted a late
+ * registration (form_submissions.deadline_waived_at → `deadlineWaived`),
+ * every later run skips that check, so answering the reason the re-run
+ * stopped at next (duplicate_team, email_shared) or retrying an error
+ * doesn't bring the deadline back.
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -28,6 +33,7 @@ import {
   type ReplacementPlan,
 } from "./teamForm";
 import { googleResponseId } from "./envelope";
+import { submittedAfterDeadline } from "./deadline";
 import { formatInTimeZone } from "date-fns-tz";
 
 const APP_TZ = process.env.NEXT_PUBLIC_APP_TZ || "America/Los_Angeles";
@@ -51,14 +57,53 @@ export interface ProcessContext {
   registrationMode: RegistrationMode;
   /** Roster bounds for team registrations (D7). */
   teamSize: { min: number; max: number };
+  /** tournaments.registration_closes_at; null = no deadline check. */
+  registrationClosesAt: string | null;
   /**
    * The review reason the admin pressed 套用 on; its check is skipped:
    *   possible_duplicate → add the registration anyway
    *   email_shared       → update the registration with that email anyway
    *   duplicate_team     → replace that team's roster with this one (D7)
+   *   after_deadline     → take it even though it was sent after closing
    * Any other reason (processing_error, stuck) is a plain retry.
    */
   overrides?: string;
+  /**
+   * An admin already accepted this registration although it was late
+   * (form_submissions.deadline_waived_at is set): skip the deadline check on
+   * every run, whatever `overrides` is. Only the deadline is remembered this
+   * way — duplicate_team must be confirmed (preview + PIN) on each apply,
+   * and a remembered "replace" would let a plain retry replace a roster.
+   */
+  deadlineWaived?: boolean;
+}
+
+/**
+ * Registration forms (individual and team) sent after registration closed
+ * are held for an admin instead of written (2026-12 decision): the form is
+ * often left open by mistake, and a late entry would otherwise go straight
+ * onto the waitlist or the team list. Waivers aren't checked — a late
+ * signature is still a signature.
+ *
+ * Runs after the form itself is checked (wrong form, missing fields) and
+ * before any check against existing registrations or teams: a broken form
+ * can't be fixed by 照樣加入, so it should say what's actually wrong; and
+ * the duplicate / email checks only matter once the admin has decided to
+ * take a late entry at all — 照樣加入 then runs them as usual.
+ */
+function lateOutcome(sub: SubmissionToProcess, ctx: ProcessContext): Outcome | null {
+  if (ctx.overrides === "after_deadline" || ctx.deadlineWaived) return null;
+  if (!submittedAfterDeadline(sub.submitted_at, sub.received_at, ctx.registrationClosesAt)) return null;
+  const sent = sub.submitted_at
+    ? fmtWhen(sub.submitted_at)
+    : `${fmtWhen(sub.received_at)}（沒有表單的送出時間，用系統收到的時間）`;
+  return {
+    status: "needs_review",
+    reason: "after_deadline",
+    detail:
+      `送出時間 ${sent}，報名截止時間 ${fmtWhen(ctx.registrationClosesAt)}。` +
+      "要收這筆報名請按「照樣加入」，否則忽略。",
+  };
 }
 
 type DB = SupabaseClient;
@@ -117,6 +162,9 @@ async function processTeamRegistration(
     return { status: "needs_review", reason: extracted.reason, detail: extracted.detail };
   }
   const team = extracted.team;
+
+  const late = lateOutcome(sub, ctx);
+  if (late) return late;
 
   const { data, error } = await db.rpc("apply_team_submission", {
     p_submission_id: sub.id,
@@ -280,6 +328,9 @@ async function processRegistration(
     return { status: "needs_review", reason: extracted.reason, detail: extracted.detail };
   }
   const f = extracted.fields;
+
+  const late = lateOutcome(sub, ctx);
+  if (late) return late;
 
   if (f.email) {
     const { data: existing, error } = await db
@@ -580,29 +631,49 @@ async function linkUnmatchedWaivers(
   return data?.length ?? 0;
 }
 
-/** Write an outcome back onto its submission row. */
+/**
+ * The form_submissions patch that records an outcome. `resolution` is set
+ * when an admin's 套用 produced it; `appliedReason` is the reason they
+ * applied. Applying after_deadline stamps deadline_waived_at in the same
+ * write as the status, whatever the outcome — applied, another review
+ * reason, or a processing error — so the acceptance can't be lost between
+ * two writes, and every later run skips the deadline.
+ */
+export function outcomePatch(
+  outcome: Outcome,
+  resolution?: { by: string; how: "applied" },
+  appliedReason?: string,
+  now: string = new Date().toISOString(),
+): Record<string, unknown> {
+  const waived = appliedReason === "after_deadline" ? { deadline_waived_at: now } : {};
+  return outcome.status === "applied"
+    ? {
+        status: "applied",
+        review_detail: outcome.detail,
+        ...(resolution && {
+          resolution: resolution.how,
+          resolved_by: resolution.by,
+          resolved_at: now,
+        }),
+        ...waived,
+      }
+    : {
+        status: "needs_review",
+        review_reason: outcome.reason,
+        review_detail: outcome.detail,
+        ...waived,
+      };
+}
+
+/** Write an outcome back onto its submission row (see outcomePatch). */
 export async function recordOutcome(
   db: DB,
   submissionId: string,
   outcome: Outcome,
   resolution?: { by: string; how: "applied" },
+  appliedReason?: string,
 ) {
-  const patch =
-    outcome.status === "applied"
-      ? {
-          status: "applied",
-          review_detail: outcome.detail,
-          ...(resolution && {
-            resolution: resolution.how,
-            resolved_by: resolution.by,
-            resolved_at: new Date().toISOString(),
-          }),
-        }
-      : {
-          status: "needs_review",
-          review_reason: outcome.reason,
-          review_detail: outcome.detail,
-        };
+  const patch = outcomePatch(outcome, resolution, appliedReason);
   const { error } = await db.from("form_submissions").update(patch).eq("id", submissionId);
   if (error) throw error;
 }

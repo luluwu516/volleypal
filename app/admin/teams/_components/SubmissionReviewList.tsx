@@ -236,7 +236,9 @@ function SubmissionRow({ sub }: { sub: FormSubmission }) {
                     ? "照樣更新"
                     : reason === "duplicate_team"
                       ? "以新名單取代"
-                      : "重新套用"}
+                      : reason === "after_deadline"
+                        ? "照樣加入"
+                        : "重新套用"}
               </Button>
             )}
             <Button

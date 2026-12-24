@@ -1,0 +1,27 @@
+-- 0008: form_submissions.deadline_waived_at — when an organizer accepted a
+-- registration that was sent after registration closed (照樣加入).
+--
+-- Why it's needed: a late registration is held as 'after_deadline'.
+-- 照樣加入 re-runs it skipping that check; if it then stops at another check
+-- (the team form matches an existing team → duplicate_team, an email
+-- already registered under another name → email_shared), the row goes back
+-- to the review list under the new reason. Answering THAT re-runs it again,
+-- and without a record of the first decision the deadline check would fire
+-- again and the two reasons would take turns forever.
+--
+-- Why only the deadline, not a general list of overruled reasons:
+-- duplicate_team is deliberately asked every time — 以新名單取代 deletes the
+-- registrations of removed members, so it needs the preview and the PIN on
+-- each apply, and a retry of processing_error never replaces. A general
+-- list would let such a retry replace a roster without a PIN.
+--
+-- Nullable with no default on purpose: the import RPC fills rows with
+-- jsonb_populate_recordset, which ignores column defaults anyway, so null
+-- lets a backup made before this column existed import unchanged without
+-- touching the import RPC. Null = not accepted (or never late).
+--
+-- No new RLS policy: form_submissions is service-role only already.
+-- Additive: the code deployed before this never reads it. The new code
+-- writes it when 照樣加入 is pressed, so apply this first, then deploy.
+
+alter table form_submissions add column deadline_waived_at timestamptz;
