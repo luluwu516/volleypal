@@ -110,6 +110,7 @@ lib/
   staleView.ts           改比賽狀態時，比對畫面看到的狀態和勝方
   matchLabels.ts         比賽與隊伍來源的顯示文字（v2，由結構產生）
   teamBalancer.ts        分隊策略
+  replaceTeams.ts        一鍵分隊 / 取消分隊寫入（RPC replace_teams）
   ranking.ts             積分排名與 tiebreak
   ranking-helpers.ts     DB 資料 → ranking 輸入
   zodiac.ts, mbti.ts     星座象 / MBTI 氣質分類
@@ -159,7 +160,7 @@ public/sw.js, manifest.webmanifest, offline.html   PWA
 - **後台 API 都要經過** [lib/auth/getSession.ts](lib/auth/getSession.ts) 的 `getAdminSession()`（它也負責 D18 的「停用立即失效」）：
   - **既有的 route** 都直接呼叫 `getAdminSession()`，自己檢查：沒有 `adminId` 回 401；一般後台寫入在 `sess.locked`（裁判模式）時回 403；計分 route（`app/api/match/[matchId]/**` 的 score / serving / status）在鎖定時照常可用（棄權 `forfeit` 例外，鎖定時回 403，見〈計分〉）。這幾個 route 還留著「鎖定到某一場（`sess.lockedMatchId`）時，其他場回 403」的檢查，但**目前沒有任何畫面會設定 `lockedMatchId`**（唯一的鎖定按鈕在 `/admin`，不帶場次），所以實際上鎖定不限場次
   - 同一個檔案裡的 `requireUnlockedAdmin()`（一般寫入）、`requireAdminSession()`（只要登入）把上面的檢查包成函式，失敗時**拋出** `Response`（401 / 403）。Route handler 不會自動處理拋出的 `Response`，所以新 route 使用時要接住並回傳它：`try { sess = await requireUnlockedAdmin(); } catch (e) { if (e instanceof Response) return e; throw e; }`。[lib/auth/guard.ts](lib/auth/guard.ts) 的 `unlockedAdminOr()` 把這段包好了，回傳 `{ sess }` 或要回傳的 `{ response }`（D9 的 route 用它；隊伍審核的 route 是直接寫 try/catch）
-- **PIN 二次確認**（`PinConfirmDialog` + 後端再驗 PIN + rate limit）用在不可逆或影響大的操作：重新分隊（已有隊伍時）、重新產生賽程（已有賽程、但還沒有比賽開打時）、刪除未配對 waiver、匯入備份，以及 v2 的隊伍報名「以新名單取代」（會刪除被移除隊員的報名）和「刪除隊伍」（會刪除全隊的報名）。新增這類操作時沿用同樣模式。**可以復原的操作不需要 PIN。**
+- **PIN 二次確認**（`PinConfirmDialog` + 後端再驗 PIN + rate limit）用在不可逆或影響大的操作：重新分隊和取消分隊（已有隊伍時；有任何比賽開打後兩者都不能做）、重新產生賽程（已有賽程、但還沒有比賽開打時）、刪除未配對 waiver、匯入備份，以及 v2 的隊伍報名「以新名單取代」（會刪除被移除隊員的報名）和「刪除隊伍」（會刪除全隊的報名）。新增這類操作時沿用同樣模式。**可以復原的操作不需要 PIN。**
 - **登入只輸入 PIN，沒有帳號名稱**：[lib/auth/pin.ts](lib/auth/pin.ts) 拿 PIN 逐一和每位 admin 的 hash 比對，第一個相符的就是登入者。所以 PIN 本身就是身分，**PIN 不得重複**。
 - **RLS**：anon key 只能讀 tournaments（不含回應試算表 ID 和 `tie_orders`，用欄位權限藏起來；authenticated 也一樣）/ matches / match_sets / announcements；teams / team_members 要到 `teams_public_at` 才能讀，隊伍模式只限已確認的隊伍（`0003`）；registrations（個資）、admins、score_edits 完全不開放。所有寫入都走 API route + service role。
 - **Session 從登入算起 24 小時過期**（一個比賽日）。`getAdminSession()` 看 session 裡的 `loggedInAt`：超過 24 小時或沒有這個值，就和已停用的 admin 一樣當成未登入（`sessionExpired()`，[lib/auth/session.ts](lib/auth/session.ts)）。只靠 cookie 的期限不夠：iron-session 每次 `save()`（例如進入裁判模式）都會重新發一個新期限的 cookie，加密內容本身也有自己的有效期限。同一處也會檢查 admin 是否已停用，停用立即失效（D18）。改 PIN 不會讓其他手機登出；要讓某支手機立刻失效，只能停用那位 admin
@@ -190,6 +191,7 @@ Migration 在 [supabase/migrations/](supabase/migrations/)，用 `npm run migrat
 | `0004_bump_score_lock_match.sql` | `bump_match_score()` 讀比賽狀態時加 `for update`：結束比賽和加分同時發生時，加分以前會讀到舊的 live、照樣寫入。現在會等結束比賽寫完，再以 `match_finished` 拒絕。只改這一行（和註解） |
 | `0005_record_forfeit.sql` | 新 RPC `record_forfeit()`（計分頁的「棄權」）：鎖住比賽列，檢查狀態是 pending / live、兩隊都已確定、沒有任何得分，在同一個交易內寫入 25:0 ×2、結束比賽、記錄勝方和一筆 `score_edits`（`after.action = "forfeit"`）。已撤銷 public / anon / authenticated 的執行權限。只新增函式，和舊程式相容 |
 | `0006_import_keep_score_edits_new_season_name.sql` | `import_tournament_payload()`：`tie_orders` 缺欄位時補 `[]`（較早的格式 2 備份才能匯入）；匯入時保留 `score_edits`（見〈備份與還原〉）。`start_new_season()`：新增有預設值的 `p_new_name`、`p_new_year`、`p_expected_name`（見 D17）。加參數會變成另一個多載，所以先 drop 舊的簽名再建立；舊程式只帶原本 10 個具名參數時仍對得到新函式，照舊加 1 年、名稱不變（已用 supabase-js 驗證）。兩支都已撤銷 public / anon / authenticated 的執行權限 |
+| `0007_replace_teams_confirm_registration.sql` | 個人模式的兩支新 RPC，都已撤銷 public / anon / authenticated 的執行權限。`replace_teams()`（一鍵分隊、取消分隊）：鎖住 tournament 列，有比賽 live / finished 回 `started`、隊數和畫面上看到的不同回 `stale`、成員不是剛好整份正式名單回 `roster_changed`，都不改任何資料；通過後在同一個交易內刪除比賽和隊伍、插入新隊伍和成員。`confirm_registration()`（確認報名）：鎖住 tournament 列後數正式名單和外籍人數，再更新，兩個確認同時送出時不會一起超過上限。只新增函式，和舊程式相容；新程式需要它們，**要先套用再部署** |
 
 ### 主要資料表
 
@@ -427,6 +429,7 @@ Tiebreak：勝場 → 總得分 → 局數比 → 分數比（已改為 D24，�
 - **未配對 waiver**：手動配對；刪除要 PIN（曾有主辦在手機上誤刪）。
 - **未分隊**：正式名單中還沒有隊伍的人（例如臨時替補），沒有人時整個區塊不顯示。用 `PATCH /api/admin/team-members/[registrationId]` 指派隊伍。
 - **分隊看板**：拖拉調整、改隊名。
+- （現行做法見〈D14、D15、D8、D23 已實作〉的「報名確認與分隊」）
 
 ---
 
@@ -641,15 +644,25 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 **D14、D15、D8、D23 已實作**：
 - **分類方式**在 [lib/classifiers.ts](lib/classifiers.ts)：每種是一個純函式「球員 → 類別或 null」加上顯示文字和所需欄位。策略 = 分類方式 × 分法（`strategyParts()`），`balanced` 沒有分類方式。新增分類方式只要在這裡加一項、enum 加兩個值，`teamBalancer` 不用改。生肖在 [lib/chineseZodiac.ts](lib/chineseZodiac.ts)（農曆新年表用 ICU 的農曆產生，並和已知日期核對過），血型解析在 [lib/bloodType.ts](lib/bloodType.ts)
 - **分隊引擎** `buildTeams(strategy, players, { teamCount, maxForeignPerTeam })`：洗牌 → together 依 `allocateTeams()`（最大餘數法）分配各類隊數、類內蛇行；mixed / balanced 每類輪流分到該類最少的隊 → 分不到隊的類別、再來是缺資料的人，補到人數少的隊 → 拉平人數（together 差 ≤ 2，其他 ≤ 1，先移缺資料的人）→ 同類交換最佳化 → 外籍上限
+- **有分類資料的人比隊數少時**（例如血型策略，大部分人填「不知道」）：每類分到的隊數不超過該類人數，`allocateTeams()` 的總和會小於隊數，剩下的隊伍不屬於任何一類（`home` 為 null），由缺資料的人補滿。標示照常從成員算：全是補位的隊伍顯示「含 8 位未填血型」。以前這種情況會讓 `allocateTeams()` 無窮迴圈（2026-12 修正）
 - **together 的技術分數取捨**：同類同隊時，某一類整體偏強，那幾隊就會偏強（例如測試資料裡生肖金局 9 人平均 7.6 分、只分到一隊）。這是「同類同隊」本身的結果，演算法只在類內平衡。測試要求每隊落在「該類平均」到「全體平均」之間 ±1.0
 - **標示**（「A 型隊含 2 位 O 型、1 位未填血型」「含 1 位未填 MBTI」）由 `teamNote()` 從**目前的成員**算出，不存進資料庫。所以分隊看板手動移人後立刻更新；產生後才換策略的話，標示會依新策略計算。產生分隊的回應和 toast 也會列出
 - 設定頁：9 種策略都能選（任意隊數），下方顯示需要的欄位和正式名單中缺資料的人數（`missingDataCounts()`，生日超出農曆表算在生肖的缺資料裡；標示是「無法判斷生肖」，`missingLabel` 依每位球員判斷）。改隊伍數不再自動切換策略
 - **D8 的欄位名稱**：沿用 `max_non_taiwanese`，範圍欄位叫 `non_taiwanese_scope`（不是設計裡寫的 `foreign_quota_scope`）。預設 `none`
   - `team`：所有策略都把每隊上限當硬限制。外籍人數 > 上限 × 隊數時直接回 400 並說明；否則先同類交換、再跨類交換、最後在人數限制內移人，還是排不出來就回錯誤，不會產生超過上限的隊伍
-  - 確認報名（[lib/foreignQuota.ts](lib/foreignQuota.ts)）：只有 `tournament` 會擋；`team` 和 `none` 不擋。v1 不看範圍，新預設（`none`、上限 0）會擋下所有外籍球員，所以一定要經過這個函式
+  - 確認報名（RPC `confirm_registration()`，`0007`）：只有 `tournament` 會擋；`team` 和 `none` 不擋。v1 不看範圍，新預設（`none`、上限 0）會擋下所有外籍球員
   - `/admin/teams` 上方的「非台灣」計數：`tournament` 顯示 現在/上限 並變色；`team` 顯示人數和「每隊 ≤ N」；`none` 只顯示人數
 - 分隊看板和公開隊伍名單的球員標籤依策略的分類方式顯示（火象、NF、水局、A 型），`balanced` 不顯示；看板上缺資料的人顯示「缺」。公開名單在血型策略時不顯示標籤（[PublicTeamRoster.tsx](app/teams/_components/PublicTeamRoster.tsx)）。人數差異的警告：together 超過 2 才顯示
-- 測試：`tests/teamBalancer.test.ts` 跑 9 種策略 × 4–16 隊 × 有無外籍上限 × 有無缺資料，檢查人數差、技術分數、外籍上限、比例分配和標示；`tests/classifiers.test.ts` 檢查農曆新年前後一天
+- 測試：`tests/teamBalancer.test.ts` 跑 9 種策略 × 4–16 隊 × 有無外籍上限 × 有無缺資料，檢查人數差、技術分數、外籍上限、比例分配和標示；`tests/classifiers.test.ts` 檢查農曆新年前後一天，並用 `Intl.DateTimeFormat("en-u-ca-chinese")` 逐日比對整張農曆新年表（1930–2050 每年 1–3 月）；`tests/zodiac.test.ts` 檢查 12 個星座分界的前後一天
+
+**報名確認與分隊（個人模式，2026-12 修改）**：
+- **確認報名**（`POST /api/admin/registration/[id]/confirm`）：route 只檢查 waiver，人數上限和外籍名額交給 RPC `confirm_registration()`（`0007`），在鎖住 tournament 列之後才數。以前是先數再寫，兩位主辦同時確認、或一位主辦在候補名單連續按「確認」，都會超過上限（本機用 5 個同時的確認重現過）
+- **一鍵分隊、取消分隊**：**有任何比賽 live 或 finished 之後兩者都不能做**（route 和 RPC 都回 409「比賽已開打，不能重新分隊。要調整請用未分隊、移動球員」，頁面停用兩個按鈕並顯示同一句說明）。以前會連同比分和計分修改紀錄一起刪掉。開打前照舊會清空尚未開打的賽程。寫入走 RPC `replace_teams()`（[lib/replaceTeams.ts](lib/replaceTeams.ts)）：一個交易、鎖住 tournament 列，請求帶畫面上看到的隊數（`expectedTeamCount`），和資料庫不同就回 409，所以兩支手機同時按時只有一支成功；中途失敗全部 rollback。已有隊伍時要 PIN 的規則不變
+- **候補排序**（2026-12 決定）：依「手續完成的時間」，也就是報名和 waiver 兩者中**較晚**的那個，先完成兩份表單的人在前。以前取較早的，很早報名、很晚才簽 waiver 的人會排到前面
+- **尚未簽 waiver 的報名**（2026-12 決定）：候補分頁下方收合的「尚未簽 waiver（N）」清單（[UnsignedList.tsx](app/admin/teams/_components/UnsignedList.tsx)），列出姓名、email、報名時間，依報名時間排序。主辦可以照名單提醒他們簽 waiver，重複或放棄的報名可以刪除（同一個刪除報名的 API，要 PIN）。以前這些報名不在任何清單上，只能寫 SQL 刪除
+- **分隊看板的外籍人數**（2026-12 決定）：每隊統計列出「非台灣 N」（有才顯示，三種範圍都顯示）。`team` 範圍超過每隊上限時，人數變琥珀色並在卡片上提示「非台灣 3 人，超過每隊上限 2 人」。手動移動不擋：一鍵分隊保證不超過，手動調整由主辦自己決定
+- **個人報名表**（[google-apps-script/createForm.gs](google-apps-script/createForm.gs)）：標題、說明從 Script Properties 讀，檔案裡沒有盃賽專屬內容。題目：姓名、暱稱、Email、電話、性別、國籍、場上位置、技術自評（S–D，伺服器不讀，主辦看回應試算表換算成 1–10 分），選填的生日、MBTI、血型。`TOURNAMENT_ID` 不再必填。`tests/formParse.test.ts` 從腳本讀出所有題目標題，用 `extractRegistration()` 解析一次，標題改了或別名少了都會失敗
+- **生日解析**（`parseBirthday()`）：不存在的日期（2/30、4/31、非閏年的 2/29）和小於 100 的年份回 null，不再滾到下個月或讀成 19xx 年。這種日期不會改變星座或生肖（分界都不在月底），但存下來的生日是錯的；回 null 後分隊標示會顯示「未填生日」，主辦才會去查
 
 ## 後台管理
 
