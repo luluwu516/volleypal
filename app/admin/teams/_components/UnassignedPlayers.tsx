@@ -13,13 +13,6 @@ import {
 } from "@/components/ui/popover";
 import { useSkillStore } from "./SkillStore";
 
-const ELEMENT_DOT: Record<string, string> = {
-  fire: "bg-red-500/80",
-  earth: "bg-amber-600/80",
-  air: "bg-violet-400/80",
-  water: "bg-cyan-500/80",
-};
-
 interface Member {
   registration_id: string;
   team_id: string;
@@ -43,12 +36,10 @@ export function UnassignedPlayers({
   players,
   teams,
   members,
-  disabled = false,
 }: {
   players: Registration[];
   teams: Team[];
   members: Member[];
-  disabled?: boolean;
 }) {
   if (players.length === 0 || teams.length === 0) return null;
 
@@ -73,7 +64,6 @@ export function UnassignedPlayers({
             teams={teams}
             sizeByTeam={sizeByTeam}
             fullest={fullest}
-            disabled={disabled}
           />
         ))}
       </ul>
@@ -89,13 +79,11 @@ function UnassignedRow({
   teams,
   sizeByTeam,
   fullest,
-  disabled,
 }: {
   player: Registration;
   teams: Team[];
   sizeByTeam: Map<string, number>;
   fullest: number;
-  disabled: boolean;
 }) {
   const router = useRouter();
   const { withSkill } = useSkillStore();
@@ -140,7 +128,7 @@ function UnassignedRow({
       </div>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <Button size="sm" variant="outline" disabled={disabled || busy}>
+          <Button size="sm" variant="outline" disabled={busy}>
             分配到…
           </Button>
         </PopoverTrigger>
@@ -160,19 +148,7 @@ function UnassignedRow({
                     disabled={busy}
                     onClick={() => assign(t)}
                   >
-                    <span className="flex items-center gap-2 min-w-0">
-                      {t.element && (
-                        <span
-                          className={`size-2 rounded-full shrink-0 ${ELEMENT_DOT[t.element] ?? "bg-muted"}`}
-                        />
-                      )}
-                      {t.temperament && (
-                        <span className="text-[9px] font-semibold tracking-wider text-muted-foreground shrink-0">
-                          {t.temperament}
-                        </span>
-                      )}
-                      <span className="truncate">{t.name}</span>
-                    </span>
+                    <span className="truncate min-w-0">{t.name}</span>
                     {/* Short teams are the whole reason this list is open, so
                         they're the one thing allowed to shout. */}
                     <span

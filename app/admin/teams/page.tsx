@@ -2,9 +2,11 @@ import Link from "next/link";
 import { strategyLabel } from "@/lib/classifiers";
 import {
   getCurrentTournament,
+  hasStartedMatches,
   listTeams,
   listRegistrations,
 } from "@/lib/db/repository";
+import { TEAMS_STARTED_MESSAGE } from "@/lib/replaceTeams";
 import { GenerateTeamsButton } from "./_components/GenerateTeamsButton";
 import { CancelTeamsButton } from "./_components/CancelTeamsButton";
 import { PublishTimePicker } from "./_components/PublishTimePicker";
@@ -144,6 +146,9 @@ export default async function TeamsPage() {
   const numTeams = clampTeamCount(tournament.num_teams, tournament.num_groups);
   const activeCount = registrations.filter((r) => r.is_active).length;
   const canGenerate = activeCount >= numTeams;
+  // Rebuilding or removing teams would delete the scores with the schedule;
+  // the routes refuse too.
+  const started = await hasStartedMatches(tournament.id);
   // Confirmed players with no seat. Produced by the replacement flow: 退回候補
   // frees a seat, and the waitlisted player confirmed into it arrives with no
   // team of their own. Nothing else on the page would show them.
@@ -208,6 +213,11 @@ export default async function TeamsPage() {
                 registrations={registrations}
                 initialMembers={members ?? []}
                 strategy={tournament.grouping_strategy}
+                foreignCap={
+                  tournament.non_taiwanese_scope === "team"
+                    ? tournament.max_non_taiwanese
+                    : null
+                }
               />
             </section>
           )}
@@ -240,8 +250,14 @@ export default async function TeamsPage() {
           strategy={tournament.grouping_strategy}
           teamCount={numTeams}
           teamsPublicAt={tournament.teams_public_at}
+          disabled={!canGenerate || started}
         />
-        {!canGenerate && (
+        {started && (
+          <p className="text-xs text-muted-foreground text-center">
+            {TEAMS_STARTED_MESSAGE}
+          </p>
+        )}
+        {!started && !canGenerate && (
           <p className="text-xs text-amber-400 text-center">
             ⚠ 需 ≥ {numTeams} 位已確認球員才能分隊（目前 {activeCount}）
           </p>
@@ -250,6 +266,7 @@ export default async function TeamsPage() {
           <CancelTeamsButton
             tournamentId={tournament.id}
             teamCount={teams.length}
+            disabled={started}
           />
         )}
       </section>

@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { confirmBlockedByForeignQuota } from "@/lib/foreignQuota";
 import { getAdminSession } from "@/lib/auth/getSession";
 import { refuseInTeamMode } from "@/lib/auth/individualModeOnly";
 import { supabaseAdmin } from "@/lib/supabase/server";
@@ -32,7 +31,7 @@ export async function POST(
 
   const { data: reg, error: regErr } = await db
     .from("registrations")
-    .select("id, tournament_id, is_active, is_taiwanese")
+    .select("id, is_active")
     .eq("id", id)
     .maybeSingle();
   if (regErr) {
@@ -61,72 +60,36 @@ export async function POST(
     );
   }
 
-  const { data: tournament, error: tErr } = await db
-    .from("tournaments")
-    .select("max_active_participants, max_non_taiwanese, non_taiwanese_scope")
-    .eq("id", reg.tournament_id)
-    .maybeSingle();
-  if (tErr || !tournament) {
-    return NextResponse.json(
-      { error: "tournament lookup failed" },
-      { status: 400 },
-    );
+  // Count and write under one lock (RPC confirm_registration, migration
+  // 0007): two confirmations at once used to both see the last free seat.
+  // Foreign rule: only the tournament scope caps confirmation; a team-scope
+  // cap is enforced when teams are built, and "none" has no cap.
+  const { data, error: rpcErr } = await db.rpc("confirm_registration", {
+    p_registration_id: id,
+    p_admin_id: sess.adminId,
+  });
+  if (rpcErr) {
+    return NextResponse.json({ error: rpcErr.message }, { status: 400 });
   }
-
-  const [activeTotal, activeNonTw] = await Promise.all([
-    db
-      .from("registrations")
-      .select("id", { count: "exact", head: true })
-      .eq("tournament_id", reg.tournament_id)
-      .eq("is_active", true),
-    db
-      .from("registrations")
-      .select("id", { count: "exact", head: true })
-      .eq("tournament_id", reg.tournament_id)
-      .eq("is_active", true)
-      .eq("is_taiwanese", false),
-  ]);
-  const totalCount = activeTotal.count ?? 0;
-  const nonTwCount = activeNonTw.count ?? 0;
-
-  if (totalCount >= tournament.max_active_participants) {
-    return NextResponse.json(
-      {
-        reason: "roster_full",
-        message: `球員列表已滿 ${totalCount}/${tournament.max_active_participants}`,
-      },
-      { status: 400 },
-    );
+  const r = data as { status: string; count?: number; max?: number };
+  switch (r.status) {
+    case "ok":
+      return NextResponse.json({ ok: true });
+    case "already_active":
+      return NextResponse.json({ ok: true, noop: true });
+    case "not_found":
+      return NextResponse.json({ error: "registration not found" }, { status: 404 });
+    case "roster_full":
+      return NextResponse.json(
+        { reason: "roster_full", message: `球員列表已滿 ${r.count}/${r.max}` },
+        { status: 400 },
+      );
+    case "non_tw_quota_full":
+      return NextResponse.json(
+        { reason: "non_tw_quota_full", message: `非台灣配額已滿 ${r.count}/${r.max}` },
+        { status: 400 },
+      );
+    default:
+      return NextResponse.json({ error: `unexpected status ${r.status}` }, { status: 500 });
   }
-  // D8: only the tournament scope caps confirmation; a team-scope cap is
-  // enforced when teams are built, and "none" has no cap.
-  if (
-    confirmBlockedByForeignQuota(
-      tournament.non_taiwanese_scope,
-      tournament.max_non_taiwanese,
-      nonTwCount,
-      { isTaiwanese: reg.is_taiwanese },
-    )
-  ) {
-    return NextResponse.json(
-      {
-        reason: "non_tw_quota_full",
-        message: `非台灣配額已滿 ${nonTwCount}/${tournament.max_non_taiwanese}`,
-      },
-      { status: 400 },
-    );
-  }
-
-  const { error: updErr } = await db
-    .from("registrations")
-    .update({
-      is_active: true,
-      confirmed_by: sess.adminId,
-      confirmed_at: new Date().toISOString(),
-    })
-    .eq("id", id);
-  if (updErr) {
-    return NextResponse.json({ error: updErr.message }, { status: 400 });
-  }
-  return NextResponse.json({ ok: true });
 }

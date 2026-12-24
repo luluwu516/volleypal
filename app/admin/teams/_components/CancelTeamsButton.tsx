@@ -40,6 +40,7 @@ export function CancelTeamsButton({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           tournamentId,
+          expectedTeamCount: teamCount,
           ...(pinToUse ? { pin: pinToUse } : {}),
         }),
       });
@@ -85,7 +86,7 @@ export function CancelTeamsButton({
           <DialogHeader>
             <DialogTitle>取消分隊?</DialogTitle>
             <DialogDescription>
-              將刪除目前 {teamCount} 個隊伍和所有已建立的賽程,並需再次輸入 PIN 確認。報名名單會保留。
+              將刪除目前 {teamCount} 個隊伍,尚未開打的賽程也會一併清空,並需再次輸入 PIN 確認。報名名單會保留。
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -128,7 +129,7 @@ export function CancelTeamsButton({
               <DialogTitle>確認取消分隊</DialogTitle>
             </div>
             <DialogDescription>
-              目前有 {teamCount} 個隊伍。輸入你的 PIN 以確認清除所有隊伍與賽程。
+              目前有 {teamCount} 個隊伍。輸入你的 PIN 以確認清除所有隊伍與尚未開打的賽程。
             </DialogDescription>
             <Input
               type="password"
