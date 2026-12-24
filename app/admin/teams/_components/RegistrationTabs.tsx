@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/tabs";
 import { RosterList } from "./RosterList";
 import { WaitlistTable } from "./WaitlistTable";
+import { UnsignedList } from "./UnsignedList";
 import { useWaiverStore } from "./WaiverStore";
 
 /**
@@ -18,36 +19,37 @@ import { useWaiverStore } from "./WaiverStore";
  *   - waitlist → both forms in but admin hasn't confirmed payment yet
  *     (WaitlistTable with checkbox + confirm per row)
  *
- * Registrations that lack a waiver are hidden entirely — they need to
- * complete the paperwork before admin can act. The 未配對 waiver section
- * (rendered separately outside the tabs) handles the inverse case
- * (waiver-in-hand but no registration). Waiver status comes from the
- * `waivers` table via WaiverStore (D10).
+ * Registrations that lack a waiver can't be confirmed, so they aren't on the
+ * waitlist; they're listed collapsed under it (UnsignedList) for reminding
+ * and deleting duplicates. The 未配對 waiver section (outside the tabs)
+ * handles the inverse case (waiver-in-hand but no registration). Waiver
+ * status comes from the `waivers` table via WaiverStore (D10).
  */
 export function RegistrationTabs({
   registrations,
-  disabled = false,
 }: {
   registrations: Registration[];
-  disabled?: boolean;
 }) {
   const { signedAt } = useWaiverStore();
-  const { active, waitlist } = useMemo(() => {
+  const { active, waitlist, unsigned } = useMemo(() => {
     const active: Registration[] = [];
     const waitlist: Registration[] = [];
+    const unsigned: Registration[] = [];
     for (const r of registrations) {
       if (r.is_active) active.push(r);
       else if (signedAt(r.id)) waitlist.push(r);
-      // else: incomplete (missing waiver) — hidden from tabs by design.
+      else unsigned.push(r);
     }
-    // Waitlist ordered FIFO by whichever timestamp is EARLIER (registration
-    // created_at vs waiver signed_at). Rewards whoever finished the whole
-    // signup ceremony first.
+    // Waitlist ordered by when the paperwork was complete: the LATER of the
+    // registration and the waiver. Whoever finished both forms first comes
+    // first, so registering early and signing weeks later doesn't jump the
+    // queue (2026-12 decision).
     // Every waitlisted row has signed (filtered above), so signedAt is set.
     const key = (r: Registration) =>
-      Math.min(new Date(r.created_at).getTime(), new Date(signedAt(r.id)!).getTime());
+      Math.max(new Date(r.created_at).getTime(), new Date(signedAt(r.id)!).getTime());
     waitlist.sort((a, b) => key(a) - key(b));
-    return { active, waitlist };
+    unsigned.sort((a, b) => a.created_at.localeCompare(b.created_at));
+    return { active, waitlist, unsigned };
   }, [registrations, signedAt]);
 
   const [tab, setTab] = useState<"active" | "waitlist">(
@@ -67,10 +69,11 @@ export function RegistrationTabs({
         </TabsTrigger>
       </TabsList>
       <TabsContent value="active">
-        <RosterList registrations={active} disabled={disabled} />
+        <RosterList registrations={active} />
       </TabsContent>
       <TabsContent value="waitlist">
-        <WaitlistTable waitlist={waitlist} disabled={disabled} />
+        <WaitlistTable waitlist={waitlist} />
+        <UnsignedList registrations={unsigned} />
       </TabsContent>
     </Tabs>
   );
