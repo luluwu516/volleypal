@@ -104,6 +104,26 @@ export async function countActiveRegistrations(
 }
 
 /**
+ * Team counts for the admin home tile (team mode). One query that reads only
+ * `confirmed_at`, not whole team rows; a tournament has at most a few dozen
+ * teams, far below PostgREST's 1000-row cap.
+ */
+export async function countTeamsForReview(
+  tournamentId: string,
+): Promise<{ total: number; unconfirmed: number }> {
+  const { data, error } = await supabaseAdmin()
+    .from("teams")
+    .select("confirmed_at")
+    .eq("tournament_id", tournamentId);
+  if (error) throw error;
+  const rows = (data ?? []) as { confirmed_at: string | null }[];
+  return {
+    total: rows.length,
+    unconfirmed: rows.filter((r) => r.confirmed_at === null).length,
+  };
+}
+
+/**
  * Whether any registration or team exists, waitlisted and unconfirmed ones
  * included. Once one does, the registration mode is fixed (D6): the rows
  * already have the other mode's shape. Head counts only, no rows.

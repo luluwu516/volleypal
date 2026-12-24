@@ -1,7 +1,13 @@
 import Link from "next/link";
 import { Settings } from "lucide-react";
 import { requireAdminPage } from "@/lib/auth/getSession";
-import { getCurrentTournament, listMatches, listMatchSets } from "@/lib/db/repository";
+import {
+  countTeamsForReview,
+  getCurrentTournament,
+  listMatches,
+  listMatchSets,
+} from "@/lib/db/repository";
+import { teamReviewSubtitle } from "@/lib/adminHome";
 import { tiesToDecide } from "@/lib/ranking-helpers";
 import { tieOrdersOf } from "@/lib/tieOrders";
 import { strategyLabel } from "@/lib/classifiers";
@@ -18,6 +24,12 @@ export default async function AdminHome() {
   const sess = await requireAdminPage();
   const tournament = await getCurrentTournament().catch(() => null);
   const undecided = tournament ? await undecidedTies(tournament) : [];
+  const teamMode = tournament?.registration_mode === "team";
+  // Best-effort like undecidedTies(): a failed count only drops the numbers.
+  const teamCounts =
+    tournament && teamMode
+      ? await countTeamsForReview(tournament.id).catch(() => null)
+      : null;
 
   return (
     <div className="flex flex-col gap-5">
@@ -71,14 +83,29 @@ export default async function AdminHome() {
       )}
 
       <div className="grid grid-cols-2 gap-3">
+        {teamMode ? (
+          <AdminTile
+            href="/admin/teams"
+            title="隊伍審核"
+            subtitle={teamReviewSubtitle(teamCounts)}
+          />
+        ) : (
+          <AdminTile
+            href="/admin/teams"
+            title="分隊"
+            subtitle={
+              tournament
+                ? strategyLabel(tournament.grouping_strategy)
+                : "尚未設定"
+            }
+          />
+        )}
+        {/* No Google call here: reading the sheets on every home-page load
+            would be slow and use up the reconcile route's rate limit. */}
         <AdminTile
-          href="/admin/teams"
-          title="分隊"
-          subtitle={
-            tournament
-              ? strategyLabel(tournament.grouping_strategy)
-              : "尚未設定"
-          }
+          href="/admin/reconcile"
+          title="對帳與補件"
+          subtitle="漏單檢查、手動補件"
         />
         <AdminTile
           href="/admin/scheduler"
@@ -90,6 +117,7 @@ export default async function AdminHome() {
           href="/admin/announce"
           title="廣播"
           subtitle="緊急公告"
+          className="col-span-2"
         />
       </div>
 
@@ -115,9 +143,19 @@ function TournamentCardLink({ children }: { children: React.ReactNode }) {
   );
 }
 
-function AdminTile({ href, title, subtitle }: { href: string; title: string; subtitle: string }) {
+function AdminTile({
+  href,
+  title,
+  subtitle,
+  className,
+}: {
+  href: string;
+  title: string;
+  subtitle: string;
+  className?: string;
+}) {
   return (
-    <Link href={href}>
+    <Link href={href} className={className}>
       <Button variant="outline" className="w-full h-20 flex-col">
         <span>{title}</span>
         <span className="text-xs text-muted-foreground">{subtitle}</span>
