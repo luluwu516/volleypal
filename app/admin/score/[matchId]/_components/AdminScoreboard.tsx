@@ -22,6 +22,7 @@ import { matchWinner } from "@/lib/matchWinner";
 import { currentSet } from "@/lib/currentSet";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
 import { STALE_VIEW_MESSAGE } from "@/lib/staleView";
+import { FORFEIT_POINTS, forfeitRefusal } from "@/lib/forfeit";
 import { readMatchState, type MatchState } from "./readMatchState";
 
 interface Props {
@@ -29,6 +30,8 @@ interface Props {
   teams: Team[];
   initialSets: MatchSet[];
   groupTimeLimitMin?: number | null;
+  /** Referee mode (a player holds the phone): no forfeit button. */
+  locked: boolean;
 }
 
 const MAX_SETS = 3;
@@ -54,6 +57,7 @@ export function AdminScoreboard({
   teams,
   initialSets,
   groupTimeLimitMin,
+  locked,
 }: Props) {
   const router = useRouter();
   const [sets, setSets] = useState<MatchSet[]>(
@@ -210,6 +214,17 @@ export function AdminScoreboard({
     });
   }
 
+  // A no-show: the other side wins 25:0, 25:0 in one server step. The
+  // result is re-read rather than guessed, like after a failed write.
+  function forfeit(side: "a" | "b") {
+    act(null, async () => {
+      await post("forfeit", { forfeitSide: side });
+      applyState(await readMatchState(match.id));
+      toast.success(`已記錄 ${side === "a" ? a : b} 棄權`);
+      router.refresh();
+    });
+  }
+
   function setServing(side: "a" | "b" | null) {
     const teamId = side === "a" ? match.team_a_id : side === "b" ? match.team_b_id : null;
     act(
@@ -247,6 +262,9 @@ export function AdminScoreboard({
   // Scoring/starting these leaves orphan match_sets and a serve pointer
   // that can't resolve, so gate all controls behind an explicit banner.
   const unresolvedTeams = !match.team_a_id || !match.team_b_id;
+  const canForfeit =
+    !locked &&
+    forfeitRefusal({ status, teamAId: match.team_a_id, teamBId: match.team_b_id, sets }) === null;
 
   return (
     <div className="flex flex-col gap-4">
@@ -434,6 +452,9 @@ export function AdminScoreboard({
             重新開放 (修正)
           </Button>
         )}
+        {canForfeit && (
+          <ForfeitButton className="col-span-2" a={a} b={b} pending={pending} onConfirm={forfeit} />
+        )}
       </div>
     </div>
   );
@@ -502,6 +523,83 @@ function FinishMatchButton({
             disabled={pending}
           >
             確認結束
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// Only offered before any point is scored (lib/forfeit.ts). Pick the team
+// that didn't show, then confirm; no PIN, 「重新開放」 takes it back.
+function ForfeitButton({
+  a,
+  b,
+  className,
+  pending,
+  onConfirm,
+}: {
+  a: string;
+  b: string;
+  className?: string;
+  pending: boolean;
+  onConfirm: (side: "a" | "b") => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [side, setSide] = useState<"a" | "b" | null>(null);
+  const name = side === "a" ? a : side === "b" ? b : null;
+  const other = side === "a" ? b : a;
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        if (!o) setSide(null);
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button variant="ghost" size="sm" disabled={pending} className={className}>
+          隊伍沒到：記錄棄權
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>記錄棄權</DialogTitle>
+          <DialogDescription>
+            {name ? (
+              <>
+                <span className="font-semibold text-foreground">{name}</span> 棄權，記為 0:2（每局 0:
+                {FORFEIT_POINTS}），<span className="font-semibold text-foreground">{other}</span>{" "}
+                勝。比賽會直接結束，要改回來請按「重新開放」。
+              </>
+            ) : (
+              "哪一隊棄權？"
+            )}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid grid-cols-2 gap-2">
+          <Button variant={side === "a" ? "default" : "outline"} onClick={() => setSide("a")}>
+            {a}
+          </Button>
+          <Button variant={side === "b" ? "default" : "outline"} onClick={() => setSide("b")}>
+            {b}
+          </Button>
+        </div>
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => setOpen(false)}>
+            取消
+          </Button>
+          <Button
+            variant="destructive"
+            disabled={pending || !side}
+            onClick={() => {
+              if (!side) return;
+              setOpen(false);
+              setSide(null);
+              onConfirm(side);
+            }}
+          >
+            確認棄權
           </Button>
         </DialogFooter>
       </DialogContent>
