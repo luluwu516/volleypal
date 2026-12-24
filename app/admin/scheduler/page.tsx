@@ -82,9 +82,6 @@ export default async function SchedulerPage() {
       <TieDecisions
         ties={ties}
         teamNames={Object.fromEntries(teams.map((t) => [t.id, t.name]))}
-        // TieDecisions is reviewed separately; requireAdminPage() already
-        // keeps locked (referee mode) sessions off this page.
-        disabled={false}
       />
       <GenerateScheduleForm
         tournamentId={tournament.id}
