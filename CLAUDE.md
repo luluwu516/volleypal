@@ -561,7 +561,7 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 - 不做「最後收到時間」心跳警告：trigger 完全停擺時它分辨不出原因，而對帳已經能直接回答「誰漏掉了」。
 
 **D9 已實作**：
-- 頁面在 `/admin/reconcile`（「對帳與補件」，從 `/admin/teams` 上方進入）。試算表在賽事設定的「規則與表單連結」填，可以貼整個網址，PATCH route 會取出 ID（[extractSheetId()](lib/google/sheets.ts)）
+- 頁面在 `/admin/reconcile`（「對帳與補件」，從後台首頁的「對帳與補件」磚塊或 `/admin/teams` 上方進入。首頁磚塊不呼叫 Google，只是連結）。試算表在賽事設定的「規則與表單連結」填，可以貼整個網址，PATCH route 會取出 ID（[extractSheetId()](lib/google/sheets.ts)）
 - **哪幾份試算表**（2026-12 決定）：`registration_sheet_id` 和 `waiver_sheet_id`。隊伍模式的隊伍報名表**沿用 `registration_sheet_id`**（一個部署只會是一種報名方式），沒有新增欄位
 - **讀取**（[lib/google/](lib/google/)）：不用 googleapis 套件，用 Node 的 crypto 簽 RS256 JWT 換 token，只要求 `spreadsheets.readonly`。回應分頁用「第一欄標題是 時間戳記 / Timestamp」找，不看分頁名稱。答案讀顯示值（和 Apps Script 的 namedValues 一樣），時間戳記讀序號（serial number），再用試算表本身的時區換成 UTC。讀取失敗時分成：沒設定金鑰、金鑰無效、沒分享（訊息裡附上要分享的 service account email）、ID 錯誤、Sheets API 沒啟用、找不到回應分頁、網路錯誤，每一種都說明怎麼修
 - **比對**（[lib/reconcile.ts](lib/reconcile.ts)，2026-12 決定）：回應試算表**沒有 Google 的回應 ID**，所以用時間戳記比對：Sheet 的時間戳記和 `submitted_at`（Apps Script 送的 Google 時間戳記）相差 2 秒內；同一秒有好幾筆時 email 相同的優先，再來是時間最近的。補入過的列用 row key 精確比對（見下面）。結果分成：對上、**Sheet 有、系統沒有**（trigger 沒送到）、**收到了但還沒處理好**（`needs_review`，或停在 `received` 超過 5 分鐘的「處理中斷」，連到待處理清單）、系統多的（手動補件、Apps Script 的測試送出，只顯示數量）。**已忽略的不算問題**（主辦已經決定了），只顯示筆數（2026-12 決定）；卡片的琥珀色只看漏單和還沒處理好的。兩邊的總筆數都顯示。時間戳記換算的已知限制：夏令時間結束那晚 01:00–02:00 重複的一小時一律當成夏令時間，那一小時內的送出可能同時出現在漏單和系統多的（決定不修，見 `serialToIso()` 的註解）
