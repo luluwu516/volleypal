@@ -22,6 +22,11 @@ function fmt(ms: number): string {
  * Match timer: countdown for group-stage matches, elapsed-time for others.
  * Updates every second client-side.
  */
+// The three spans that depend on the clock carry suppressHydrationWarning:
+// the server and the browser each read their own "now", so the seconds (and,
+// near a threshold, the colour or 時間到) differ when the page hydrates —
+// React error #418. The browser keeps the server's text for at most a second,
+// until the interval below ticks.
 export function MatchTimer({ startedAt, status, timeLimitMin }: Props) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -53,7 +58,7 @@ export function MatchTimer({ startedAt, status, timeLimitMin }: Props) {
   // No time cap → show elapsed
   if (!timeLimitMin) {
     return (
-      <span className="tabular-nums text-xs text-muted-foreground">
+      <span className="tabular-nums text-xs text-muted-foreground" suppressHydrationWarning>
         {status === "finished" ? "已結束" : "⏱ "}
         {status !== "finished" && fmt(elapsedMs)}
       </span>
@@ -68,7 +73,7 @@ export function MatchTimer({ startedAt, status, timeLimitMin }: Props) {
   }
   if (remainingMs <= 0) {
     return (
-      <span className="text-xs font-semibold text-red-400 tabular-nums">
+      <span className="text-xs font-semibold text-red-400 tabular-nums" suppressHydrationWarning>
         ⏰ 時間到
       </span>
     );
@@ -81,7 +86,7 @@ export function MatchTimer({ startedAt, status, timeLimitMin }: Props) {
         ? "text-amber-400"
         : "text-muted-foreground";
   return (
-    <span className={`tabular-nums text-xs ${cls}`}>
+    <span className={`tabular-nums text-xs ${cls}`} suppressHydrationWarning>
       ⏱ 剩 {fmt(remainingMs)}
     </span>
   );
