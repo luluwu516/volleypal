@@ -20,7 +20,8 @@
  *   3. File → Project properties → Script properties, add:
  *        SUPABASE_WEBHOOK_URL = https://<your-app>.vercel.app/api/form-webhook
  *        SHARED_SECRET        = (same as FORM_WEBHOOK_SHARED_SECRET in Vercel)
- *        TOURNAMENT_ID        = <uuid of the current tournament>
+ *        TOURNAMENT_ID        = (optional, logged only; the server always
+ *                               uses its own tournament)
  *   4. Save the project.
  *   5. Select function: installTrigger → Run
  *      (approve permission prompt the first time)
@@ -35,7 +36,7 @@
 
 function installTrigger() {
   var props = PropertiesService.getScriptProperties();
-  var required = ['SUPABASE_WEBHOOK_URL', 'SHARED_SECRET', 'TOURNAMENT_ID'];
+  var required = ['SUPABASE_WEBHOOK_URL', 'SHARED_SECRET'];
   for (var i = 0; i < required.length; i++) {
     if (!props.getProperty(required[i])) {
       throw new Error(
@@ -88,7 +89,7 @@ function onFormSubmit(e) {
   var url = props.getProperty('SUPABASE_WEBHOOK_URL');
   var secret = props.getProperty('SHARED_SECRET');
   var tournamentId = props.getProperty('TOURNAMENT_ID');
-  if (!url || !secret || !tournamentId) {
+  if (!url || !secret) {
     throw new Error('Missing script properties');
   }
 

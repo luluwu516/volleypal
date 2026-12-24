@@ -35,12 +35,12 @@ Google 表單每收到一筆回應，就由 Apps Script 的 `onFormSubmit` trigg
 ```
 SUPABASE_WEBHOOK_URL = https://<網站網址>/api/form-webhook
 SHARED_SECRET        = <和 Vercel 環境變數 FORM_WEBHOOK_SHARED_SECRET 相同的值>
-TOURNAMENT_ID        = <賽事 id，見下方說明>
+TOURNAMENT_ID        = （選填，見下方說明）
 ```
 
 - `SHARED_SECRET` 必須和 Vercel 的 `FORM_WEBHOOK_SHARED_SECRET` **完全相同**，否則 webhook 會拒絕。
 - 報名表和 waiver 表用**同一個網址和同一個密鑰**，伺服器靠 `form_type` 分辨。
-- `TOURNAMENT_ID`：伺服器**不使用**這個值，一律使用目前這一屆的賽事。`attachFormWebhook.gs` 和兩個 waiver 腳本仍要求它有值，可以填 Supabase `tournaments` 表那一筆的 `id`。填錯不會影響進件，只會在伺服器記錄留下一行警告。`createForm.gs` 和 `createCaptainTeamForm.gs` 不需要這個屬性，沒設定也能正常進件。
+- `TOURNAMENT_ID`：選填，所有腳本都不需要。伺服器**不使用**這個值，一律使用目前這一屆的賽事。要填的話填 Supabase `tournaments` 表那一筆的 `id`；填錯不會影響進件，只會在伺服器記錄留下一行警告。
 
 ## 進件失敗時的通知信
 

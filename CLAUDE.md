@@ -45,7 +45,7 @@ CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）在 push / PR 到 `m
 - **webhook secret 在上線時換過**，2026 南加的兩份表單已設成不接受回覆。南加舊的 Apps Script 會收到 401；南加 2027 年接表單時要用新的 secret
 - **Supabase 免費專案低活動 7 天會暫停**：[vercel.json](vercel.json) 的 Vercel Cron 每天 17:00 UTC 打一次 `/api/health`（會查資料庫），讓專案保持活躍。暫停後能恢復多久，Supabase 文件說法不一（90 天或 1 年），所以不要依賴手動恢復。到 Vercel → Settings → Cron Jobs 看執行紀錄
 - **Service worker**（[public/sw.js](public/sw.js)）：目前 cache 名稱是 `volleypal-v9`。上線時是 v8；v9 起**後台頁面（`/admin/*`）不寫入快取**，離線時直接顯示 offline.html。理由：後台頁面有報名者的 email 和電話，存在快取裡的話，離線時任何拿到手機的人（例如拿著鎖定手機的球員、登出之後）都能打開，繞過伺服器的登入和鎖定檢查。改名成 v9 是為了讓已安裝的手機刪掉 v8 已經存下來的後台頁面。新 worker 沒有 `skipWaiting()`，要等手機關掉所有 VolleyPal 分頁、重新打開才會換上。之後的發版如果需要讓手機丟掉舊快取，就再加 1
-- **沒有 tournament 時**：首頁顯示「賽事資料準備中」，其他頁面顯示各自的空狀態。全新資料庫的第一筆：`insert into tournaments (name, year) values ('VolleyPal', 2027) returning id;`（其他欄位都有預設值，設定頁再改），回傳的 id 就是 Apps Script 的 `TOURNAMENT_ID`（伺服器不使用，隊伍報名表的腳本也不需要）。第一位 admin 用 `scripts/hash-pin.mjs`
+- **沒有 tournament 時**：首頁顯示「賽事資料準備中」，其他頁面顯示各自的空狀態。全新資料庫的第一筆：`insert into tournaments (name, year) values ('VolleyPal', 2027) returning id;`（其他欄位都有預設值，設定頁再改），回傳的 id 可以填進 Apps Script 的 `TOURNAMENT_ID`（選填，伺服器不使用，所有腳本都不需要）。第一位 admin 用 `scripts/hash-pin.mjs`
 - **上線時還沒做完的**（2026-12-22）：北加的設定（設定頁）、Google service account（對帳用）、北加的報名表和 waiver 表接上 webhook（要用專案的隊伍報名表還是主辦方自己的表單，還在和主辦方討論）、主辦方的 admin 帳號
 
 ---
@@ -242,8 +242,12 @@ SQL
 
 **2. 套用 schema**
 
+依編號順序套用**全部** migration（只跑 `0001` 會少了之後的 RPC 和權限設定）：
+
 ```bash
-docker exec -i vp-pg psql -U postgres -v ON_ERROR_STOP=1 < supabase/migrations/0001_init.sql
+for f in supabase/migrations/*.sql; do
+  docker exec -i vp-pg psql -U postgres -v ON_ERROR_STOP=1 < "$f" || break
+done
 ```
 
 **3. PostgREST**
