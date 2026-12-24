@@ -129,14 +129,24 @@ export interface PlacementBand {
   /** The unplayed tier, or null for the ranks below bronze. */
   tier: Tier | null;
   places: [number, number];
-  /** Teams with their places; null until the group stage is over. */
+  /** Teams with their places; null until the group stage is over, and while
+   *  an undecided in-group tie touches the band's ranks. */
   rows: GroupRecordPlace[] | null;
+  /** Rows are held back for an undecided in-group tie, not for matches. */
+  waitingForTie: boolean;
 }
 
 /**
  * Places decided by group record (D12, D19): every tier that isn't played,
  * then the ranks below bronze. Listed only once every group match is
  * finished or canceled — mid-stage standings would announce wrong places.
+ *
+ * Also held back while a group has an undecided tie (D24 step 6) on any of
+ * the band's ranks: until the organizer decides, that group's order there is
+ * a placeholder (team id), so the band would announce a team that may turn
+ * out to be the group's winner. Its cross-group ties aren't asked about yet
+ * either (tiesToDecide reads these rows); they appear once the group's is
+ * decided.
  */
 export function placementBands(
   matches: Match[],
@@ -159,11 +169,19 @@ export function placementBands(
       byGroup[g] = standingsForGroup(matches, sets, g, ids, opts);
     }
   }
-  return bands.map((b) => ({
-    tier: b.tier,
-    places: b.places,
-    rows: done ? placementsByGroupRecord(byGroup, b.ranks, b.places[0], opts) : null,
-  }));
+  return bands.map((b) => {
+    const waitingForTie =
+      done &&
+      Object.values(byGroup).some((rows) =>
+        rows.slice(b.ranks[0] - 1, b.ranks[1]).some((r) => r.tie && !r.tie.decided),
+      );
+    return {
+      tier: b.tier,
+      places: b.places,
+      rows: done && !waitingForTie ? placementsByGroupRecord(byGroup, b.ranks, b.places[0], opts) : null,
+      waitingForTie,
+    };
+  });
 }
 
 export interface Placement {
