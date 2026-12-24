@@ -10,42 +10,83 @@ interface Props {
 }
 
 interface CellResult {
+  id: string;
   setsForRow: number;
   setsForCol: number;
-  pending: boolean;
-  finished: boolean;
-  canceled: boolean;
+  status: Match["status"];
+  /** Finished and the row team is the recorded winner. */
+  rowWon: boolean;
   scheduledAt: string | null;
 }
 
-function findCell(
+/**
+ * Every match between the two teams, earliest first: a double round robin
+ * has two. The winner is the recorded one, not the set count: a
+ * time-limited group match can end 1:1 and be won on points.
+ */
+export function findCells(
   matches: Match[],
   setsByMatch: Map<string, MatchSet[]>,
   rowTeamId: string,
   colTeamId: string,
-): CellResult | null {
-  const m = matches.find(
-    (m) =>
-      (m.team_a_id === rowTeamId && m.team_b_id === colTeamId) ||
-      (m.team_a_id === colTeamId && m.team_b_id === rowTeamId),
-  );
-  if (!m) return null;
-  const matchSets = setsByMatch.get(m.id) ?? [];
-  let setsForA = 0;
-  let setsForB = 0;
-  for (const s of matchSets) {
-    if (s.score_a > s.score_b) setsForA++;
-    else if (s.score_b > s.score_a) setsForB++;
+): CellResult[] {
+  return matches
+    .filter(
+      (m) =>
+        (m.team_a_id === rowTeamId && m.team_b_id === colTeamId) ||
+        (m.team_a_id === colTeamId && m.team_b_id === rowTeamId),
+    )
+    .sort((x, y) => (x.scheduled_at ?? "").localeCompare(y.scheduled_at ?? ""))
+    .map((m) => {
+      let setsForA = 0;
+      let setsForB = 0;
+      for (const s of setsByMatch.get(m.id) ?? []) {
+        if (s.score_a > s.score_b) setsForA++;
+        else if (s.score_b > s.score_a) setsForB++;
+      }
+      const rowIsA = m.team_a_id === rowTeamId;
+      return {
+        id: m.id,
+        setsForRow: rowIsA ? setsForA : setsForB,
+        setsForCol: rowIsA ? setsForB : setsForA,
+        status: m.status,
+        rowWon: m.status === "finished" && m.winner_team_id === rowTeamId,
+        scheduledAt: m.scheduled_at,
+      };
+    });
+}
+
+/** One match inside a cell. */
+function CellLine({ cell }: { cell: CellResult }) {
+  const time = cell.scheduledAt ? fmtTime(cell.scheduledAt) : null;
+  if (cell.status === "canceled") {
+    return (
+      <div>
+        <div className="text-red-300/70 line-through">—</div>
+        <div className="text-[9px] text-red-300/70">已取消</div>
+      </div>
+    );
   }
-  const rowIsA = m.team_a_id === rowTeamId;
-  return {
-    setsForRow: rowIsA ? setsForA : setsForB,
-    setsForCol: rowIsA ? setsForB : setsForA,
-    pending: m.status === "pending",
-    finished: m.status === "finished",
-    canceled: m.status === "canceled",
-    scheduledAt: m.scheduled_at,
-  };
+  return (
+    <div>
+      {cell.status === "pending" ? (
+        <div className="text-muted-foreground">—</div>
+      ) : (
+        <div
+          className={
+            cell.status === "finished"
+              ? cell.rowWon
+                ? "text-amber-300 font-semibold"
+                : "text-muted-foreground"
+              : "text-brand-soft"
+          }
+        >
+          {cell.setsForRow}-{cell.setsForCol}
+        </div>
+      )}
+      {time && <div className="text-[9px] text-muted-foreground/60">{time}</div>}
+    </div>
+  );
 }
 
 export function RoundRobinMatrix({
@@ -108,8 +149,8 @@ export function RoundRobinMatrix({
                     </td>
                   );
                 }
-                const cell = findCell(matches, setsByMatch, rowId, colId);
-                if (!cell) {
+                const cells = findCells(matches, setsByMatch, rowId, colId);
+                if (cells.length === 0) {
                   return (
                     <td
                       key={colId}
@@ -119,57 +160,16 @@ export function RoundRobinMatrix({
                     </td>
                   );
                 }
-                const time = cell.scheduledAt
-                  ? fmtTime(cell.scheduledAt)
-                  : null;
-                if (cell.canceled) {
-                  return (
-                    <td
-                      key={colId}
-                      className="text-center px-1 py-1.5 tabular-nums"
-                    >
-                      <div className="text-red-300/70 line-through">—</div>
-                      <div className="text-[9px] text-red-300/70">已取消</div>
-                    </td>
-                  );
-                }
-                if (cell.pending) {
-                  return (
-                    <td
-                      key={colId}
-                      className="text-center px-1 py-1.5 tabular-nums"
-                    >
-                      <div className="text-muted-foreground">—</div>
-                      {time && (
-                        <div className="text-[9px] text-muted-foreground/60">
-                          {time}
-                        </div>
-                      )}
-                    </td>
-                  );
-                }
-                const won = cell.setsForRow > cell.setsForCol;
                 return (
                   <td
                     key={colId}
                     className="text-center px-1 py-1.5 tabular-nums"
                   >
-                    <div
-                      className={
-                        cell.finished
-                          ? won
-                            ? "text-amber-300 font-semibold"
-                            : "text-muted-foreground"
-                          : "text-brand-soft"
-                      }
-                    >
-                      {cell.setsForRow}-{cell.setsForCol}
+                    <div className="flex flex-col gap-1">
+                      {cells.map((c) => (
+                        <CellLine key={c.id} cell={c} />
+                      ))}
                     </div>
-                    {time && (
-                      <div className="text-[9px] text-muted-foreground/60">
-                        {time}
-                      </div>
-                    )}
                   </td>
                 );
               })}

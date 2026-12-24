@@ -3,8 +3,9 @@
  *
  *   1. Wins.
  *   2. Exactly two teams on the same wins: their match(es) with each other.
- *   3. Three or more: only the matches among them — set ratio, then point
- *      ratio. Of those still level, exactly two left → their own match.
+ *   3. Three or more: only the matches among them — wins, then set ratio,
+ *      then point ratio. Of those still level, exactly two left → their own
+ *      match; three or more → on to 4.
  *   4. Set ratio (sets won ÷ sets lost), all matches.
  *   5. Point ratio (points won ÷ points lost), all matches.
  *   6. Still level: the organizer decides on site (draw, playoff, rock-paper-
@@ -15,11 +16,18 @@
  * that). A zero denominator is infinite — v1 counted it as the numerator, so
  * 4:0 in sets ranked below 5:1.
  *
+ * Wins among them come first in step 3 because a time-limited group match can
+ * be won 1:1 on points: a team that beat both others 1:1 has a mini-table set
+ * ratio of 1, below a team it beat that won its other match 2:0. In a
+ * best-of-three without time limits the wins among them already decide the
+ * set ratio, so the order is the same as ratios alone.
+ *
  * Across groups (placement bands by group record) the teams never met, so 2
  * and 3 are skipped: wins, set ratio, point ratio, organizer.
  *
- * Only finished matches count (canceled ones don't); a forfeit is recorded
- * as 0:2 and counts as recorded. A time-limited group match can stop mid-set:
+ * Only finished matches count (canceled ones don't). A forfeit is recorded
+ * on the scoreboard as 25:0, 25:0 (record_forfeit(), migration 0005), so it
+ * is an ordinary 2:0 here. A time-limited group match can stop mid-set:
  * the leader wins, and the partial set counts toward sets and points as it
  * stood.
  *
@@ -33,8 +41,6 @@ export interface MatchResult {
   teamBId: string;
   /** Per-set scores; e.g. [{a:25,b:23},{a:22,b:25},{a:15,b:10}] */
   sets: Array<{ scoreA: number; scoreB: number }>;
-  /** If true, the LOSER (the team not in winnerTeamId) forfeited. */
-  forfeit?: boolean;
   winnerTeamId: string;
 }
 
@@ -53,7 +59,6 @@ export interface StandingRow {
   matchesPlayed: number;
   wins: number;
   losses: number;
-  forfeitLosses: number;
   setsWon: number;
   setsLost: number;
   pointsWon: number;
@@ -81,7 +86,6 @@ export function emptyRow(teamId: string): StandingRow {
     matchesPlayed: 0,
     wins: 0,
     losses: 0,
-    forfeitLosses: 0,
     setsWon: 0,
     setsLost: 0,
     pointsWon: 0,
@@ -115,12 +119,8 @@ function applyResult(row: StandingRow, side: "A" | "B", result: MatchResult) {
   row.setsLost += side === "A" ? setsB : setsA;
   row.pointsWon += side === "A" ? pointsA : pointsB;
   row.pointsLost += side === "A" ? pointsB : pointsA;
-  if (result.winnerTeamId === mine) {
-    row.wins += 1;
-  } else {
-    row.losses += 1;
-    if (result.forfeit) row.forfeitLosses += 1;
-  }
+  if (result.winnerTeamId === mine) row.wins += 1;
+  else row.losses += 1;
 }
 
 function tally(teamIds: readonly string[], results: readonly MatchResult[]): Map<string, StandingRow> {
@@ -205,12 +205,17 @@ function rankRows(
     return xw > yw ? [x, y] : [y, x];
   };
 
-  // Step 3: three or more — a table of only their matches with each other.
+  // Step 3: three or more — a table of only their matches with each other:
+  // wins among them, then set ratio, then point ratio.
   const mini = (level: StandingRow[]) => {
     const ids = new Set(level.map((r) => r.teamId));
     const among = results.filter((r) => ids.has(r.teamAId) && ids.has(r.teamBId));
     const table = tally([...ids], among);
-    const cmp = (a: StandingRow, b: StandingRow) => byRatios(table.get(a.teamId)!, table.get(b.teamId)!);
+    const cmp = (a: StandingRow, b: StandingRow) => {
+      const ta = table.get(a.teamId)!;
+      const tb = table.get(b.teamId)!;
+      return desc(ta.wins, tb.wins) || byRatios(ta, tb);
+    };
     return by(level, cmp, (still) => (still.length === 2 ? pair(still) : overall(still)));
   };
 

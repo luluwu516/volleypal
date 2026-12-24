@@ -219,4 +219,38 @@ describe("tiesToDecide: what the organizer is asked about", () => {
     const band = placementBands(matches, sets, { tieOrders: [["b3", "a3"]] })[0];
     expect(band.rows!.map((r) => [r.place, r.teamId, r.tie?.decided])).toEqual([[5, "b3", true], [6, "a3", true]]);
   });
+
+  // 2 × 3, silver not played. Group A is a three-way cycle with identical
+  // scores (undecided until the organizer orders it); group B has no ties.
+  const CYCLE_2x3: Game[] = [
+    ["A", "a1", "a2", W], ["A", "a2", "a3", W], ["A", "a3", "a1", W],
+    ["B", "b1", "b2", W], ["B", "b1", "b3", W], ["B", "b2", "b3", W],
+  ];
+  const GOLD_ONLY: Partial<Match>[] = [
+    { tier: "gold", round: "semifinal", slot: 1 },
+    { tier: "gold", round: "semifinal", slot: 2 },
+    { tier: "gold", round: "final", slot: 1 },
+    { tier: "gold", round: "third_place", slot: 1 },
+  ];
+
+  it("an undecided in-group tie on the band's ranks holds the band back", () => {
+    const { matches, sets } = build(CYCLE_2x3, GOLD_ONLY);
+    // Without the hold, A's #3 would be a3 — only because its id sorts last.
+    const [band] = placementBands(matches, sets);
+    expect(band).toMatchObject({ places: [5, 6], rows: null, waitingForTie: true });
+    expect(tiesToDecide(matches, sets, [])).toEqual([
+      { label: "A 組第 1-3 名", teamIds: ["a1", "a2", "a3"], decided: false },
+    ]);
+  });
+
+  it("once the group's tie is decided, the band lists that group's real #3", () => {
+    const { matches, sets } = build(CYCLE_2x3, GOLD_ONLY);
+    const [band] = placementBands(matches, sets, { tieOrders: [["a3", "a1", "a2"]] });
+    expect(band.waitingForTie).toBe(false);
+    // a2 is A's #3 now (1 win, ahead of b3's 0), not the placeholder a3.
+    expect(band.rows!.map((r) => [r.place, r.teamId, r.group, r.rank])).toEqual([
+      [5, "a2", "A", 3],
+      [6, "b3", "B", 3],
+    ]);
+  });
 });

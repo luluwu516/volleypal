@@ -15,11 +15,9 @@ import { Button } from "@/components/ui/button";
 export function TieDecisions({
   ties,
   teamNames,
-  disabled,
 }: {
   ties: TieToDecide[];
   teamNames: Record<string, string>;
-  disabled: boolean;
 }) {
   if (ties.length === 0) return null;
   const sorted = [...ties].sort((a, b) => Number(a.decided) - Number(b.decided));
@@ -28,21 +26,13 @@ export function TieDecisions({
       <h2 className="text-sm font-semibold">預賽同分</h2>
       {sorted.map((t) => (
         // Remount when the server's order changes, so local edits reset.
-        <TieCard key={t.teamIds.join(",") + String(t.decided)} tie={t} teamNames={teamNames} disabled={disabled} />
+        <TieCard key={t.teamIds.join(",") + String(t.decided)} tie={t} teamNames={teamNames} />
       ))}
     </section>
   );
 }
 
-function TieCard({
-  tie,
-  teamNames,
-  disabled,
-}: {
-  tie: TieToDecide;
-  teamNames: Record<string, string>;
-  disabled: boolean;
-}) {
+function TieCard({ tie, teamNames }: { tie: TieToDecide; teamNames: Record<string, string> }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
   const [order, setOrder] = useState(tie.teamIds);
@@ -61,7 +51,9 @@ function TieCard({
       const res = await fetch("/api/admin/tie-order", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ teamIds: order }),
+        // What this card was loaded with, so a save another organizer made
+        // since is refused (409) instead of overwritten.
+        body: JSON.stringify({ teamIds: order, expected: { decided: tie.decided, teamIds: tie.teamIds } }),
       });
       const json = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(json.error ?? `HTTP ${res.status}`);
@@ -69,6 +61,7 @@ function TieCard({
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
+      // Also after a 409: the card remounts with the current order.
       setBusy(false);
       startTransition(() => router.refresh());
     }
@@ -103,7 +96,7 @@ function TieCard({
               className="size-7"
               aria-label="往上"
               onClick={() => move(i, -1)}
-              disabled={disabled || busy || i === 0}
+              disabled={busy || i === 0}
             >
               <ArrowUp className="size-4" />
             </Button>
@@ -113,7 +106,7 @@ function TieCard({
               className="size-7"
               aria-label="往下"
               onClick={() => move(i, 1)}
-              disabled={disabled || busy || i === order.length - 1}
+              disabled={busy || i === order.length - 1}
             >
               <ArrowDown className="size-4" />
             </Button>
@@ -124,7 +117,7 @@ function TieCard({
         <p className="text-[11px] text-muted-foreground">
           {tie.decided ? "改順序不會更動已填入淘汰賽的隊伍，要到下面的賽程手動修改。" : ""}
         </p>
-        <Button size="sm" onClick={save} disabled={disabled || busy || (tie.decided && !changed)}>
+        <Button size="sm" onClick={save} disabled={busy || (tie.decided && !changed)}>
           {tie.decided ? "更新順序" : "儲存這個順序"}
         </Button>
       </div>

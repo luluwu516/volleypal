@@ -157,7 +157,7 @@ public/sw.js, manifest.webmanifest, offline.html   PWA
 
 - **`proxy.ts`**：每個 request 產生 CSP nonce（`strict-dynamic`）；`connect-src` 允許 `https://*.supabase.co` 和 `NEXT_PUBLIC_SUPABASE_URL` 的網域（計分頁直接用 anon key 讀比分；正式環境兩者相同，本機測試環境才需要後者）；沒有 `volleypal_admin` cookie 的 `/admin/*` 直接導去登入。這裡只檢查 cookie 是否存在，真正的驗證在 Node runtime。
 - **後台 API 都要經過** [lib/auth/getSession.ts](lib/auth/getSession.ts) 的 `getAdminSession()`（它也負責 D18 的「停用立即失效」）：
-  - **既有的 route** 都直接呼叫 `getAdminSession()`，自己檢查：沒有 `adminId` 回 401；一般後台寫入在 `sess.locked`（裁判模式）時回 403；計分 route（`app/api/match/[matchId]/**` 的 score / serving / status）在鎖定時照常可用。這幾個 route 還留著「鎖定到某一場（`sess.lockedMatchId`）時，其他場回 403」的檢查，但**目前沒有任何畫面會設定 `lockedMatchId`**（唯一的鎖定按鈕在 `/admin`，不帶場次），所以實際上鎖定不限場次
+  - **既有的 route** 都直接呼叫 `getAdminSession()`，自己檢查：沒有 `adminId` 回 401；一般後台寫入在 `sess.locked`（裁判模式）時回 403；計分 route（`app/api/match/[matchId]/**` 的 score / serving / status）在鎖定時照常可用（棄權 `forfeit` 例外，鎖定時回 403，見〈計分〉）。這幾個 route 還留著「鎖定到某一場（`sess.lockedMatchId`）時，其他場回 403」的檢查，但**目前沒有任何畫面會設定 `lockedMatchId`**（唯一的鎖定按鈕在 `/admin`，不帶場次），所以實際上鎖定不限場次
   - 同一個檔案裡的 `requireUnlockedAdmin()`（一般寫入）、`requireAdminSession()`（只要登入）把上面的檢查包成函式，失敗時**拋出** `Response`（401 / 403）。Route handler 不會自動處理拋出的 `Response`，所以新 route 使用時要接住並回傳它：`try { sess = await requireUnlockedAdmin(); } catch (e) { if (e instanceof Response) return e; throw e; }`。[lib/auth/guard.ts](lib/auth/guard.ts) 的 `unlockedAdminOr()` 把這段包好了，回傳 `{ sess }` 或要回傳的 `{ response }`（D9 的 route 用它；隊伍審核的 route 是直接寫 try/catch）
 - **PIN 二次確認**（`PinConfirmDialog` + 後端再驗 PIN + rate limit）用在不可逆或影響大的操作：重新分隊（已有隊伍時）、重新產生賽程（已有賽程、但還沒有比賽開打時）、刪除未配對 waiver、匯入備份，以及 v2 的隊伍報名「以新名單取代」（會刪除被移除隊員的報名）和「刪除隊伍」（會刪除全隊的報名）。新增這類操作時沿用同樣模式。**可以復原的操作不需要 PIN。**
 - **登入只輸入 PIN，沒有帳號名稱**：[lib/auth/pin.ts](lib/auth/pin.ts) 拿 PIN 逐一和每位 admin 的 hash 比對，第一個相符的就是登入者。所以 PIN 本身就是身分，**PIN 不得重複**。
@@ -188,6 +188,7 @@ Migration 在 [supabase/migrations/](supabase/migrations/)，用 `npm run migrat
 | `0002_lock_down_rpcs.sql` | 撤銷 `bump_match_score`、`import_tournament_payload`、`try_rate_limit`、`purge_stale_rate_limits` 對 public / anon / authenticated 的執行權限（只有 service role 能用）；tournaments 的隱藏欄位（回應試算表 ID、`tie_orders`）對 authenticated 也藏起來，做法同 0001 對 anon |
 | `0003_public_teams_confirmed_only.sql` | 重建 teams / team_members 的公開讀取 policy：除了到 `teams_public_at`，隊伍模式還要 `confirmed_at is not null`（個人模式的隊伍沒有 `confirmed_at`，不受影響）。公開頁本來就只列已確認的隊伍，這是讓 anon key 直接查詢也一樣 |
 | `0004_bump_score_lock_match.sql` | `bump_match_score()` 讀比賽狀態時加 `for update`：結束比賽和加分同時發生時，加分以前會讀到舊的 live、照樣寫入。現在會等結束比賽寫完，再以 `match_finished` 拒絕。只改這一行（和註解） |
+| `0005_record_forfeit.sql` | 新 RPC `record_forfeit()`（計分頁的「棄權」）：鎖住比賽列，檢查狀態是 pending / live、兩隊都已確定、沒有任何得分，在同一個交易內寫入 25:0 ×2、結束比賽、記錄勝方和一筆 `score_edits`（`after.action = "forfeit"`）。已撤銷 public / anon / authenticated 的執行權限。只新增函式，和舊程式相容 |
 
 ### 主要資料表
 
@@ -411,6 +412,7 @@ Tiebreak：勝場 → 總得分 → 局數比 → 分數比（已改為 D24，�
 - 加減分一律走 `bump_match_score()` RPC（`INSERT ... ON CONFLICT DO UPDATE`），避免兩支手機同時計分時遺失更新；發球權轉換在同一交易內。**不要改成先 SELECT 再 UPDATE。**
 - 每場每個 admin + IP 每分鐘最多 60 次寫入
 - 已結束的比賽不能加減分（RPC 回 `match_finished`），要先「重新開放」。RPC 讀狀態時鎖住比賽列（`0004`），所以另一支手機同時按結束時，這一分會被拒絕，不會在結束後寫進去。以前的「直接設定比分」（`action: "set"`）沒有畫面使用，已刪除
+- **棄權**（2026-12 決定）：隊伍沒到時，計分頁的「隊伍沒到：記錄棄權」選哪一隊棄權，確認後對方勝、記成 25:0、25:0，比賽結束（`POST /api/match/[matchId]/forfeit` → RPC `record_forfeit()`，`0005`；條件在 [lib/forfeit.ts](lib/forfeit.ts)）。只有還沒有任何得分（0:0 的局不算得分）、未結束也未取消、兩隊都已確定的比賽才顯示按鈕；有分數的比賽照一般流程結束。一般確認對話框，不需要 PIN：「重新開放」可以收回（收回結果的規則照常套用）。**鎖定（裁判模式）時不顯示，API 回 403**：和其他計分 route 不同，因為鎖定的手機在球員手上。和加分同時發生時，兩者都先鎖比賽列，後到的會被拒絕（加分回 `match_finished`，棄權回「已經有得分」）。完成後跑 autoFill。已知不便：重新開放後 25:0 的比分還在，要改成別的結果得用 −1 一分一分扣回去
 - **計分頁的失敗處理**（[AdminScoreboard.tsx](app/admin/score/[matchId]/_components/AdminScoreboard.tsx)）：加分、換發球、改狀態失敗（錯誤、10 秒逾時、斷線）時，**從伺服器重新讀這場的比分、發球權和狀態**（`readMatchState()`，用 anon key 讀 `matches` 和 `match_sets`），不回滾。回應遺失或逾時時，伺服器可能已經寫入；回滾後計分的人再按一次，就會多算一分。重新讀取也失敗時保留畫面，提示網路有問題
 - **兩支手機計同一場**：計分頁每 5 秒（頁面在前景時）重新讀一次，對方的分數和狀態 5 秒內出現；自己的請求還在進行中時不套用。改狀態時送出畫面上的狀態和勝方（`expectedStatus`、`expectedWinnerTeamId`），和資料庫不同就回 409（[lib/staleView.ts](lib/staleView.ts)），寫入也帶「讀到的狀態和勝方」條件，所以停在舊畫面的手機不能蓋掉另一支手機剛記錄的結果
 - **自動勝方**（現行規則，2026-12 決定，[lib/matchWinner.ts](lib/matchWinner.ts) 的 `matchWinner()`）：先比勝局數；勝局數相同（限時預賽在 1:1 或某局中途結束）才比總得分；兩者都相同就由主辦在計分頁手動選。0:0 的局不算，局中途平分的局不算任何一方的勝局。v1 只看總得分，三局兩勝時會把 1:2 但總分較高的一方判成勝方。自動勝方只是「結束比賽」按鈕上的建議，status route 記錄主辦按下的那一方
@@ -760,24 +762,25 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 **D24. 預賽排名的同分處理。**（參考 FIVB 和美國業餘賽事的規則）
 1. 勝場數
 2. 只有兩隊同勝場：看兩隊對戰的勝負
-3. 三隊以上同勝場：只計這幾隊彼此之間的比賽，依序比局數比、得失分比；分出部分名次後，剩下仍同分的如果只剩兩隊，看兩隊對戰的勝負
+3. 三隊以上同勝場：只計這幾隊彼此之間的比賽，依序比**彼此之間的勝場**、局數比、得失分比；分出部分名次後，剩下仍同分的如果只剩兩隊，看兩隊對戰的勝負，三隊以上進第 4、5 步（2026-12 修改：原本不比彼此之間的勝場。限時預賽可以 1:1 靠總得分取勝，例如 A 都以 1:1 贏 B 和 C、B 以 2:0 贏 C 時，只比局數比會把 B 排在 A 前面；三局兩勝、沒有限時的比賽兩種做法結果相同）
 4. 局數比（勝局 ÷ 敗局）
 5. 得失分比（得分 ÷ 失分）
 6. 仍然同分：由主辦現場決定（抽籤、加賽、猜拳等），App 只記錄結果順序。不再用隊伍 id 排序（v1 的做法，等於沒有規則）
 - **不用總得分或總勝局數**：打滿三局的比賽會累積較多分數和局數，對這些隊伍有利（2026 南加用總得分決定晉級，發現這個問題）。正式規則都用比值
 - 比值的分母是 0（沒有輸過任何一局或一分）時視為無限大。v1 把它算成等於分子，結果局數 4:0 的隊伍排在 5:1 後面
-- 只計 finished；canceled 不計，棄權記為 0:2（同 v1）
+- 只計 finished；canceled 不計。棄權在計分頁用「棄權」按鈕記錄，寫成 25:0、25:0，排名時就是一般的 2:0（見〈計分〉）
 - **不同組之間的比較**（例如 4 組時排各組第 2 名的種子順序、「依預賽成績」排名的區段）沒有交手紀錄，跳過對戰勝負，只比勝場、局數比、得失分比
 - 歷屆紀錄頁（D5）：格式版本 1（2026）的備份**依當年規則**排名（2026-12 決定）。用 D24 重算的話，2026 年 8 個淘汰賽位置有 6 個會和當年實際晉級不同（兩組各有兩對同勝場，對戰勝負反轉其中三對）
 
 **D24 已實作**：
 - 規則在 [lib/ranking.ts](lib/ranking.ts)：`buildStandings(teamIds, results, { rule, tieOrders })`。每一列帶 `tie`：所有條件都相同時是 `{ teamIds（排序後的集合）, decided }`，否則 null。比值用 `ratio()`，分母為 0 視為無限大、0:0 為 0；比較用大小比較而不是相減（`Infinity - Infinity` 是 NaN）
-- 第 3 步的「剩下仍同分」：迷你表分不開的部分，剛好兩隊就看對戰，三隊以上直接進第 4、5 步（不在剩下的隊伍之間重算迷你表）
+- 第 3 步的迷你表依序比彼此之間的勝場、局數比、得失分比（只改現行規則，2026 備份用的 `rule: "v1"` 不變）。「剩下仍同分」：迷你表分不開的部分，剛好兩隊就看對戰，三隊以上直接進第 4、5 步（不在剩下的隊伍之間重算迷你表）
 - 跨組（`placementsByGroupRecord()`，「依預賽成績」的區段）跳過第 2、3 步。目前 4 組時各級的交叉對戰依組別固定（A–D、B–C），沒有跨組的種子比較
 - `rule: "v1"` 是 2026 的規則（勝場 → 總得分 → 局數比 → 得失分比 → 隊伍 id，分母為 0 時等於分子），只給格式版本 1 的備份用。`Archive.rank` 依備份版本決定
 - **主辦決定的順序**存在 `tournaments.tie_orders`（jsonb，`[[隊伍 id…], …]`，每組由好到壞），用**隊伍集合**對應同分：比分被修改、同分的隊伍變了，舊的順序就自動不再套用。寫入走 RPC `set_tie_order()`（鎖 tournament 列，取代同一集合的舊順序；已撤銷 anon 的執行權限）。開始新一屆清空賽程時一併清空
-- 後台：`/admin/scheduler` 上方「預賽同分」卡片（[TieDecisions.tsx](app/admin/scheduler/_components/TieDecisions.tsx)）：未決定的琥珀色在上，主辦在畫面上排好再按儲存；已決定的也列出，可以改。後台首頁有未決定的同分時顯示提醒。`POST /api/admin/tie-order`（`requireUnlockedAdmin()`，不需要 PIN）：送來的隊伍必須是目前的同分（`tiesToDecide()`），否則 409；儲存後跑 autoFill
+- 後台：`/admin/scheduler` 上方「預賽同分」卡片（[TieDecisions.tsx](app/admin/scheduler/_components/TieDecisions.tsx)）：未決定的琥珀色在上，主辦在畫面上排好再按儲存；已決定的也列出，可以改。後台首頁有未決定的同分時顯示提醒。`POST /api/admin/tie-order`（`requireUnlockedAdmin()`，不需要 PIN）：送來的隊伍必須是目前的同分（`tiesToDecide()`），否則 409；請求也帶畫面上看到的狀態（`expected`：是否已決定、原本的順序），和目前的不同就回 409「這個同分剛被其他主辦改過」，卡片隨即重新整理。所以另一支停在「未決定」的手機不會蓋掉剛存的順序（否則戰績表會顯示後存的順序，淘汰賽裡卻是依先存的順序填入的隊伍）。剩下的時間差：route 讀完到 `set_tie_order()` 寫入之間的幾毫秒內兩筆同時送出，仍可能都通過；要完全避免得把比對放進 RPC（換簽名、要兩次 migration），兩位主辦同時按同一張卡片的機率太低，決定不做。儲存後跑 autoFill
 - **何時算同分**：該組的比賽全部 finished 或 canceled 之後才標示（預賽進行中還沒打的隊伍「全部相同」不算）；跨組的同分在整個預賽結束後
+- **組內同分還沒決定時，「依預賽成績」的區段先不列出**（`placementBands()` 的 `waitingForTie`）：未決定的同分在組內暫時用隊伍 id 排序，只是佔位；拿它去跨組比較，公開頁會把一支之後可能是小組第 1 的隊伍寫成「第 5 名」。所以只要某組在這個區段的名次上有未決定的同分，`rows` 就是 null，公開頁顯示「預賽有同分，等主辦決定名次後公布」，`tiesToDecide()` 也不列出這個區段的跨組同分（組內決定後才列）
 - **autoFill**：`groupStandings()` 在未決定的同分名次回傳 null，那些淘汰賽位置先不填；其他位置照常。改已決定的順序不會更動已填入的隊伍（autoFill 只填空位）
 - 公開戰績表：欄位 勝 / 負 / 局（4:2）/ 分（126:112），排序仍依比值；同分的隊伍標「同分，待主辦決定」或「主辦決定」。「依預賽成績」的區段同樣標示
 

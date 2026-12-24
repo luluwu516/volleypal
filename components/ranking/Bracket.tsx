@@ -236,7 +236,9 @@ function PlacementSection({ band, teams }: { band: PlacementBand; teams: Team[] 
         {byGroupRecordLabel(band.places)}
       </p>
       {band.rows === null ? (
-        <p className="text-xs text-muted-foreground">預賽結束後公布</p>
+        <p className="text-xs text-muted-foreground">
+          {band.waitingForTie ? "預賽有同分，等主辦決定名次後公布" : "預賽結束後公布"}
+        </p>
       ) : (
         <ol className="flex flex-col gap-1">
           {band.rows.map((r) => (

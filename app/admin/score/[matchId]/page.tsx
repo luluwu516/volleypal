@@ -35,6 +35,7 @@ export default async function ScoreEditPage({ params }: Props) {
         match={match}
         teams={teams}
         initialSets={sets}
+        locked={Boolean(sess.locked)}
         groupTimeLimitMin={
           match.stage === "group"
             ? tournament.group_stage_time_limit_min

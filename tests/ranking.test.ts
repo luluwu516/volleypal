@@ -14,7 +14,6 @@ function match(
   teamB: string,
   sets: Array<[number, number]>,
   winnerId?: string,
-  forfeit = false,
 ): MatchResult {
   const a = sets.filter(([x, y]) => x > y).length;
   const b = sets.filter(([x, y]) => y > x).length;
@@ -23,7 +22,6 @@ function match(
     teamBId: teamB,
     sets: sets.map(([scoreA, scoreB]) => ({ scoreA, scoreB })),
     winnerTeamId: winnerId ?? (a >= b ? teamA : teamB),
-    forfeit,
   };
 }
 
@@ -154,6 +152,53 @@ describe("3. three or more on the same wins: only their matches with each other"
     expect(order(s)).toEqual(["a", "b", "c", "d"]);
   });
 
+  it("wins among them come before their set ratio (time-limited 1:1 wins)", () => {
+    // Six-team group, three teams on 3 wins. Among them: a beat b and c,
+    // both 1:1 on points; b beat c 2:0. Mini-table sets: a 2:2 (1.0),
+    // b 3:1 (3.0), c 1:3. By set ratio alone b would rank above a, the team
+    // that beat it.
+    const rs = [
+      match("a", "b", [[25, 20], [18, 25]], "a"),
+      match("a", "c", [[25, 20], [18, 25]], "a"),
+      match("b", "c", [[25, 20], [25, 20]]),
+      // Outside the tie: a 1, b 2, c 3 more wins, so all three end on 3.
+      match("a", "d", [[25, 0], [25, 0]]),
+      match("e", "a", [[25, 0], [25, 0]]),
+      match("f", "a", [[25, 0], [25, 0]]),
+      match("b", "d", [[25, 0], [25, 0]]),
+      match("b", "e", [[25, 0], [25, 0]]),
+      match("f", "b", [[25, 0], [25, 0]]),
+      match("c", "d", [[25, 0], [25, 0]]),
+      match("c", "e", [[25, 0], [25, 0]]),
+      match("c", "f", [[25, 0], [25, 0]]),
+    ];
+    const s = buildStandings(["a", "b", "c", "d", "e", "f"], rs);
+    expect([row(s, "a").wins, row(s, "b").wins, row(s, "c").wins]).toEqual([3, 3, 3]);
+    expect(order(s).filter((id) => "abc".includes(id))).toEqual(["a", "b", "c"]);
+  });
+
+  it("best of three without a time limit: the same order as the set ratio among them", () => {
+    // a beat b and c 2:1, b beat c 2:0. Among them a 4:2, b 3:2, c 1:4:
+    // wins among them and set ratio agree.
+    const rs = [
+      match("a", "b", [[25, 20], [20, 25], [15, 10]]),
+      match("a", "c", [[25, 20], [20, 25], [15, 10]]),
+      match("b", "c", [[25, 20], [25, 20]]),
+      match("d", "a", [[25, 0], [25, 0]]),
+      match("d", "b", [[25, 0], [25, 0]]),
+      match("c", "d", [[25, 0], [25, 0]]),
+      match("e", "a", [[25, 0], [25, 0]]),
+      match("b", "e", [[25, 0], [25, 0]]),
+      match("c", "e", [[25, 0], [25, 0]]),
+      match("a", "f", [[25, 0], [25, 0]]),
+      match("b", "f", [[25, 0], [25, 0]]),
+      match("c", "f", [[25, 0], [25, 0]]),
+    ];
+    const s = buildStandings(["a", "b", "c", "d", "e", "f"], rs);
+    expect([row(s, "a").wins, row(s, "b").wins, row(s, "c").wins]).toEqual([3, 3, 3]);
+    expect(order(s).filter((id) => "abc".includes(id))).toEqual(["a", "b", "c"]);
+  });
+
   it("level on everything among themselves and overall: undecided, all three", () => {
     const rs = [
       match("a", "b", [[25, 20], [25, 20]]),
@@ -243,13 +288,6 @@ describe("time-limited group matches", () => {
     expect(row(s, "b").wins).toBe(1);
     expect(row(s, "a")).toMatchObject({ wins: 0, setsWon: 1, setsLost: 1 });
     expect(order(s)).toEqual(["b", "a"]);
-  });
-});
-
-describe("forfeits", () => {
-  it("counted as recorded (0:2), flagged on the losing side", () => {
-    const s = buildStandings(["a", "b"], [match("a", "b", [[25, 0], [25, 0]], "a", true)]);
-    expect(row(s, "b")).toMatchObject({ losses: 1, forfeitLosses: 1, setsWon: 0, setsLost: 2 });
   });
 });
 
