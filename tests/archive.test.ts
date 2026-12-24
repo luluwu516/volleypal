@@ -10,6 +10,11 @@ import { groupTeamIds, standingsForGroup } from "../lib/ranking-helpers";
 import { FORMAT_VERSION } from "../lib/backup";
 import { SourceSchema } from "../lib/tournamentFormat";
 import type { RankOptions } from "../lib/ranking";
+import { DATA_TABLES } from "../lib/backup";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ArchiveView } from "../app/admin/archive/_components/ArchiveView";
+import { readSchema } from "./sqlSchema";
 
 const fixture = (name: string) => readFileSync(join(__dirname, "fixtures", name), "utf8");
 const V1_TEXT = fixture("backup-2026-v1.json");
@@ -100,17 +105,17 @@ describe("redaction (the first thing done to a file)", () => {
     }
   });
 
-  it("every registration column of the current format is either shown or known PII", () => {
-    // When a migration adds a registrations column, the next v2 fixture has it
-    // and this fails until someone decides whether it's PII (add to PII_KEYS)
-    // or safe to show (add here).
+  it("every registration column of the current schema is either safe or known PII", () => {
+    // Read from the migrations, not a fixture: a migration that adds a
+    // registrations column fails this until someone decides whether it's PII
+    // (add to PII_KEYS) or safe to keep (add here).
     const SAFE = [
       "id", "tournament_id", "submission_id", "name", "preferred_name", "gender", "position",
       "skill_level", "mbti", "blood_type", "is_taiwanese", "is_active", "confirmed_by",
       "confirmed_at", "created_at",
     ];
-    const regs = v2Raw().registrations as Record<string, unknown>[];
-    const keys = new Set(regs.flatMap((r) => Object.keys(r)));
+    const keys = readSchema().get("registrations")!;
+    expect(keys).toContain("email");
     for (const k of keys) {
       expect(SAFE.includes(k) || (PII_KEYS as readonly string[]).includes(k), k).toBe(true);
     }
@@ -427,16 +432,21 @@ describe("v1 → v2: tournament, registrations, waivers", () => {
     expect(out.form_submissions).toEqual([]);
   });
 
-  it("every converted row has exactly the columns of a real v2 export", () => {
+  it("every converted row has exactly the columns of the current schema", () => {
+    // The schema from the migrations rather than the v2 fixture, which is
+    // frozen at the day it was made (it predates tie_orders and the logo).
     const out = v1ToV2(v1Raw());
-    const v2 = v2Raw();
-    const cols = (rows: unknown) => [...new Set((rows as Record<string, unknown>[]).flatMap(Object.keys))].sort();
-    expect(Object.keys(out.tournament as object).sort()).toEqual(Object.keys(v2.tournament as object).sort());
-    for (const table of ["registrations", "teams", "team_members", "waivers", "matches", "match_sets", "announcements"]) {
-      expect(cols(out[table]), table).toEqual(cols(v2[table]));
+    const schema = readSchema();
+    const sorted = (xs: string[]) => [...xs].sort();
+    const cols = (rows: unknown) => sorted([...new Set((rows as Record<string, unknown>[]).flatMap(Object.keys))]);
+    expect(sorted(Object.keys(out.tournament as object))).toEqual(sorted(schema.get("tournaments")!));
+    for (const table of DATA_TABLES) {
+      const rows = out[table] as unknown[];
+      expect(Array.isArray(rows), table).toBe(true);
+      if (rows.length > 0) expect(cols(rows), table).toEqual(sorted(schema.get(table)!));
     }
-    expect(Object.keys(out).filter((k) => k !== "exported_by").sort()).toEqual(
-      Object.keys(v2).filter((k) => k !== "exported_by").sort(),
+    expect(sorted(Object.keys(out).filter((k) => !k.startsWith("exported_")))).toEqual(
+      sorted(["format_version", "tournament", ...DATA_TABLES]),
     );
   });
 });
@@ -519,6 +529,21 @@ describe("v2 fixture (team mode, 4 groups of 3, bronze without a 3rd-place match
   it("captains are marked; team mode shows no skill", () => {
     const captains = a.members.filter((m) => m.is_captain);
     expect(captains).toHaveLength(12);
+
+    // Give every player a skill of 7 so there is something to leak, then
+    // render the teams tab in both modes: individual mode is the control.
+    const render = (mode: "team" | "individual") => {
+      const raw = v2Raw();
+      for (const r of raw.registrations as Record<string, unknown>[]) r.skill_level = 7;
+      (raw.tournament as Record<string, unknown>).registration_mode = mode;
+      return renderToStaticMarkup(createElement(ArchiveView, { archive: load(JSON.stringify(raw)), file: "x.json" }));
+    };
+    const individual = render("individual");
+    expect(individual).toContain("平均 7.0");
+    expect(individual).toMatch(/>7<\/span>/);
+    const team = render("team");
+    expect(team).not.toContain("平均");
+    expect(team).not.toMatch(/>7<\/span>/);
   });
 });
 

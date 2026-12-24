@@ -16,7 +16,8 @@
  *    skip_silver_third_place → tier_options (D19), `mode` dropped (v2 has
  *    only grouping_strategy), plus the v2 columns with
  *    v1's meaning (individual mode, 2 groups, the foreign cap applied to the
- *    whole tournament).
+ *    whole tournament), and the later tie_orders / theme_color at their
+ *    defaults; no logo.
  *  - waivers (D10): registrations.waiver_signed_at and pending_waivers → one
  *    waivers table. v1 didn't record how a waiver was matched; matched ones
  *    are marked auto_email (2026-12 decision: most were).
@@ -240,6 +241,10 @@ export function v1ToV2(v1: Row): Row {
     registration_sheet_id: null,
     waiver_sheet_id: null,
     day_starts_at: null,
+    // Later columns, at what they mean for 2026: no organizer-decided ties
+    // (v1 ranked by total points, D24 didn't exist), the default color.
+    tie_orders: [],
+    theme_color: "orange",
   };
 
   return {
@@ -259,5 +264,6 @@ export function v1ToV2(v1: Row): Row {
     matches: convertMatches(matches, lookupFormat(matches, numTeams, groupRounds)),
     match_sets: rows(v1.match_sets),
     announcements: rows(v1.announcements),
+    tournament_logos: [],
   };
 }
