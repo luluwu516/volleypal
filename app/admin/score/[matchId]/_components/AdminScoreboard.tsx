@@ -1,11 +1,10 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Flag } from "lucide-react";
 import type { Match, MatchSet, Team } from "@/lib/db/types";
-import type { Source } from "@/lib/tournamentFormat";
 import { rawMatchLabel, teamOrSource, refereeLabel } from "@/lib/matchLabels";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
@@ -20,6 +19,10 @@ import {
 } from "@/components/ui/dialog";
 import { MatchTimer } from "@/components/MatchTimer";
 import { matchWinner } from "@/lib/matchWinner";
+import { currentSet } from "@/lib/currentSet";
+import { pollWhileVisible } from "@/lib/pollWhileVisible";
+import { STALE_VIEW_MESSAGE } from "@/lib/staleView";
+import { readMatchState, type MatchState } from "./readMatchState";
 
 interface Props {
   match: Match;
@@ -29,9 +32,17 @@ interface Props {
 }
 
 const MAX_SETS = 3;
+// Another phone on the same match shows up within this.
+const POLL_MS = 5_000;
+// A request hanging on dead venue WiFi would otherwise keep every button
+// disabled; past this it counts as failed and the screen is re-read.
+const TIMEOUT_MS = 10_000;
 
-function teamName(id: string | null, source: Source | null, teams: Team[]) {
-  return teamOrSource(id, source, teams);
+/** A write the server answered with an error (its message is for the user). */
+class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
 }
 
 function findSet(sets: MatchSet[], no: number) {
@@ -53,121 +64,160 @@ export function AdminScoreboard({
   const [servingTeamId, setServingTeamId] = useState<string | null>(
     match.serving_team_id,
   );
-  // Default active tab: highest-set with any score, else 1
-  const initialActive = (() => {
-    const scored = [...sets]
-      .reverse()
-      .find((s) => s.score_a > 0 || s.score_b > 0);
-    return scored?.set_no ?? 1;
-  })();
-  const [activeSet, setActiveSet] = useState(initialActive);
+  // Sent with a status change so the server can refuse one based on a stale
+  // screen (lib/staleView).
+  const [winnerTeamId, setWinnerTeamId] = useState<string | null>(match.winner_team_id);
+  const [activeSet, setActiveSet] = useState(() => currentSet(initialSets));
   const [pending, start] = useTransition();
   // Synchronous lock — protects against rapid double-taps where the button's
   // `disabled={pending}` hasn't re-rendered yet between the two click events.
   // Without this, two +1 taps in the same 16ms frame both fire bump() and the
   // server delta-applies +2 instead of +1.
   const inFlight = useRef(false);
+  // Bumped when this phone starts a write. A poll that began before it must
+  // not land on top of the optimistic score or the write's result.
+  const actionSeq = useRef(0);
 
-  const a = teamName(match.team_a_id, match.team_a_from, teams);
-  const b = teamName(match.team_b_id, match.team_b_from, teams);
+  const a = teamOrSource(match.team_a_id, match.team_a_from, teams);
+  const b = teamOrSource(match.team_b_id, match.team_b_from, teams);
 
-  async function call(body: object) {
-    const res = await fetch(`/api/match/${match.id}/score`, {
+  function applyState(s: MatchState) {
+    setSets(s.sets);
+    setStatus(s.status);
+    setServingTeamId(s.servingTeamId);
+    setWinnerTeamId(s.winnerTeamId);
+    setStartedAt(s.startedAt);
+  }
+
+  // A second phone scoring (or finishing) this match shows up here. Skipped
+  // while this phone's own write is in flight.
+  useEffect(
+    () =>
+      pollWhileVisible(async () => {
+        const seq = actionSeq.current;
+        if (inFlight.current) return POLL_MS;
+        try {
+          const s = await readMatchState(match.id);
+          if (!inFlight.current && seq === actionSeq.current) applyState(s);
+        } catch {
+          // Keep the screen; the next poll tries again.
+        }
+        return POLL_MS;
+      }),
+    [match.id],
+  );
+
+  async function post(path: string, body: object): Promise<unknown> {
+    const res = await fetch(`/api/match/${match.id}/${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    const json = await res.json();
-    if (!res.ok) throw new Error(json.error || "Save failed");
+    const json = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) throw new ApiError(json.error ?? `HTTP ${res.status}`, res.status);
     return json;
   }
 
-  function bump(side: "a" | "b", delta: number) {
+  // After a failed write (error, timeout, network): show what's stored. A
+  // lost or timed-out response may still have been written, so neither the
+  // optimistic guess nor a rollback can be trusted — rolling back and letting
+  // the scorer tap again would count the point twice.
+  async function recover(e: unknown) {
+    const reason = e instanceof ApiError ? e.message : null;
+    try {
+      applyState(await readMatchState(match.id));
+      toast.error(
+        reason === STALE_VIEW_MESSAGE
+          ? reason
+          : `${reason ? `${reason}。` : "儲存失敗，"}已重新讀取比分，請確認後再操作`,
+      );
+    } catch {
+      toast.error(
+        `${reason ? `${reason}。` : "儲存失敗。"}網路有問題，無法重新讀取比分，畫面上的比分可能不是最新的`,
+      );
+    }
+  }
+
+  function act(optimistic: (() => void) | null, write: () => Promise<void>) {
     if (inFlight.current) return;
     inFlight.current = true;
-    const setNo = activeSet;
-    const current = findSet(sets, setNo) ?? {
-      match_id: match.id,
-      set_no: setNo,
-      score_a: 0,
-      score_b: 0,
-      finished_at: null,
-      updated_at: new Date().toISOString(),
-    };
-    const optimistic = upsertSet(sets, {
-      ...current,
-      score_a: side === "a" ? Math.max(0, current.score_a + delta) : current.score_a,
-      score_b: side === "b" ? Math.max(0, current.score_b + delta) : current.score_b,
-    });
-    setSets(optimistic);
-    // Optimistic serve update: scoring team gets the serve (rally point)
-    if (delta > 0) {
-      const newServer =
-        side === "a" ? match.team_a_id : match.team_b_id;
-      setServingTeamId(newServer);
-    }
+    actionSeq.current += 1;
+    optimistic?.();
     start(async () => {
       try {
-        const json = await call({ action: "bump", side, delta, setNo });
-        setSets(json.sets);
+        await write();
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : String(e));
-        setSets(initialSets);
+        await recover(e);
       } finally {
         inFlight.current = false;
       }
     });
   }
 
+  function bump(side: "a" | "b", delta: number) {
+    const setNo = activeSet;
+    act(
+      () => {
+        const current = findSet(sets, setNo) ?? {
+          match_id: match.id,
+          set_no: setNo,
+          score_a: 0,
+          score_b: 0,
+          finished_at: null,
+          updated_at: new Date().toISOString(),
+        };
+        setSets(
+          upsertSet(sets, {
+            ...current,
+            score_a: side === "a" ? Math.max(0, current.score_a + delta) : current.score_a,
+            score_b: side === "b" ? Math.max(0, current.score_b + delta) : current.score_b,
+          }),
+        );
+        // Rally point: the scoring team gets the serve.
+        if (delta > 0) setServingTeamId(side === "a" ? match.team_a_id : match.team_b_id);
+      },
+      async () => {
+        const json = (await post("score", { action: "bump", side, delta, setNo })) as {
+          sets: MatchSet[];
+        };
+        setSets(json.sets);
+      },
+    );
+  }
+
   function setStatusAction(next: Match["status"], winnerSide?: "a" | "b") {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    start(async () => {
-      try {
-        const res = await fetch(`/api/match/${match.id}/status`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ status: next, winnerSide }),
-        });
-        if (!res.ok) {
-          const j = (await res.json().catch(() => ({}))) as { error?: string };
-          throw new Error(j.error ?? "Save failed");
-        }
-        setStatus(next);
-        if (next === "live" && !startedAt) setStartedAt(new Date().toISOString());
-        if (next === "finished") toast.success("已結束");
-        router.refresh();
-      } catch (e) {
-        toast.error(e instanceof Error ? e.message : String(e));
-      } finally {
-        inFlight.current = false;
-      }
+    act(null, async () => {
+      await post("status", {
+        status: next,
+        winnerSide,
+        expectedStatus: status,
+        expectedWinnerTeamId: winnerTeamId,
+      });
+      setStatus(next);
+      setWinnerTeamId(
+        next === "finished" && winnerSide
+          ? winnerSide === "a"
+            ? match.team_a_id
+            : match.team_b_id
+          : next === "finished"
+            ? winnerTeamId
+            : null,
+      );
+      if (next === "live" && !startedAt) setStartedAt(new Date().toISOString());
+      if (next === "finished") toast.success("已結束");
+      router.refresh();
     });
   }
 
   function setServing(side: "a" | "b" | null) {
-    if (inFlight.current) return;
-    inFlight.current = true;
     const teamId = side === "a" ? match.team_a_id : side === "b" ? match.team_b_id : null;
-    setServingTeamId(teamId);
-    start(async () => {
-      try {
-        const res = await fetch(`/api/match/${match.id}/serving`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ side }),
-        });
-        if (!res.ok) {
-          const j = (await res.json().catch(() => ({}))) as { error?: string };
-          throw new Error(j.error ?? "Save failed");
-        }
-      } catch (e) {
-        toast.error(e instanceof Error ? e.message : String(e));
-        setServingTeamId(match.serving_team_id);
-      } finally {
-        inFlight.current = false;
-      }
-    });
+    act(
+      () => setServingTeamId(teamId),
+      async () => {
+        await post("serving", { side });
+      },
+    );
   }
 
   const current = findSet(sets, activeSet) ?? {

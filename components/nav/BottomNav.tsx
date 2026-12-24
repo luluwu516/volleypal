@@ -13,7 +13,6 @@ import { useAnnouncements } from "@/components/AnnouncementsProvider";
 export interface BottomNavProps {
   isAdmin?: boolean;
   locked?: boolean;
-  lockedMatchId?: string;
   // Present when a tournament is loaded — enables the rightmost emergency
   // broadcast slot. Absent (null) → the slot is hidden entirely so pre-
   // setup / setup-error states don't render a broken button.
@@ -46,7 +45,6 @@ const ADMIN_TAB = {
 export function BottomNav({
   isAdmin = false,
   locked = false,
-  lockedMatchId,
   emergency = null,
 }: BottomNavProps) {
   const pathname = usePathname() || "/";
@@ -54,7 +52,7 @@ export function BottomNav({
   const { hasLive } = useAnnouncements();
   const adminTab = locked
     ? {
-        href: lockedMatchId ? `/admin/score/${lockedMatchId}` : "/admin/score",
+        href: "/admin/score",
         label: "計分",
         icon: Lock,
         match: (p: string) => p.startsWith("/admin"),

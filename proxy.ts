@@ -18,6 +18,17 @@ import { NextResponse, type NextRequest } from "next/server";
 
 const CSP_EXCLUDE_PATH = /^\/(_next\/static|_next\/image|favicon|icon|apple-touch-icon|logo|manifest|sw\.js|offline)/;
 
+// The scoreboard reads match_sets / matches straight from Supabase with the
+// anon key. Production's URL is already under *.supabase.co; adding the
+// configured origin too lets the local test stack (http://localhost:…) work.
+function supabaseOrigin(): string {
+  try {
+    return ` ${new URL(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").origin}`;
+  } catch {
+    return "";
+  }
+}
+
 function buildCsp(nonce: string): string {
   // Dev only: React uses eval() to reconstruct callstacks for dev-mode error
   // overlays and debugging. Prod builds don't use eval and this stays out.
@@ -34,7 +45,7 @@ function buildCsp(nonce: string): string {
     `style-src 'self' 'unsafe-inline'`,
     `img-src 'self' data: blob:`,
     `font-src 'self' data:`,
-    `connect-src 'self' https://*.supabase.co`,
+    `connect-src 'self' https://*.supabase.co${supabaseOrigin()}`,
     `worker-src 'self'`,
     `manifest-src 'self'`,
     `object-src 'none'`,

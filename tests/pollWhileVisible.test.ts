@@ -68,6 +68,20 @@ describe("pollWhileVisible", () => {
     expect(tick).toHaveBeenCalledTimes(3);
   });
 
+  it("hidden and shown again within the delay: the old timer doesn't start a second loop", async () => {
+    const tick = vi.fn(async () => 1_000);
+    pollWhileVisible(tick);
+    await vi.advanceTimersByTimeAsync(0);
+    doc.set("hidden");
+    await vi.advanceTimersByTimeAsync(300);
+    doc.set("visible");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tick).toHaveBeenCalledTimes(2);
+    // One call per 1 000 ms from here, not two.
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(tick).toHaveBeenCalledTimes(5);
+  });
+
   it("hidden and shown again during a slow tick doesn't start a second loop", async () => {
     let finish!: () => void;
     const tick = vi.fn(
