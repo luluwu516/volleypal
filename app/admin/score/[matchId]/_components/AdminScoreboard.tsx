@@ -19,6 +19,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { MatchTimer } from "@/components/MatchTimer";
+import { matchWinner } from "@/lib/matchWinner";
 
 interface Props {
   match: Match;
@@ -178,17 +179,18 @@ export function AdminScoreboard({
     updated_at: new Date().toISOString(),
   };
 
-  const totalA = sets.reduce((s, x) => s + x.score_a, 0);
-  const totalB = sets.reduce((s, x) => s + x.score_b, 0);
-  let setsWonA = 0;
-  let setsWonB = 0;
-  for (const s of sets) {
-    if (s.score_a === 0 && s.score_b === 0) continue;
-    if (s.score_a > s.score_b) setsWonA++;
-    else if (s.score_b > s.score_a) setsWonB++;
-  }
-  const autoWinner: "a" | "b" | null =
-    totalA > totalB ? "a" : totalB > totalA ? "b" : null;
+  // Sets won first, then total points (lib/matchWinner). The suggested
+  // winner only labels the finish button; the organizer still confirms.
+  const {
+    setsA: setsWonA,
+    setsB: setsWonB,
+    pointsA: totalA,
+    pointsB: totalB,
+    winner: autoWinner,
+    by: decidedBy,
+  } = matchWinner(sets);
+  const winnerReason =
+    decidedBy === "sets" ? `勝局 ${setsWonA}:${setsWonB}` : decidedBy === "points" ? "勝局相同，總得分較高" : "";
 
   // Knockout match whose feeder game hasn't finished yet — either team slot
   // holds a source label like 「準決賽 1 勝者」 instead of a real team id.
@@ -314,14 +316,20 @@ export function AdminScoreboard({
             總得分
           </p>
           <div className="grid grid-cols-2 gap-3">
-            <SideTotal name={a} total={totalA} winning={autoWinner === "a"} />
-            <SideTotal name={b} total={totalB} winning={autoWinner === "b"} />
+            <SideTotal name={a} total={totalA} winning={decidedBy === "points" && autoWinner === "a"} />
+            <SideTotal name={b} total={totalB} winning={decidedBy === "points" && autoWinner === "b"} />
           </div>
         </div>
-        {totalA === totalB && totalA > 0 && (
-          <p className="text-xs text-amber-400 text-center">
-            兩方平手，需手動決定勝負
+        {autoWinner ? (
+          <p className="text-xs text-muted-foreground text-center">
+            自動判定：{autoWinner === "a" ? a : b} 勝（{winnerReason}）
           </p>
+        ) : (
+          totalA > 0 && (
+            <p className="text-xs text-amber-400 text-center">
+              勝局數和總得分都相同，需手動決定勝負
+            </p>
+          )
         )}
       </div>
 
@@ -341,7 +349,7 @@ export function AdminScoreboard({
             {autoWinner ? (
               <FinishMatchButton
                 className="col-span-2"
-                triggerLabel={`結束比賽 (${autoWinner === "a" ? a : b} 勝)`}
+                triggerLabel={`結束比賽（${autoWinner === "a" ? a : b} 勝，${winnerReason}）`}
                 winnerName={autoWinner === "a" ? a : b}
                 pending={pending}
                 onConfirm={() => setStatusAction("finished", autoWinner)}

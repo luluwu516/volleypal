@@ -48,14 +48,17 @@ function placesOf(tier: Tier, round: "final" | "third_place"): string {
   return `${p}-${p + 1} 名`;
 }
 
-/** "A 組 #1", "金級準決賽 1 勝者"; "TBD" when missing or unrecognised. */
+/**
+ * "A 組 #1", "金級準決賽 1 勝者"; 「待定」 when missing (a side cleared by
+ * hand) or unrecognised.
+ */
 export function sourceLabel(from: Source | null | undefined): string {
-  if (!from) return "TBD";
+  if (!from) return "待定";
   if (from.type === "group_rank") return `${from.group} 組 #${from.rank}`;
   if ((from.type === "winner" || from.type === "loser") && TIER[from.tier] && ROUND[from.round]) {
     return `${TIER[from.tier]}${ROUND[from.round]} ${from.slot} ${from.type === "winner" ? "勝者" : "敗者"}`;
   }
-  return "TBD";
+  return "待定";
 }
 
 /** Player-facing: "預賽 A 組", "金級準決賽", "金級決賽", "銀級 5-6 名". */
@@ -118,7 +121,7 @@ export function rawMatchLabel(m: MatchPosition): string {
   return `${m.tier} ${m.round} ${m.slot}`;
 }
 
-/** The team's name when known, else where it will come from. */
+/** The team's name when known, else where it will come from (待定 if nowhere). */
 export function teamOrSource(
   id: string | null,
   from: Source | null | undefined,
@@ -169,4 +172,16 @@ export function rankDestinations(f: Format): { tier: Tier | null; label: string 
     out.push(t && t.played ? { tier: t.tier, label: TIER[t.tier] } : { tier: null, label: "依成績" });
   }
   return out;
+}
+
+const STATUS: Record<string, string> = {
+  pending: "未開始",
+  live: "進行中",
+  finished: "已結束",
+  canceled: "已取消",
+};
+
+/** Player-facing match status. */
+export function statusLabel(status: string): string {
+  return STATUS[status] ?? status;
 }
