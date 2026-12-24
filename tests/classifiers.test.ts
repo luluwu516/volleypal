@@ -48,6 +48,27 @@ describe("生肖三合 (D23): the year turns at lunar new year", () => {
     }
   });
 
+  it("the whole table agrees with ICU's Chinese calendar, 1930–2050", () => {
+    // The code doesn't depend on ICU at runtime, but the test can: every day
+    // of January–March (new year always falls in Jan 21 – Feb 20) must land
+    // in the lunar year ICU says. Pins all 121 entries, not a sample.
+    const icu = new Intl.DateTimeFormat("en-u-ca-chinese", { year: "numeric", timeZone: "UTC" });
+    const wrong: string[] = [];
+    for (let y = LUNAR_TABLE_FIRST_YEAR; y <= LUNAR_TABLE_LAST_YEAR; y++) {
+      for (let t = Date.UTC(y, 0, 1); t < Date.UTC(y, 3, 1); t += 86_400_000) {
+        const d = new Date(t);
+        // relatedYear (the Gregorian year the lunar year starts in) isn't in
+        // TypeScript's part types yet.
+        const want = Number(icu.formatToParts(d).find((p) => (p.type as string) === "relatedYear")?.value);
+        const got = lunarYearOf(new Date(y, d.getUTCMonth(), d.getUTCDate(), 12));
+        // Before 1930's new year the table has no answer: null, by design.
+        if (got === null && want === LUNAR_TABLE_FIRST_YEAR - 1) continue;
+        if (got !== want) wrong.push(`${d.toISOString().slice(0, 10)}: ${got}, ICU ${want}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
   it("outside the built-in table → null (treated as missing data)", () => {
     expect(LUNAR_TABLE_FIRST_YEAR).toBe(1930);
     expect(LUNAR_TABLE_LAST_YEAR).toBe(2050);
