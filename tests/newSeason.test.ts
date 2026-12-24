@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_CLEAR,
+  DEFAULT_DISABLE_OTHER_ADMINS,
   DEFAULT_RESET,
   applyClearImplications,
   confirmNameMatches,
+  newSeasonIssue,
+  normalizeName,
 } from "@/lib/newSeason";
 
 const none = { registrations: false, teams: false, matches: false, announcements: false };
@@ -54,8 +57,43 @@ describe("confirmNameMatches", () => {
   });
 });
 
-describe("DEFAULT_RESET", () => {
-  it("keeps every setting by default, the theme color and logo included (D25)", () => {
-    expect(DEFAULT_RESET).toEqual({ venue: false, links: false, branding: false });
+describe("defaults: a new season is the next cup", () => {
+  it("resets last cup's venue, links and branding, and disables its admins", () => {
+    expect(DEFAULT_RESET).toEqual({ venue: true, links: true, branding: true });
+    expect(DEFAULT_DISABLE_OTHER_ADMINS).toBe(true);
+  });
+});
+
+describe("newSeasonIssue", () => {
+  const cur = { name: "2027 北加排球盃", year: 2027 };
+
+  it("accepts another cup in the same year (北加 → 南加 2027)", () => {
+    expect(newSeasonIssue({ name: "2027 南加排球盃", year: 2027 }, cur)).toBeNull();
+  });
+
+  it("accepts the same cup next year", () => {
+    expect(newSeasonIssue({ name: "2027 北加排球盃", year: 2028 }, cur)).toBeNull();
+  });
+
+  it("refuses a year before the current one", () => {
+    expect(newSeasonIssue({ name: "南加", year: 2026 }, cur)).toMatch(/2027/);
+  });
+
+  it("refuses a blank name, spaces only included", () => {
+    expect(newSeasonIssue({ name: "   ", year: 2028 }, cur)).toMatch(/名稱/);
+  });
+
+  it("refuses the same name and year (that would also defeat the double-submit check)", () => {
+    expect(newSeasonIssue({ name: " 2027  北加排球盃 ", year: 2027 }, cur)).toMatch(/相同/);
+  });
+
+  it("refuses a year that isn't a whole number (an empty field)", () => {
+    expect(newSeasonIssue({ name: "南加", year: Number("") || NaN }, cur)).not.toBeNull();
+  });
+});
+
+describe("normalizeName", () => {
+  it("trims and collapses inner whitespace", () => {
+    expect(normalizeName("  南加  排球盃 ")).toBe("南加 排球盃");
   });
 });

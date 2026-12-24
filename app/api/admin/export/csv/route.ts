@@ -9,32 +9,24 @@ import { MBTI_TO_TEMPERAMENT } from "@/lib/mbti";
 import type { MbtiTypeCode, Waiver } from "@/lib/db/types";
 import { signedAtOf, waiversByRegistration } from "@/lib/waivers";
 import { matchLabel, sourceLabel } from "@/lib/matchLabels";
+import { csvDoc } from "@/lib/csv";
 
 // Per-table CSV export for admin backup / paper printouts. `?kind=` picks
 // which table to dump. Rationale for splitting from the JSON export: CSV is
 // one-schema-per-file, so each table (roster / schedule / results / regs)
 // downloads separately and opens cleanly in Excel / Google Sheets.
 //
-// UTF-8 BOM prepended so Excel-on-Windows detects the encoding without asking
-// the user to import step-by-step. CRLF line endings for the same reason.
+// Cells are written by lib/csv.ts (BOM, CRLF, formula-injection guard).
+//
+// Every read checks its error and the whole export fails with a 500: a CSV
+// that silently lost a table (every team with no members, nobody signed)
+// looks like a real roster on paper.
 
 const TZ = process.env.NEXT_PUBLIC_APP_TZ || "America/Los_Angeles";
 const QuerySchema = z.object({
   kind: z.enum(["registrations", "teams", "schedule", "results"]),
 });
 
-function csvCell(v: unknown): string {
-  if (v == null) return "";
-  const s = String(v);
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
-function csvRow(cells: unknown[]): string {
-  return cells.map(csvCell).join(",");
-}
-function csvDoc(header: string[], rows: unknown[][]): string {
-  const bom = "﻿";
-  return bom + [csvRow(header), ...rows.map(csvRow)].join("\r\n") + "\r\n";
-}
 function fmtTs(iso: string | null): string {
   if (!iso) return "";
   return formatInTimeZone(new Date(iso), TZ, "yyyy-MM-dd HH:mm");
@@ -81,31 +73,35 @@ export async function GET(req: Request) {
   const { kind } = parsed.data;
 
   const db = supabaseAdmin();
-  const { data: tournament } = await db
-    .from("tournaments")
-    .select("id")
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (!tournament) {
-    return NextResponse.json({ error: "no tournament" }, { status: 404 });
-  }
-  const tid: string = tournament.id;
-
   let body: string;
-  switch (kind) {
-    case "registrations":
-      body = await buildRegistrationsCsv(db, tid);
-      break;
-    case "teams":
-      body = await buildTeamsCsv(db, tid);
-      break;
-    case "schedule":
-      body = await buildScheduleCsv(db, tid);
-      break;
-    case "results":
-      body = await buildResultsCsv(db, tid);
-      break;
+  try {
+    const tournament = ok(await db.from("tournaments").select("id").maybeSingle());
+    if (!tournament) {
+      return NextResponse.json({ error: "no tournament" }, { status: 404 });
+    }
+    const tid: string = tournament.id;
+    switch (kind) {
+      case "registrations":
+        body = await buildRegistrationsCsv(db, tid);
+        break;
+      case "teams":
+        body = await buildTeamsCsv(db, tid);
+        break;
+      case "schedule":
+        body = await buildScheduleCsv(db, tid);
+        break;
+      case "results":
+        body = await buildResultsCsv(db, tid);
+        break;
+    }
+  } catch (e) {
+    console.error("csv export failed", e);
+    // PostgrestError isn't an Error instance.
+    const message =
+      typeof e === "object" && e && "message" in e
+        ? String((e as { message: unknown }).message)
+        : String(e);
+    return NextResponse.json({ error: `匯出失敗：${message}` }, { status: 500 });
   }
 
   // Date rather than tournament.year, for the same reason as the JSON backup:
@@ -124,16 +120,23 @@ export async function GET(req: Request) {
 
 type DB = ReturnType<typeof supabaseAdmin>;
 
+/** A query's rows, or throw its error. */
+function ok<T>({ data, error }: { data: T; error: unknown }): T {
+  if (error) throw error;
+  return data;
+}
+
 async function buildRegistrationsCsv(db: DB, tid: string): Promise<string> {
-  const [{ data }, { data: waivers }] = await Promise.all([
+  const [data, waivers] = await Promise.all([
     db
       .from("registrations")
       .select(
         "id, name, preferred_name, email, phone, gender, birthday, position, mbti, skill_level, is_taiwanese, is_active, created_at",
       )
       .eq("tournament_id", tid)
-      .order("created_at", { ascending: true }),
-    db.from("waivers").select("*").eq("tournament_id", tid),
+      .order("created_at", { ascending: true })
+      .then(ok),
+    db.from("waivers").select("*").eq("tournament_id", tid).then(ok),
   ]);
   const signed = waiversByRegistration((waivers ?? []) as Waiver[]);
   const rows = (data ?? []).map((r) => {
@@ -182,11 +185,13 @@ async function buildRegistrationsCsv(db: DB, tid: string): Promise<string> {
 }
 
 async function buildTeamsCsv(db: DB, tid: string): Promise<string> {
-  const { data: teams } = await db
-    .from("teams")
-    .select("id, name, seed")
-    .eq("tournament_id", tid)
-    .order("seed", { ascending: true, nullsFirst: false });
+  const teams = ok(
+    await db
+      .from("teams")
+      .select("id, name, seed")
+      .eq("tournament_id", tid)
+      .order("seed", { ascending: true, nullsFirst: false }),
+  );
   const teamIds = (teams ?? []).map((t) => t.id);
   if (teamIds.length === 0) {
     return csvDoc(
@@ -194,14 +199,15 @@ async function buildTeamsCsv(db: DB, tid: string): Promise<string> {
       [],
     );
   }
-  const { data: members } = await db
-    .from("team_members")
-    .select("team_id, registration_id")
-    .in("team_id", teamIds);
-  const { data: regs } = await db
-    .from("registrations")
-    .select("id, name, preferred_name, gender, birthday, position, mbti")
-    .eq("tournament_id", tid);
+  const members = ok(
+    await db.from("team_members").select("team_id, registration_id").in("team_id", teamIds),
+  );
+  const regs = ok(
+    await db
+      .from("registrations")
+      .select("id, name, preferred_name, gender, birthday, position, mbti")
+      .eq("tournament_id", tid),
+  );
   const regById = new Map((regs ?? []).map((r) => [r.id, r]));
 
   const rows: unknown[][] = [];
@@ -234,17 +240,16 @@ async function buildTeamsCsv(db: DB, tid: string): Promise<string> {
 }
 
 async function buildScheduleCsv(db: DB, tid: string): Promise<string> {
-  const { data: matches } = await db
-    .from("matches")
-    .select(
-      "scheduled_at, court, stage, group_label, tier, round, slot, team_a_id, team_b_id, team_a_from, team_b_from, referee_team_id, referee_from",
-    )
-    .eq("tournament_id", tid)
-    .order("scheduled_at", { ascending: true, nullsFirst: false });
-  const { data: teams } = await db
-    .from("teams")
-    .select("id, name")
-    .eq("tournament_id", tid);
+  const matches = ok(
+    await db
+      .from("matches")
+      .select(
+        "scheduled_at, court, stage, group_label, tier, round, slot, team_a_id, team_b_id, team_a_from, team_b_from, referee_team_id, referee_from",
+      )
+      .eq("tournament_id", tid)
+      .order("scheduled_at", { ascending: true, nullsFirst: false }),
+  );
+  const teams = ok(await db.from("teams").select("id, name").eq("tournament_id", tid));
   const teamName = new Map((teams ?? []).map((t) => [t.id, t.name]));
 
   const rows = (matches ?? []).map((m) => [
@@ -267,26 +272,27 @@ async function buildScheduleCsv(db: DB, tid: string): Promise<string> {
 }
 
 async function buildResultsCsv(db: DB, tid: string): Promise<string> {
-  const { data: matches } = await db
-    .from("matches")
-    .select(
-      "id, scheduled_at, court, stage, group_label, tier, round, slot, team_a_id, team_b_id, winner_team_id, status",
-    )
-    .eq("tournament_id", tid)
-    .order("scheduled_at", { ascending: true, nullsFirst: false });
+  const matches = ok(
+    await db
+      .from("matches")
+      .select(
+        "id, scheduled_at, court, stage, group_label, tier, round, slot, team_a_id, team_b_id, winner_team_id, status",
+      )
+      .eq("tournament_id", tid)
+      .order("scheduled_at", { ascending: true, nullsFirst: false }),
+  );
   const matchIds = (matches ?? []).map((m) => m.id);
-  const { data: sets } =
+  const sets =
     matchIds.length === 0
-      ? { data: [] as { match_id: string; set_no: number; score_a: number; score_b: number }[] }
-      : await db
-          .from("match_sets")
-          .select("match_id, set_no, score_a, score_b")
-          .in("match_id", matchIds)
-          .order("set_no", { ascending: true });
-  const { data: teams } = await db
-    .from("teams")
-    .select("id, name")
-    .eq("tournament_id", tid);
+      ? []
+      : ok(
+          await db
+            .from("match_sets")
+            .select("match_id, set_no, score_a, score_b")
+            .in("match_id", matchIds)
+            .order("set_no", { ascending: true }),
+        );
+  const teams = ok(await db.from("teams").select("id, name").eq("tournament_id", tid));
   const teamName = new Map((teams ?? []).map((t) => [t.id, t.name]));
 
   const setsByMatch = new Map<

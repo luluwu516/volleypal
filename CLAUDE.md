@@ -174,7 +174,7 @@ public/sw.js, manifest.webmanifest, offline.html   PWA
   - 兩個端點成功時回 `Cache-Control: public, s-maxage=3`：Vercel CDN 3 秒內把同一份給所有手機，資料庫每 3 秒最多被查一次。錯誤回應不快取。**這兩個回應不能含任何依使用者而不同、或不公開的資料**（`/api/scores` 只回 tournament 的 `num_courts` 和 `group_stage_time_limit_min`，隊伍只回 id 和名稱），也不能讀寫 cookie
   - 頁面在背景時（鎖螢幕、切到別的 App）不輪詢，回到前景立刻抓一次（[lib/pollWhileVisible.ts](lib/pollWhileVisible.ts)）
   - 所以緊急廣播最慢約 13 秒送到所有開著的頁面（10 秒輪詢 + 3 秒快取，主辦接受）
-- 新增 admin 在後台「管理員與 PIN」操作。`node scripts/hash-pin.mjs <pin> <name>` 只在沒有任何人能登入時使用（例如全新的資料庫），把輸出的 INSERT 貼到 SQL editor。
+- 新增 admin 在後台「管理員與 PIN」操作。`node scripts/hash-pin.mjs <name>` 只在沒有任何人能登入時使用（例如全新的資料庫）：PIN 用提示輸入兩次、不會顯示，也不接受從參數傳入（參數會以明文留在 shell 的歷史紀錄裡），把輸出的 INSERT 貼到 SQL editor。
 
 ---
 
@@ -189,6 +189,7 @@ Migration 在 [supabase/migrations/](supabase/migrations/)，用 `npm run migrat
 | `0003_public_teams_confirmed_only.sql` | 重建 teams / team_members 的公開讀取 policy：除了到 `teams_public_at`，隊伍模式還要 `confirmed_at is not null`（個人模式的隊伍沒有 `confirmed_at`，不受影響）。公開頁本來就只列已確認的隊伍，這是讓 anon key 直接查詢也一樣 |
 | `0004_bump_score_lock_match.sql` | `bump_match_score()` 讀比賽狀態時加 `for update`：結束比賽和加分同時發生時，加分以前會讀到舊的 live、照樣寫入。現在會等結束比賽寫完，再以 `match_finished` 拒絕。只改這一行（和註解） |
 | `0005_record_forfeit.sql` | 新 RPC `record_forfeit()`（計分頁的「棄權」）：鎖住比賽列，檢查狀態是 pending / live、兩隊都已確定、沒有任何得分，在同一個交易內寫入 25:0 ×2、結束比賽、記錄勝方和一筆 `score_edits`（`after.action = "forfeit"`）。已撤銷 public / anon / authenticated 的執行權限。只新增函式，和舊程式相容 |
+| `0006_import_keep_score_edits_new_season_name.sql` | `import_tournament_payload()`：`tie_orders` 缺欄位時補 `[]`（較早的格式 2 備份才能匯入）；匯入時保留 `score_edits`（見〈備份與還原〉）。`start_new_season()`：新增有預設值的 `p_new_name`、`p_new_year`、`p_expected_name`（見 D17）。加參數會變成另一個多載，所以先 drop 舊的簽名再建立；舊程式只帶原本 10 個具名參數時仍對得到新函式，照舊加 1 年、名稱不變（已用 supabase-js 驗證）。兩支都已撤銷 public / anon / authenticated 的執行權限 |
 
 ### 主要資料表
 
@@ -342,9 +343,11 @@ lsof -nP -iTCP:3123 -iTCP:54330 -iTCP:54331 -iTCP:54340 -iTCP:55432 -sTCP:LISTEN
 
 ### 備份與還原
 
-- 「下載賽事資料」→ [export/route.ts](app/api/admin/export/route.ts)：內容由 [lib/backup.ts](lib/backup.ts) 產生（`format_version: 2`），包含 tournament、tournament_logos、form_submissions、registrations、teams、team_members、waivers、matches、match_sets、announcements。**刻意不含 `admins`**（PIN hash）和 `score_edits`
-- 匯入 → [import/route.ts](app/api/admin/import/route.ts)：只接受同一個格式版本（D22）。先把目前狀態存進 `import_backups`（失敗就中止），再呼叫 `import_tournament_payload()` 在一個交易內清空重建。**匯入會刪掉目前的 tournament 和它的所有資料**；舊格式的備份用歷屆紀錄頁（D5）查看
-- **新增資料表或欄位時，`lib/backup.ts`、import 的 Zod schema、匯入 RPC 都要一起檢查**（新欄位有預設值的話，匯入 RPC 的 `jsonb_populate_record` 也要能處理舊備份沒有這個欄位，見 `theme_color` 的做法）
+- 「下載賽事資料」→ [export/route.ts](app/api/admin/export/route.ts)：內容由 [lib/backup.ts](lib/backup.ts) 產生（`format_version: 2`），包含 tournament、tournament_logos、form_submissions、registrations、teams、team_members、waivers、matches、match_sets、announcements。**刻意不含 `admins`**（PIN hash）和 `score_edits`。表名是 `lib/backup.ts` 的 `BACKUP_TABLES`，刻意不備份的在 `NOT_BACKED_UP`（附理由）；`tests/backupTables.test.ts` 從 `supabase/migrations/*.sql` 讀出所有資料表（[tests/sqlSchema.ts](tests/sqlSchema.ts)），**新表沒有放進其中一份清單就會失敗**
+- 每張表都用 `{ count: "exact" }` 讀，筆數和讀到的不同就整份失敗：PostgREST 一次最多回傳 1000 筆（Supabase 的預設），超過的部分會被直接截掉、不報錯，少一部分資料列的備份看起來仍然完整
+- 匯入 → [import/route.ts](app/api/admin/import/route.ts)：只接受同一個格式版本（D22）。先用 `snapshotBeforeChange()`（[lib/backup.ts](lib/backup.ts)，開始新一屆共用）把目前狀態存進 `import_backups`（失敗就中止），再呼叫 `import_tournament_payload()` 在一個交易內清空重建。**匯入會刪掉目前的 tournament 和它的所有資料**；舊格式的備份用歷屆紀錄頁（D5）查看
+- **匯入保留計分修改紀錄**（`0006`，2026-12 決定）：`score_edits` 跟著比賽 cascade 刪除，備份和匯入前快照都沒有它，以前比賽當天一還原就全部消失。RPC 在刪除前把它暫存起來，寫完資料後插回 `match_id` 仍然存在的那些（同一份備份的比賽 id 不變，所以全部保留；備份裡沒有的比賽，它的紀錄丟掉、不讓匯入失敗）；`admin_id` 指向不存在的 admin 時設成 null。已在本機驗證：匯入同一份備份筆數和內容不變、少一場比賽時只少那場的紀錄、比賽 id 全部不同時一筆都不插回
+- **新增資料表或欄位時，`lib/backup.ts`、匯入 RPC、歷屆紀錄的去個資（`lib/archive/redact.ts`）都要一起檢查**（import 的 Zod schema 由 `DATA_TABLES` 產生）。`jsonb_populate_record` **不會套用資料表的預設值**，JSON 裡沒有的欄位一律變成 null：新增有預設值的 not null 欄位時，要在匯入 RPC 的 `jsonb_build_object(...)` 補上預設值（目前有 `theme_color`、`tie_orders`），否則較早的備份會匯入失敗
 - Supabase 有 `pg_safeupdate`，不帶 WHERE 的 DELETE 會被擋，所以匯入 RPC 用 `where id in (select id from tournaments)`
 
 ---
@@ -439,7 +442,7 @@ Tiebreak：勝場 → 總得分 → 局數比 → 分數比（已改為 D24，�
 
 **D2. 一個部署、一個資料庫，盃賽輪流使用。**（2026-12 修改，原本是每個盃賽各自部署）
 - 只有一個 Vercel 專案（沿用南加的網址）和一個 Supabase 專案。App 名稱固定是 VolleyPal；盃賽名稱、主題色和 logo 跟著目前的盃賽換（D25）
-- 兩個盃賽的使用期間不重疊：北加大約 1–5 月，南加大約 6–11 月。**換盃賽的流程**：下載備份 →「開始新一屆」（D17）清空全部資料、停用上一個盃賽的 admin → 到設定頁改成新盃賽的名稱、報名方式、賽制、場地、主題色和 logo → 新盃賽的表單接上 webhook，回應試算表分享給 service account
+- 兩個盃賽的使用期間不重疊：北加大約 1–5 月，南加大約 6–11 月。**換盃賽的流程**：下載備份 →「開始新一屆」（D17）填新盃賽的名稱和年份，清空全部資料、上一個盃賽的場地、連結、主題色和 logo，停用上一個盃賽的 admin（都是預設選項）→ 到設定頁填新盃賽的報名方式、賽制、場地、連結、主題色和 logo → 新盃賽的表單接上 webhook，回應試算表分享給 service account
 - 理由：Supabase 免費方案最多 2 個啟用中的專案，另一個位置被開發者的其他專案佔用，而且不能暫停；兩個盃賽本來就不會同時進行
 - 資料庫裡仍然只有一筆 tournament（D1），不是同時放多個盃賽。不採用「資料庫裡放多個 tournament」，因為那需要大改：`getCurrentTournament()` 取最新一筆、`admins` 沒有 `tournament_id`、匯入會刪掉所有 tournament
 - **過去的資料用歷屆紀錄頁（D5）在瀏覽器檢視，不要用匯入**：匯入會覆蓋目前盃賽的所有資料
@@ -461,7 +464,8 @@ npm run migrate -- up                  # 顯示計畫 → 輸入 yes → 套用
 npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 ```
 
-- 連線清單放在 repo 根目錄的 `.migrate-targets.json`（已 gitignore）：`[{"name":"socal","url":"postgresql://..."}]`。URL 用 Supabase 的 **Session pooler**（Dashboard → Connect，port 5432）
+- 連線清單放在 repo 根目錄的 `.migrate-targets.json`（已 gitignore）：`[{"name":"socal","url":"postgresql://...","ca":"/絕對路徑/prod-ca.crt"}]`。URL 用 Supabase 的 **Session pooler**（Dashboard → Connect，port 5432）
+- **CA 憑證**（`ca`，選填，2026-12 決定）：從 Supabase Dashboard → Database Settings → SSL Configuration 下載，**放在 repo 以外**，填絕對路徑。有設定時驗證伺服器憑證和主機名稱（`rejectUnauthorized: true`）：沒有驗證的話，在不信任的網路（例如場館 WiFi）上，同一個網路的人可以假裝成資料庫，接手一條對正式資料庫有完整權限的連線。任何一個 `ca` 讀不到檔案，就在連線前整次中止。沒設定時照舊加密但不驗證，並印出警告和下載方式；本機（localhost）沒設定時不用 TLS。URL 裡的 `sslmode` 會被忽略（pg 會讓它蓋過程式的設定）。已用 Docker 的自簽憑證驗證：正確的 CA 可以連線並套用、別的 CA 和不符的主機名稱都被拒絕、檔案不存在時中止、沒設定時印出警告。Supabase 的憑證能不能驗過 Session pooler，要在第一次設定時確認
 - 每個檔案和它的 `schema_migrations` 紀錄在同一個 transaction 裡，失敗就 rollback。檔案開頭寫 `-- migrate:no-transaction` 則不包 transaction
 - 會擋下的情況：已套用的檔案被改過（比對 checksum）、資料庫有 repo 裡沒有的 migration、編號比已套用的還小的檔案、v1 資料庫（有資料表但沒有 `schema_migrations`）。只要有任何一個資料庫被擋下，這次就什麼都不套用
 - 遇到第一個失敗就停止，後面的檔案和還沒輪到的資料庫都不套用
@@ -482,9 +486,9 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 
 **D5 已實作**：
 - 頁面在 `/admin/archive`（「歷屆紀錄」，從賽事設定頁的「資料備份」進入）。選檔後全部在瀏覽器裡處理：`loadArchive()`（[lib/archive/load.ts](lib/archive/load.ts)）= 解析 JSON → **去個資** → 版本轉換 → Zod 檢查 → 給元件用的 `Archive`。不上傳、不寫入資料庫。壞檔、不認得的版本都回一句說明，不會整頁出錯
-- **去個資是第一步**（[lib/archive/redact.ts](lib/archive/redact.ts)）：只留下檢視頁會顯示的表（tournament、teams、team_members、registrations、matches、match_sets），form_submissions、waivers、pending_waivers、公告整張丟掉；再在任何深度刪掉 `PII_KEYS`（phone、email、birthday）和表單原始答案（`raw_form_payload`、`raw_payload`、`responses`）。`Archive` 的成員型別也沒有這些欄位。**migration 新增個資欄位時要加進 `PII_KEYS`**；`tests/archive.test.ts` 會用 v2 fixture 檢查 registrations 的每個欄位都已歸類
+- **去個資是第一步**（[lib/archive/redact.ts](lib/archive/redact.ts)）：只留下檢視頁會顯示的表（tournament、teams、team_members、registrations、matches、match_sets），form_submissions、waivers、pending_waivers、公告整張丟掉；再在任何深度刪掉 `PII_KEYS`（phone、email、birthday）和表單原始答案（`raw_form_payload`、`raw_payload`、`responses`）。`Archive` 的成員型別也沒有這些欄位。**migration 新增個資欄位時要加進 `PII_KEYS`**；`tests/archive.test.ts` 從 migration 的 SQL 讀出 registrations 的欄位（不是 fixture，fixture 停在產生的那一天），每個都要已經歸類
 - **版本轉換**（[lib/archive/upgrade.ts](lib/archive/upgrade.ts)）：`UPGRADES[n]` 把版本 n 轉成 n+1，依序串起來。沒有 `format_version` 的是 v1。格式變動時：`FORMAT_VERSION` 加 1、加一支轉換、產生一份新版本的 fixture
-- **v1 → v2**（[lib/archive/v1.ts](lib/archive/v1.ts)）：`phase` → stage / tier / round / slot（準決賽的 slot 看 A 隊來自哪一組；小組賽依時間排序）；來源字串（新的「A 組 #1」「準決賽 1 勝者」「5-8 準決賽 2 敗者」、舊的「Group A #1」「Gold Semi 1 W」）→ `team_*_from`，讀不懂的用推導賽制裡同一位置的來源；`skip_*` → `tier_options`；`waiver_signed_at` + `pending_waivers` → `waivers`（已配對的標 `auto_email`，2026-12 決定）；移除 `mode`、`raw_form_payload`、`team_members.role`
+- **v1 → v2**（[lib/archive/v1.ts](lib/archive/v1.ts)）：`phase` → stage / tier / round / slot（準決賽的 slot 看 A 隊來自哪一組；小組賽依時間排序）；來源字串（新的「A 組 #1」「準決賽 1 勝者」「5-8 準決賽 2 敗者」、舊的「Group A #1」「Gold Semi 1 W」）→ `team_*_from`，讀不懂的用推導賽制裡同一位置的來源；`skip_*` → `tier_options`；`waiver_signed_at` + `pending_waivers` → `waivers`（已配對的標 `auto_email`，2026-12 決定）；移除 `mode`、`raw_form_payload`、`team_members.role`；後來才有的 `tie_orders`、`theme_color` 給預設值，`tournament_logos` 是空的。測試拿轉換結果的欄位和 migration SQL 的欄位比對（不是和 fixture 比，fixture 停在產生的那一天）
 - **最終名次**（`finalPlacements()`，[lib/ranking-helpers.ts](lib/ranking-helpers.ts)）：各級決賽、季軍戰；沒打或取消季軍戰時兩支準決賽敗隊並列；不打的級別和銅級以下依預賽成績
 - **fixtures**：`tests/fixtures/backup-2026-v1.json`（2026 南加，去識別化：球員、隊名換成假的，電話、email、生日、表單原始答案、公告內容、場地與連結都移除或換成範例；比分、賽程、技術分數保留），測試要求名次和 2026 年實際結果一致。`tests/fixtures/backup-v2-team.json` 用本機整合測試環境走真的流程產生（隊伍模式、4 組 12 隊、銅級不打季軍戰），資料全是假的
 
@@ -649,23 +653,27 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 
 ## 後台管理
 
-**D17. 「開始新一屆」，由主辦自己執行。**
+**D17. 「開始新一屆」，由主辦自己執行。**（2026-12 修改：配合 D2，「新一屆」幾乎都是換盃賽）
 1. **強制先下載備份**：下載成功前，下一步的按鈕無法點選。伺服器同時存一份快照到 `import_backups`
-2. 選擇保留項目。預設**保留**：賽事名稱、場地、餐廳、規則與表單連結、場地數、比賽時間等設定，以及 admins。預設**清空**：報名、waivers、隊伍、比賽、比分、公告
-3. 年份自動加 1；報名開始 / 截止時間和比賽日清空，強制重新填寫
-4. 輸入 PIN，再輸入賽事名稱確認
-5. tournament 的 id 不變（D1）
+2. **填新的賽事名稱和年份**。年份預填今天的年份（`NEXT_PUBLIC_APP_TZ`），可以和目前相同（北加 2027 之後是南加 2027），不能早於目前；名稱不能空白；名稱和年份不能和目前完全相同
+3. 選擇清空項目。預設**清空**：報名、waivers、隊伍、比賽、比分、公告，以及上一個盃賽的場地與餐廳、規則與表單連結（含回應試算表 ID）、主題色和 logo；預設**停用其他管理員**。主辦可以取消勾選（同一個盃賽的下一屆）。預設**保留**：賽制、場地數、比賽時間
+4. 報名開始 / 截止時間和比賽日清空，強制重新填寫
+5. 輸入自己的 PIN，再輸入**目前的**賽事名稱確認
+6. tournament 的 id 不變（D1）
 - 取代 `scripts/wipe-tournament-data.sql`
+- 原本是「年份自動加 1、設定預設保留」。在一個部署輪流給兩個盃賽用（D2）之後，這會造成：北加換南加時年份變成隔年；新盃賽的首頁「報名」連結還是上一個盃賽的表單；對帳頁讀上一個盃賽的回應試算表，把整份名單列成漏單而且可以一鍵補入；上一個盃賽的主辦還能登入看新盃賽的個資
 
 **D17 已實作**：
 - 頁面在 `/admin/new-season`，從賽事設定頁最下方的「開始新一屆」進入。API：`POST /api/admin/new-season`；RPC `start_new_season()`（已撤銷 anon 的執行權限）。`scripts/wipe-tournament-data.sql` 已刪除
-- 「下載備份」是前端的關卡：`downloadBackup()`（[ExportButton.tsx](app/admin/settings/_components/ExportButton.tsx)）成功產生檔案前，步驟 2–4 都無法操作。真正的保障在伺服器：先用 `buildBackupPayload()` 存一份到 `import_backups`，失敗就中止，和匯入相同。這份快照可以直接用匯入還原（已驗證）
+- 「下載備份」是前端的關卡：`downloadBackup()`（[ExportButton.tsx](app/admin/settings/_components/ExportButton.tsx)，下載本身是 [lib/downloadFrom.ts](lib/downloadFrom.ts)，失敗時拋出錯誤）成功產生檔案前，步驟 2–5 都無法操作。真正的保障在伺服器：先用 `snapshotBeforeChange()` 存一份到 `import_backups`，失敗就中止，和匯入相同。這份快照可以直接用匯入還原（已驗證）
+- **新名稱和年份**：規則在 [lib/newSeason.ts](lib/newSeason.ts) 的 `newSeasonIssue()`（`tests/newSeason.test.ts`），route 先檢查，RPC 再檢查一次（`bad_year`、`blank_name`、`unchanged`）。名稱去頭尾空白、連續空白視為一個後存入。確認頁顯示「賽事名稱：舊 → 新」「年份：舊 → 新」
 - 可選擇清空：報名資料（含表單送出紀錄、waiver）、隊伍、賽程與比分、公告。**清空報名會連帶清空隊伍，清空隊伍會連帶清空賽程**，規則在 [lib/newSeason.ts](lib/newSeason.ts)，RPC 裡再強制一次
-- 設定預設保留；可另外勾選清空「場地與餐廳資訊」「規則與表單連結（含回應試算表 ID）」。賽事名稱、賽制、場地數、比賽時間一律保留，之後在設定頁修改
-- 「保留 admins」的另一個選項是「停用其他管理員」（停用而非刪除，同 D18），執行者自己一定保留
+- 「場地與餐廳資訊」「規則與表單連結（含回應試算表 ID）」「主題色和 logo」預設清空（`DEFAULT_RESET`），可取消勾選。賽制、場地數、比賽時間一律保留，之後在設定頁修改
+- 「停用其他管理員」預設選取（`DEFAULT_DISABLE_OTHER_ADMINS`，停用而非刪除，同 D18），執行者自己一定保留
 - 一律清空：報名開始 / 截止、比賽日，以及**隊伍公開時間**（去年的時間已經過了，不清掉的話新的隊伍一產生就會公開）
 - 「強制重新填寫」的做法：設定頁新增獨立儲存的「日期」區塊（[SeasonDatesForm.tsx](app/admin/settings/_components/SeasonDatesForm.tsx)），有空白時顯示琥珀色提醒。不阻擋其他操作。日期分開儲存，是因為開始新一屆會清空它們，主辦接下來就是要填這幾個
-- 確認方式：自己的 PIN + 輸入賽事名稱（去頭尾空白、連續空白視為一個）。請求帶「頁面上看到的年份」，RPC 鎖住 tournament 列後比對，重複送出或兩位主辦同時執行時，後到的回 409，不會加兩年
+- 確認方式：自己的 PIN + 輸入目前的賽事名稱（去頭尾空白、連續空白視為一個）。請求帶「頁面上看到的名稱和年份」，RPC 鎖住 tournament 列後比對，重複送出或兩位主辦同時執行時，後到的回 409，不會清空兩次。只比年份不夠（同一年換盃賽時年份不變），所以名稱和年份至少要改一個，第一次成功之後兩者就對不上了。route 先檢查「畫面已過期」再檢查輸入的名稱，重複送出才會顯示「已有人開始新一屆」而不是「名稱不相符」
+- RPC 的新參數（`p_new_name`、`p_new_year`、`p_expected_name`，`0006`）都有預設值 null：還沒部署的舊程式不帶它們時，照舊是年份加 1、名稱不變、只比年份
 
 **D18. Admin 管理。**
 - **不分角色**，所有 admin 權限相同
@@ -756,6 +764,7 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 - 姓名用 `pickName()`：先跳過標題符合暱稱別名的題目，找不到才退回全部題目（標題「姓名（中文或英文名）」也含暱稱別名「英文名」）。所以暱稱題排在姓名題前面也不會被當成姓名
 
 **D22. 保留匯入 RPC**，用途限定為「同一個 `format_version` 的備份還原」，作為比賽當天資料出問題時的退路。不同版本的舊備份只能用檢視頁（D5）查看。
+- 匯入**保留**計分修改紀錄（`score_edits`）中比賽仍然存在的部分（2026-12 決定，`0006`）。比賽當天要還原，往往正是在追查比分為什麼錯的時候，不能讓還原把能解釋原因的紀錄一起刪掉。細節見〈備份與還原〉
 
 ## 排名與外觀（2026-12 追加）
 
@@ -785,7 +794,7 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 - 公開戰績表：欄位 勝 / 負 / 局（4:2）/ 分（126:112），排序仍依比值；同分的隊伍標「同分，待主辦決定」或「主辦決定」。「依預賽成績」的區段同樣標示
 
 **D25. 盃賽的主題色和 logo。** 換盃賽時讓使用者一眼看出 App 目前在服務哪個盃賽（D2）
-- 設定頁可以選主題色、上傳 logo。開始新一屆時預設保留（同其他設定）
+- 設定頁可以選主題色、上傳 logo。開始新一屆時預設清空（2026-12 修改，原本預設保留；下一屆通常是另一個盃賽，見 D17）
 - **主題色從預設色盤選**（6–8 色，其中一個是目前的橘色並當作預設值），每一色都確認在深色背景上的文字對比足夠。不開放自由選色
 - **logo 在設定頁上傳，存在資料庫**，限 200KB 以內，接受 PNG、JPG、WebP。不接受 SVG（可以夾帶 script）。存在資料庫是為了讓 logo 跟著備份匯出，歷屆紀錄頁也能顯示當年的 logo 和主題色，而且不用另外設定檔案儲存空間
 - **套用範圍**：App 內的標題列（logo 和盃賽名稱）、按鈕和強調色、瀏覽器的 `theme-color`。**主畫面圖示（PWA manifest 的 icons）和 App 名稱固定是 VolleyPal**，因為手機系統會快取已安裝的圖示，換了也不會更新
@@ -798,7 +807,7 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 - **上傳**：`POST /api/admin/logo`（multipart 的 `file`）/ `DELETE` 移除，`requireUnlockedAdmin()`，不需要 PIN（重新上傳就能復原）。檔案類型**看檔案開頭的位元組**（[lib/logo.ts](lib/logo.ts) 的 `sniffImage()`），不看檔名和瀏覽器送的類型，所以改名成 .png 的 SVG 會被擋。超過 200KB 回 413
 - **標題列**（[AppHeader.tsx](components/nav/AppHeader.tsx)，2026-12 決定）：首頁是 logo + 盃賽名稱；其他頁面是 logo + 兩行（上面小字盃賽名稱、下面原本的頁面標題或返回連結），返回頁面整塊都是返回連結。首頁 Hero 有盃賽 logo 就用它，名稱的漸層跟著主題色
 - **設定頁**：「主題色和 logo」卡片（[BrandingForm.tsx](app/admin/settings/_components/BrandingForm.tsx)），點色塊立即儲存；logo 可上傳、更換、移除（移除要按兩次確認）
-- **開始新一屆**：預設保留；勾選「主題色和 logo」才會改回橘色並刪除 logo（`start_new_season()` 的 `p_reset_branding`）
+- **開始新一屆**：預設改回橘色並刪除 logo（下一屆通常是另一個盃賽，見 D17）；同一個盃賽的下一屆可以取消勾選「主題色和 logo」保留（`start_new_season()` 的 `p_reset_branding`）
 - **備份**：`tournament_logos` 加進備份，`format_version` **沒有加 1**：當時 v2 還沒上線，沒有真的格式 2 備份。比這更早的格式 2 備份（例如 `backup-v2-team.json`）沒有這兩項，匯入時主題色用橘色、沒有 logo；歷屆紀錄頁也一樣
 - **歷屆紀錄頁**：`Archive.theme` / `Archive.logo`。去個資時保留 `tournament_logos`；logo 用 data: URL 顯示（CSP 已允許），`logoDataUrl()` 再檢查一次檔案內容，不合格就不顯示 logo。主題色的 CSS 變數只套在檢視區塊上，所以後台用今年的顏色，檢視區塊用當年的顏色
 

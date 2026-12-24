@@ -4,6 +4,7 @@ import { useState } from "react";
 import { FileSpreadsheet } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { downloadFrom } from "@/lib/downloadFrom";
 
 // Small grid of four CSV download buttons under the JSON backup. One
 // endpoint (`/api/admin/export/csv?kind=…`) serves all four; each button is
@@ -23,24 +24,10 @@ export function CsvExportButtons() {
   async function run(kind: Kind) {
     setBusy(kind);
     try {
-      const res = await fetch(`/api/admin/export/csv?kind=${kind}`);
-      if (!res.ok) {
-        const j = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(j.error ?? `HTTP ${res.status}`);
-      }
-      const disposition = res.headers.get("content-disposition") ?? "";
-      const match = disposition.match(/filename="?([^";]+)"?/);
-      const filename = match?.[1] ?? `volleypal-${kind}.csv`;
-
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      const filename = await downloadFrom(
+        `/api/admin/export/csv?kind=${kind}`,
+        `volleypal-${kind}.csv`,
+      );
       toast.success(`已下載 ${filename}`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));

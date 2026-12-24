@@ -5,6 +5,7 @@ import {
   parseMigrationFiles,
   parseTargets,
   planTarget,
+  sslOptions,
 } from "../scripts/migrate.mjs";
 
 const files = parseMigrationFiles([
@@ -118,6 +119,14 @@ describe("parseTargets", () => {
     ]);
   });
 
+  it("keeps an absolute CA path and refuses a relative one", () => {
+    expect(parseTargets([{ name: "a", url: "postgresql://x", ca: "/secrets/ca.crt" }])).toEqual([
+      { name: "a", url: "postgresql://x", ca: "/secrets/ca.crt" },
+    ]);
+    expect(() => parseTargets([{ name: "a", url: "postgresql://x", ca: "ca.crt" }])).toThrow(/absolute/);
+    expect(() => parseTargets([{ name: "a", url: "postgresql://x", ca: 1 }])).toThrow(/absolute/);
+  });
+
   it("rejects an empty list, a missing field, and duplicate names", () => {
     expect(() => parseTargets([])).toThrow();
     expect(() => parseTargets([{ name: "socal" }])).toThrow(/name.*url/);
@@ -127,5 +136,22 @@ describe("parseTargets", () => {
         { name: "a", url: "y" },
       ]),
     ).toThrow(/Duplicate/);
+  });
+});
+
+describe("sslOptions", () => {
+  const remote = "postgresql://u:p@aws-0-us-west-1.pooler.supabase.com:5432/postgres";
+
+  it("verifies the server when the target has its CA, local or not", () => {
+    expect(sslOptions(remote, "CERT")).toEqual({ ca: "CERT", rejectUnauthorized: true });
+    expect(sslOptions("postgresql://u:p@localhost:55432/postgres", "CERT")).toEqual({
+      ca: "CERT",
+      rejectUnauthorized: true,
+    });
+  });
+
+  it("without a CA: encrypted but unverified remotely, plain locally", () => {
+    expect(sslOptions(remote, null)).toEqual({ rejectUnauthorized: false });
+    expect(sslOptions("postgresql://u:p@127.0.0.1:55432/postgres", null)).toBe(false);
   });
 });

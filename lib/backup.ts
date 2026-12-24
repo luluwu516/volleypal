@@ -12,26 +12,57 @@
  * Admins are deliberately absent (PIN hashes). Everything else of the
  * tournament is in here, PII included, so a backup can rebuild a database
  * mid-event — treat the file accordingly.
+ *
+ * Every table in supabase/migrations is either in BACKUP_TABLES or in
+ * NOT_BACKED_UP; tests/backupTables.test.ts fails until a new table is put
+ * in one of them. A new backed-up table also needs the import RPC and the
+ * archive redaction (lib/archive/redact.ts) to know about it.
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 export const FORMAT_VERSION = 2;
 
-export interface BackupPayload {
+/** Tables with a tournament_id, read whole. */
+const OWNED_TABLES = [
+  "form_submissions",
+  "registrations",
+  "teams",
+  "waivers",
+  "matches",
+  "announcements",
+  /** D25. Absent from backups made before it; read as none. */
+  "tournament_logos",
+] as const;
+
+/** Tables without a tournament_id, reached through their parent. */
+const CHILD_TABLES = {
+  team_members: { fk: "team_id", parent: "teams" },
+  match_sets: { fk: "match_id", parent: "matches" },
+} as const;
+
+/** The payload's lists, one per table, besides the tournament row itself. */
+export const DATA_TABLES = [
+  ...OWNED_TABLES,
+  ...(Object.keys(CHILD_TABLES) as (keyof typeof CHILD_TABLES)[]),
+] as const;
+export type DataTable = (typeof DATA_TABLES)[number];
+
+export const BACKUP_TABLES = ["tournaments", ...DATA_TABLES] as const;
+
+/** Left out on purpose, with why. */
+export const NOT_BACKED_UP: Record<string, string> = {
+  admins: "PIN hashes",
+  score_edits: "scoring audit; kept in place by the import RPC instead",
+  rate_limits: "transient",
+  import_backups: "the snapshots themselves",
+  schema_migrations: "per database, written by the migration script",
+};
+
+export type BackupPayload = {
   format_version: typeof FORMAT_VERSION;
   tournament: Record<string, unknown>;
-  form_submissions: unknown[];
-  registrations: unknown[];
-  teams: unknown[];
-  team_members: unknown[];
-  waivers: unknown[];
-  matches: unknown[];
-  match_sets: unknown[];
-  announcements: unknown[];
-  /** D25. Absent from backups made before it; read as none. */
-  tournament_logos: unknown[];
-}
+} & Record<DataTable, unknown[]>;
 
 /** Null when there is no tournament yet. Throws on any read error: a backup
  *  missing a table is worse than no backup, because it looks complete. */
@@ -46,45 +77,82 @@ export async function buildBackupPayload(
   if (!tournament) return null;
   const tid = tournament.id as string;
 
-  const all = async (table: string) => {
-    const { data, error } = await db.from(table).select("*").eq("tournament_id", tid);
-    if (error) throw error;
-    return data ?? [];
-  };
-  // These two have no tournament_id; reach them through their parents.
-  const childrenOf = async (table: string, fk: string, parentIds: string[]) => {
-    if (parentIds.length === 0) return [];
-    const { data, error } = await db.from(table).select("*").in(fk, parentIds);
-    if (error) throw error;
-    return data ?? [];
-  };
+  // PostgREST caps a response at its max-rows setting (1000 on Supabase) and
+  // cuts the rest silently. A truncated table is the same "looks complete"
+  // failure as a missing one, so the count is checked against what arrived.
+  const complete = (table: string) =>
+    ({ data, error, count }: { data: unknown[] | null; error: unknown; count: number | null }) => {
+      if (error) throw error;
+      const rows = (data ?? []) as Record<string, unknown>[];
+      if (count !== null && count !== rows.length) {
+        throw new Error(`${table} 有 ${count} 筆，但只讀到 ${rows.length} 筆`);
+      }
+      return rows;
+    };
 
-  const [formSubmissions, registrations, teams, waivers, matches, announcements, logos] =
-    await Promise.all([
-      all("form_submissions"),
-      all("registrations"),
-      all("teams"),
-      all("waivers"),
-      all("matches"),
-      all("announcements"),
-      all("tournament_logos"),
-    ]);
-  const [teamMembers, matchSets] = await Promise.all([
-    childrenOf("team_members", "team_id", teams.map((t) => t.id as string)),
-    childrenOf("match_sets", "match_id", matches.map((m) => m.id as string)),
-  ]);
+  const owned = await Promise.all(
+    OWNED_TABLES.map((table) =>
+      db
+        .from(table)
+        .select("*", { count: "exact" })
+        .eq("tournament_id", tid)
+        .then(complete(table)),
+    ),
+  );
+  const out = Object.fromEntries(OWNED_TABLES.map((t, i) => [t, owned[i]])) as Record<
+    string,
+    Record<string, unknown>[]
+  >;
+
+  const children = await Promise.all(
+    Object.entries(CHILD_TABLES).map(([table, { fk, parent }]) => {
+      const ids = out[parent].map((r) => r.id as string);
+      if (ids.length === 0) return Promise.resolve([]);
+      return db
+        .from(table)
+        .select("*", { count: "exact" })
+        .in(fk, ids)
+        .then(complete(table));
+    }),
+  );
+  Object.keys(CHILD_TABLES).forEach((t, i) => (out[t] = children[i]));
 
   return {
     format_version: FORMAT_VERSION,
     tournament,
-    form_submissions: formSubmissions,
-    registrations,
-    teams,
-    team_members: teamMembers,
-    waivers,
-    matches,
-    match_sets: matchSets,
-    announcements,
-    tournament_logos: logos,
+    ...(out as Record<DataTable, unknown[]>),
   };
+}
+
+function errorMessage(e: unknown): string {
+  // PostgrestError isn't an Error instance.
+  return typeof e === "object" && e && "message" in e
+    ? String((e as { message: unknown }).message)
+    : String(e);
+}
+
+/**
+ * Before a destructive change (import, start new season): write the current
+ * state to import_backups. Returns the reason to abort, or null to go ahead;
+ * callers must not touch anything when it isn't null. The stored payload has
+ * the export's shape, so it can be fed straight back through import.
+ */
+export async function snapshotBeforeChange(
+  db: SupabaseClient,
+  adminId: string,
+  reason: string,
+): Promise<string | null> {
+  let snapshot: BackupPayload | null;
+  try {
+    snapshot = await buildBackupPayload(db);
+  } catch (e) {
+    return `無法建立備份，已中止：${errorMessage(e)}`;
+  }
+  if (!snapshot) return null; // nothing to lose
+  const { error } = await db.from("import_backups").insert({
+    created_by: adminId,
+    reason,
+    payload: { ...snapshot, snapshotted_at: new Date().toISOString() },
+  });
+  return error ? `無法建立備份，已中止：${error.message}` : null;
 }

@@ -10,9 +10,19 @@
  * it holds production database passwords), or `--targets <path>`:
  *
  *   [
- *     { "name": "socal",  "url": "postgresql://postgres.xxxx:PASSWORD@aws-0-us-west-1.pooler.supabase.com:5432/postgres" },
+ *     { "name": "socal",  "url": "postgresql://postgres.xxxx:PASSWORD@aws-0-us-west-1.pooler.supabase.com:5432/postgres",
+ *       "ca": "/Users/me/secrets/supabase-prod-ca.crt" },
  *     { "name": "norcal", "url": "postgresql://..." }
  *   ]
+ *
+ * "ca" (optional, absolute path, kept OUTSIDE the repo): the database's CA
+ * certificate, from Supabase Dashboard → Database Settings → SSL
+ * Configuration → Download certificate. With it the server's certificate is
+ * verified (rejectUnauthorized: true), so nobody on the same network (venue
+ * WiFi) can pose as the database and take over a connection that has full
+ * rights on production. A ca file that can't be read aborts the run before
+ * anything connects. Without "ca" the connection is still encrypted but not
+ * verified, and a warning says so.
  *
  * Use Supabase's SESSION pooler string (Dashboard → Connect → Session
  * pooler, port 5432). The direct connection is IPv6-only on the free tier,
@@ -66,6 +76,8 @@ export interface AppliedMigration {
 export interface Target {
   name: string;
   url: string;
+  /** Absolute path of the CA certificate; see the header. */
+  ca?: string;
 }
 
 const FILE_PATTERN = /^(\d{4})_([a-z0-9_]+)\.sql$/;
@@ -187,10 +199,14 @@ export function parseTargets(json: unknown): Target[] {
     ) {
       throw new Error(`Target #${i + 1} needs a "name" and a "url".`);
     }
-    const { name, url } = t as Target;
+    const { name, url, ca } = t as Target;
     if (names.has(name)) throw new Error(`Duplicate target name: ${name}`);
     names.add(name);
-    return { name, url };
+    if (ca === undefined) return { name, url };
+    if (typeof ca !== "string" || !path.isAbsolute(ca)) {
+      throw new Error(`Target ${name}: "ca" must be an absolute file path.`);
+    }
+    return { name, url, ca };
   });
 }
 
@@ -235,14 +251,30 @@ function loadFiles(): MigrationFile[] {
   );
 }
 
-function connect(url: string): pg.Client {
+export type SslOptions = false | { rejectUnauthorized: boolean; ca?: string };
+
+/**
+ * TLS for one target. With its CA (the file's text): verified. Without, a
+ * local database (Docker) gets plain TCP and anything else gets encryption
+ * without verification, as before: Supabase signs with its own CA, not a
+ * public one, so verifying needs the file.
+ */
+export function sslOptions(url: string, caText: string | null): SslOptions {
+  if (caText !== null) return { ca: caText, rejectUnauthorized: true };
   const host = new URL(url).hostname;
   const local = host === "localhost" || host === "127.0.0.1";
-  // Supabase presents a certificate from its own CA, not a public one.
-  return new pg.Client({
-    connectionString: url,
-    ssl: local ? false : { rejectUnauthorized: false },
-  });
+  return local ? false : { rejectUnauthorized: false };
+}
+
+function connect(url: string, caText: string | null): pg.Client {
+  // pg lets sslmode in the URL override the ssl object; drop it so the
+  // choice above is the one used.
+  // Only rewritten when present, so a password is never re-encoded.
+  const u = new URL(url);
+  const connectionString = u.searchParams.has("sslmode")
+    ? (u.searchParams.delete("sslmode"), u.toString())
+    : url;
+  return new pg.Client({ connectionString, ssl: sslOptions(url, caText) });
 }
 
 async function inspect(client: pg.Client) {
@@ -325,10 +357,31 @@ async function main() {
   }
   const files = loadFiles();
 
+  // Every CA file is read before anything connects: a wrong path stops here.
+  const caOf = new Map<string, string | null>();
+  for (const t of targets) {
+    if (!t.ca) {
+      caOf.set(t.name, null);
+      if (sslOptions(t.url, null) !== false) {
+        console.warn(
+          `⚠ ${t.name}：沒有設定 "ca"，連線有加密但不驗證伺服器憑證。` +
+            `到 Supabase Dashboard → Database Settings → SSL Configuration 下載憑證，` +
+            `存在 repo 以外的地方，再在 .migrate-targets.json 加上 "ca": "<絕對路徑>"。`,
+        );
+      }
+      continue;
+    }
+    try {
+      caOf.set(t.name, readFileSync(t.ca, "utf8"));
+    } catch (e) {
+      throw new Error(`${t.name}：讀不到 CA 憑證 ${t.ca}（${(e as Error).message}）。這次什麼都沒套用。`);
+    }
+  }
+
   // Phase 1: inspect everything before touching anything.
   const states = [];
   for (const t of targets) {
-    const client = connect(t.url);
+    const client = connect(t.url, caOf.get(t.name) ?? null);
     await client.connect();
     try {
       const { kind, applied } = await inspect(client);
@@ -376,7 +429,7 @@ async function main() {
 
   // Phase 2: apply, stopping at the first failure anywhere.
   for (const s of work) {
-    const client = connect(s.target.url);
+    const client = connect(s.target.url, caOf.get(s.target.name) ?? null);
     await client.connect();
     try {
       for (const f of s.plan.missingChecksum) {
