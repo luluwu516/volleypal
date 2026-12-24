@@ -86,6 +86,42 @@ describe("allocateTeams: largest remainder (D15)", () => {
       }
     }
   });
+
+  // Fewer classified players than teams (blood type is optional): this once
+  // looped forever. The timeout can't interrupt a synchronous loop — a
+  // regression hangs the run, and CI's 10-minute job limit is what fails it. Each category gets one team per player; the rest of the
+  // teams belong to no category, so the sum is the number of players.
+  it.each([
+    [[1, 2], 8, [1, 2]],
+    [[1, 1, 1, 2], 8, [1, 1, 1, 2]],
+    [[0, 0, 3, 0], 4, [0, 0, 3, 0]],
+  ])("fewer players than teams: %j over %i → %j", (counts, t, want) => {
+    const a = allocateTeams(counts, t);
+    expect(a).toEqual(want);
+    a.forEach((k, i) => expect(k).toBeLessThanOrEqual(counts[i]));
+    expect(a.reduce((s, x) => s + x, 0)).toBe(Math.min(t, counts.reduce((s, c) => s + c, 0)));
+  }, 1000);
+});
+
+describe("together with few classified players", () => {
+  it("64 players, 3 with a blood type, 8 teams: builds, sizes within 2", () => {
+    const players = Array.from({ length: 64 }, (_, i) =>
+      makePlayer(i, { bloodType: i === 0 ? "A" : i < 3 ? "O" : undefined }),
+    );
+    const teams = buildTeams("blood_type_together", players, { teamCount: 8, random: rng(3) });
+    expect(teams).toHaveLength(8);
+    const sizes = teams.map((t) => t.members.length);
+    expect(Math.max(...sizes) - Math.min(...sizes)).toBeLessThanOrEqual(2);
+    expect(new Set(teams.flatMap((t) => t.members.map((p) => p.id))).size).toBe(64);
+    // One team per classified player (1 A, 2 O); the other five belong to no category.
+    expect(teams.map((t) => t.home).sort()).toEqual(["A", "O", "O", null, null, null, null, null]);
+    // Notes stay readable: a home-null team of fill-ins only counts them.
+    for (const t of teams) {
+      const note = teamNote("blood_type_together", t.members);
+      expect(note).toMatch(/^((A|O) 型隊)?含 /);
+      expect(fillsNoted(note)).toBe(t.members.filter((p) => !p.bloodType).length);
+    }
+  }, 2000);
 });
 
 describe("every strategy × team count × foreign cap × missing data", () => {
@@ -205,15 +241,9 @@ describe("together: marking what doesn't fit (D15, D23)", () => {
 describe("foreign cap (D8, team scope)", () => {
   it("impossible caps are refused with a clear error, not forced", () => {
     const players = roster(4, { foreign: true }); // 35 players, 6 foreign
-    expect(() => buildTeams("balanced", players, { teamCount: 4, maxForeignPerTeam: 1, random: rng(1) })).toThrow(
-      TeamBuildError,
-    );
-    try {
-      buildTeams("balanced", players, { teamCount: 4, maxForeignPerTeam: 1, random: rng(1) });
-    } catch (e) {
-      expect((e as Error).message).toContain("外籍");
-      expect((e as Error).message).toContain("6");
-    }
+    const build = () => buildTeams("balanced", players, { teamCount: 4, maxForeignPerTeam: 1, random: rng(1) });
+    expect(build).toThrow(TeamBuildError);
+    expect(build).toThrow(/外籍球員有 6 人/);
   });
 
   it("holds even when the foreign players all share one category", () => {

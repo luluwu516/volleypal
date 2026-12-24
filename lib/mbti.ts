@@ -5,7 +5,6 @@ export type MbtiType =
   | "ISTP" | "ISFP" | "ESTP" | "ESFP";
 
 // Keirsey temperament — the standard 4-way partition of the 16 MBTI codes.
-// Fits our 8-team layout cleanly: 4 buckets × 2 sub-teams = 8.
 export type Temperament = "NF" | "NT" | "SJ" | "SP";
 
 export const MBTI_TYPES: readonly MbtiType[] = [
