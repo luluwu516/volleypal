@@ -4,7 +4,7 @@ import { getAdminSession } from "@/lib/auth/getSession";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { findAdminByPin } from "@/lib/auth/pin";
 import { tryRateLimit, clientIp } from "@/lib/rateLimit";
-import { buildBackupPayload, FORMAT_VERSION } from "@/lib/backup";
+import { DATA_TABLES, FORMAT_VERSION, snapshotBeforeChange } from "@/lib/backup";
 
 // Backup restore: takes a JSON payload matching /api/admin/export's output
 // and replaces the CURRENT tournament wholesale.
@@ -13,7 +13,8 @@ import { buildBackupPayload, FORMAT_VERSION } from "@/lib/backup";
 // payload to the `import_tournament_payload` RPC which wipes and re-inserts
 // every table in a single Postgres transaction. If any row fails (bad enum,
 // orphan FK), Postgres rolls back the whole thing and the snapshot is still
-// on tape.
+// on tape. The scoring audit (score_edits) isn't in backups; the RPC keeps
+// this database's rows for every match the backup also has (0006).
 //
 // PIN-gated (same admin) + rate-limited because this is the most
 // destructive operation in the app.
@@ -28,15 +29,8 @@ const Body = z.object({
       error: `只能匯入格式版本 ${FORMAT_VERSION} 的備份。較舊的備份請用歷屆備份檢視頁查看。`,
     }),
     tournament: Row,
-    form_submissions: z.array(Row).default([]),
-    registrations: z.array(Row).default([]),
-    teams: z.array(Row).default([]),
-    team_members: z.array(Row).default([]),
-    waivers: z.array(Row).default([]),
-    matches: z.array(Row).default([]),
-    match_sets: z.array(Row).default([]),
-    announcements: z.array(Row).default([]),
-    tournament_logos: z.array(Row).default([]),
+    // Every table of lib/backup.ts; one missing from an older file is empty.
+    ...Object.fromEntries(DATA_TABLES.map((t) => [t, z.array(Row).default([])])),
   }),
 });
 
@@ -77,39 +71,16 @@ export async function POST(req: Request) {
     );
   }
 
-  // Auto-snapshot before we touch anything. A bad payload (short field, wrong
-  // enum) can bail mid-insert leaving the tournament in a mangled state — this
-  // row is the "put back what was there" tape. Manual recovery: query
-  // import_backups by created_at, re-POST the payload column to /api/admin/import.
-  let snapshot;
-  try {
-    snapshot = await buildBackupPayload(db);
-  } catch (e) {
-    const message =
-      typeof e === "object" && e && "message" in e
-        ? String((e as { message: unknown }).message)
-        : String(e);
-    return NextResponse.json(
-      { error: `無法建立備份,已中止匯入:${message}`, stage: "snapshot" },
-      { status: 500 },
-    );
-  }
-  if (snapshot) {
-    // Same shape as an export, so it can be fed straight back through here.
-    const { error: backupErr } = await db.from("import_backups").insert({
-      created_by: sess.adminId,
-      reason: `before import of ${tournament.id}`,
-      payload: { ...snapshot, snapshotted_at: new Date().toISOString() },
-    });
-    if (backupErr) {
-      return NextResponse.json(
-        {
-          error: `無法建立備份,已中止匯入:${backupErr.message}`,
-          stage: "snapshot",
-        },
-        { status: 500 },
-      );
-    }
+  // Auto-snapshot before we touch anything: the "put back what was there"
+  // tape. Manual recovery: query import_backups by created_at, re-POST the
+  // payload column to /api/admin/import.
+  const snapshotError = await snapshotBeforeChange(
+    db,
+    sess.adminId,
+    `before import of ${tournament.id}`,
+  );
+  if (snapshotError) {
+    return NextResponse.json({ error: snapshotError, stage: "snapshot" }, { status: 500 });
   }
 
   // Single-shot transactional import. On any failure inside the RPC (bad
