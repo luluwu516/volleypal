@@ -4,9 +4,9 @@
   <img src="public/logo.png" alt="Volleypal logo" width="120" />
 </p>
 
-> A tournament-day operating system for grassroots volleyball: Google Form registration, team balancing, court scheduling, referee rotation, and live scoring in one installable PWA.**
+> A tournament-day operating system for grassroots volleyball: Google Form registration, team review or team balancing, court scheduling, referee planning, live scoring and standings in one installable PWA.
 
-<p>
+<p align="center">
   <img src="https://img.shields.io/badge/Next.js-16-black?logo=next.js" alt="Next.js 16" />
   <img src="https://img.shields.io/badge/React-19-149eca?logo=react&logoColor=white" alt="React 19" />
   <img src="https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white" alt="TypeScript 5" />
@@ -31,46 +31,68 @@
 
 ## Why it exists
 
-VolleyPal collapses the whole day into one installable PWA. Registrations flow in through Google Forms. The balancer drafts teams across zodiac elements or MBTI temperaments. The scheduler assigns courts and referee rotations. Admins score matches from a phone through an atomic Postgres RPC. Spectators watch the same data through a public read-only view, and a locked "referee mode" lets you hand a device to a player-scorer without exposing the rest of the admin surface.
+Volleyball cups run by Taiwanese communities in California are organized by volunteers with a phone in one hand. VolleyPal puts the whole day in one installable PWA. Registrations arrive from Google Forms. Organizers confirm payments, then either review the teams captains registered or let the balancer draft teams. The scheduler builds group play, tiered knockouts and referee assignments. Scores are kept from phones, and players follow live scores and standings on a public, read-only view.
+
+One deployment serves several cups in turn. Each cup sets its own registration mode, format, venue, theme color and logo, and nothing cup-specific is hard-coded. At the end of a season the organizer downloads a backup and starts the next cup on a clean slate. Old backups stay viewable in the browser.
+
+UI text is Traditional Chinese. Code, comments and commits are English.
 
 ---
 
 ## Key Features
 
-### 🎯 Registration → Team Balancing
+### 📝 Registration
 
-- **Google Forms webhook ingestion.** Apps Script POSTs each submission over a shared-secret bearer token with 3× retry, exponential backoff, and a backup log to a `_errors` sheet. The webhook upserts on `(tournament_id, email)`, then falls back to `(name, birthday)` dedup for anonymous submissions.
-- **Four-strategy team balancer:**
-  - `zodiac_together` / `mbti_together`: bucket players by attribute (e.g. Fire signs together), then split each bucket in half with a zigzag snake draft ordered by skill.
-  - `zodiac_mixed` / `mbti_mixed`: spread each attribute across N teams via greedy assignment, then run a local-search swap pass that shrinks a composite imbalance score (skill variance + gender ratio + position distribution).
-- **Fairness rebalancer.** The bucket-size rebalancer only moves a player from the largest to the smallest bucket when the sum-of-squared-deviations cost drops. Every move strictly improves the score.
+- **Two modes.** *Individual:* each player registers and the organizers build the teams. *Team:* a captain registers the whole roster in one form, and organizers confirm per team.
+- **Store first, then process.** Every Google Form submission is saved verbatim in `form_submissions` before anything else happens, parse failures included. Rows that need a person land in a review queue with a reason code (duplicate team, email already on another team, sent after the deadline, roster size out of range, …). Organizers apply, ignore or resolve them; applying skips only that one check.
+- **Waivers as their own table.** Each waiver submission is a row, matched to a registration by email or by hand. Matches can be undone and nothing is ever deleted, so a mistaken match is traceable.
+- **Reconciliation with the response sheets.** A Google service account reads the forms' response spreadsheets (read-only scope, RS256 JWT signed with `node:crypto`, no SDK) and lists rows that never reached the database. Missing rows go through the exact webhook path with one tap. Rows can also be pasted by hand.
+- **Edits and retries are told apart.** Apps Script sends a key built from Google's response ID plus the submit time. A retry repeats the key and is dropped by a unique index; an edited response gets a new key and is processed again.
 
-### 📅 Scheduling & Refereeing
+### 🧮 Team Balancing (individual mode)
 
-- **Round-robin generator** emits `n·(n−1)/2` deterministic pairs. A greedy court/time-slot allocator fills courts without letting a team play two courts at once and avoids back-to-back matches when the slot allows.
-- **Automatic referee rotation.** Each slot picks the referee from resting teams, ranked by a tiered heuristic: skipped last slot AND played last slot > skipped last slot > played last slot > anyone resting.
-- **Knockout auto-fill.** Once group standings settle, the scheduler injects real team IDs into the semifinal shells. Gold and Silver brackets both run, so bottom-half teams still get finals to play.
+- **Classifier × method.** Four classifiers (zodiac element, MBTI temperament, Chinese zodiac trine, blood type) times two methods: *together* (same category on the same team) or *mixed* (every team gets a spread). A ninth strategy, `balanced`, looks only at skill, gender and position.
+- **Any team count.** *Together* gives categories teams in proportion to their size (largest-remainder method), keeps team sizes within 2, and labels teams that took players from other categories ("Water team incl. 2 Air").
+- **Missing data never blocks.** Players without a birthday, MBTI or blood type fill the smaller teams last and are labeled on the board.
+- **Hard foreign-player cap per team**, enforced by swaps and moves. If the roster cannot satisfy the cap, the balancer explains why instead of producing an invalid team.
+
+### 📅 Format, Schedule & Referees
+
+- **Format derived from numbers, not an enum.** From team count, group count (2 or 4), round-robin rounds and per-tier options, `deriveFormat()` derives gold / silver / bronze tiers ("each group's same rank band forms a tier"), cross-over semifinals, finals and third-place games, and which places are ranked by group results. The settings page shows the estimated finish time as you edit.
+- **Structured sources.** Every knockout slot stores where its team comes from (`{type: "group_rank" | "winner" | "loser", …}`). One rule fills any slot whose source is decided; display text is generated from the structure and never parsed.
+- **Taking a result back clears what it filled.** Reopening a finished match empties the downstream slots that have not started yet, and refuses with a list of matches when a dependent match is already under way.
+- **Knockout referees planned up front.** When the schedule is generated, each knockout match gets a referee source (e.g. "loser of gold semifinal 1") that can never be on court in that time slot under any outcome. When no safe choice exists the match is flagged for manual assignment.
 
 ### ⚡ Live Scoring
 
-- **Atomic score bump via Postgres RPC.** An `INSERT ... ON CONFLICT DO UPDATE` inside a stored procedure removes the classic SELECT-then-UPDATE lost-update race (see [Technical Challenges](#5--technical-challenges--solutions)).
-- **Rally-point serve auto-flip.** The serving team updates inside the same transaction as the score, so a network hiccup can't leave the UI showing one server and the DB showing another.
-- **Referee lock mode.** Hand a device to a player-scorer, lock the session to a single `matchId` via PIN, and the server rejects writes outside that scope.
-- **Offline-aware live view.** `navigator.onLine` and the `online`/`offline` events drive a cold-start empty state with a manual retry. After two consecutive fetch failures the client shows a stale-data banner.
+- **Atomic score bump via Postgres RPC.** `INSERT ... ON CONFLICT DO UPDATE` inside a stored procedure, with the serve flip in the same transaction. The RPC locks the match row, so a point cannot land after another phone finished the match.
+- **Two phones on one match.** The scoreboard re-reads every 5 seconds while visible. Status changes carry the status and winner the phone was showing; a stale screen gets a 409 instead of overwriting the other phone's result.
+- **Failures re-read, never roll back.** After an error or timeout the scoreboard reloads the match from the server: a lost response may have been written, and rolling back would invite a double point.
+- **Forfeits** are recorded in one RPC (25:0, 25:0, finished) and only on matches with no points yet.
+- **Referee mode.** An organizer locks the session and hands the phone to a player. A locked session can only reach the scoring pages; every other admin page and write is refused until the PIN is entered again.
 
-### 📣 Announcements
+### 🏆 Standings
 
-- Site-wide broadcasts with three severity levels (info / warn / urgent), TTL-based auto-expiry (1h / 4h / 8h / 1d / permanent), and a global notification bell.
-- Fail-safe polling. The endpoint returns 500 on DB failure instead of an empty 200, so the client keeps the last-good state and marks it stale in the UI.
+- **Tiebreak rules modeled on FIVB:** wins, then head-to-head for two teams, then a mini-table among three or more (wins, set ratio, point ratio among them), then overall set ratio and point ratio. Ratios treat a zero denominator as infinity.
+- **Ties the rules cannot break are decided by the organizers** (draw, playoff) and stored by the set of tied teams, so a later score correction voids the old decision. Knockout slots that depend on an undecided tie stay empty.
+
+### 🛠️ Season & Data
+
+- **Multiple admins, one PIN each** (6–12 digits, unique). Disabling an admin takes effect on their next request; sessions expire 24 hours after login.
+- **Backup and restore.** A versioned JSON backup of every table. Import runs in one transaction after a snapshot of the current state, and keeps the scoring audit log for matches that still exist.
+- **Season archive.** Any past backup opens read-only in the browser: personal data is stripped first, then older formats are upgraded step by step and rendered with the live components. Nothing is uploaded.
+- **New season wizard:** forced backup, new cup name and year, choose what to clear, confirm with PIN and the current cup's name.
+- **Theme color and logo per cup.** The color comes from a palette checked for 4.5:1 contrast; logos are type-checked by their bytes (SVG refused).
 
 ### 🛡️ Production Safety
 
-- Zod validates env vars at build time. A missing or malformed value fails the build with a precise message.
-- The edge proxy injects a per-request CSP nonce with `strict-dynamic`.
-- Before an import wipes a tournament, the endpoint writes a JSONB snapshot to `import_backups`. If the snapshot write fails, the import aborts.
-- Postgres-backed rate limiting fails **open** during DB outages. Missing a rate-limit signal beats locking out a legitimate admin mid-tournament.
-- `node:crypto.timingSafeEqual` guards the form webhook's shared-secret comparison.
-- Resend delivers error-boundary emails with SHA-1 dedup, so a runtime bug can't send a thousand identical notifications.
+- Zod validates env vars, API bodies and webhook payloads.
+- `proxy.ts` sets a per-request CSP nonce with `strict-dynamic`.
+- Postgres-backed rate limiting keyed by IPv4 address or IPv6 /64, failing **open** when the database is down. PIN guessing has a site-wide hourly budget on top of the per-IP limit.
+- The service worker never caches `/admin` pages, which carry registrants' contact details.
+- CSV exports escape formula-like cells.
+- Public polling endpoints are CDN-cached for 3 seconds and pause while the page is hidden, which keeps a full match day inside free-tier quotas.
+- Optional Resend alerts for client errors, deduplicated and capped.
 
 ---
 
@@ -78,70 +100,65 @@ VolleyPal collapses the whole day into one installable PWA. Registrations flow i
 
 ### Stack
 
-| Layer            | Choice                                                                 |
-| ---------------- | ---------------------------------------------------------------------- |
-| **Framework**    | Next.js 16 (App Router, Turbopack, `proxy.ts` edge layer), React 19    |
-| **Language**     | TypeScript 5, strict mode                                              |
-| **Styling**      | Tailwind CSS 4, Radix UI primitives, `class-variance-authority`        |
-| **Database**     | Supabase Postgres (RLS + service_role writes)                          |
-| **Auth**         | `iron-session` cookies for admin, `bcryptjs` PIN hashing               |
-| **Validation**   | Zod (env, API bodies, form-webhook payloads)                           |
-| **Ingestion**    | Google Apps Script → HTTPS webhook (bearer-token auth)                 |
-| **Notifications**| Resend (opt-in, dedup-throttled)                                       |
-| **Testing**      | Vitest, pure-logic units for scheduler, balancer, ranking, zodiac      |
-| **CI/CD**        | GitHub Actions (lint + type-check + build + test), Vercel deploy       |
-| **PWA**          | Custom service worker + manifest, `dvh` layout for mobile viewport     |
+| Layer             | Choice                                                                   |
+| ----------------- | ------------------------------------------------------------------------ |
+| **Framework**     | Next.js 16 (App Router, Turbopack, `proxy.ts`), React 19                 |
+| **Language**      | TypeScript 5, strict mode                                                |
+| **Styling**       | Tailwind CSS 4, Radix UI primitives, shadcn-style components             |
+| **Database**      | Supabase Postgres (RLS, service-role writes, plpgsql RPCs)               |
+| **Auth**          | `iron-session` cookies, `bcryptjs` PIN hashing                           |
+| **Validation**    | Zod                                                                      |
+| **Ingestion**     | Google Apps Script → HTTPS webhook (bearer secret)                       |
+| **Reconciliation**| Google Sheets API via a service account (read-only)                      |
+| **Notifications** | Resend (optional)                                                        |
+| **Testing**       | Vitest (pure logic); SQL verified in local Docker Postgres + PostgREST   |
+| **CI/CD**         | GitHub Actions (lint, build, tests in two time zones), Vercel deploy     |
+| **PWA**           | Custom service worker + manifest                                         |
 
 ### System Architecture
 
 ```mermaid
 flowchart LR
-    subgraph "Registration"
-      GF["Google Form<br/>(participants)"]
+    subgraph "Google"
+      GF["Google Forms<br/>(registration, waiver)"]
       GAS["Apps Script<br/>onFormSubmit"]
+      Sheets["Response sheets"]
     end
 
-    subgraph "Next.js 16 App Router (Vercel)"
-      Proxy["proxy.ts<br/>CSP nonce + admin auth bounce"]
-      APIWebhook["/api/form-webhook<br/>(Zod + timingSafeEqual)"]
-      APIScore["/api/match/:id/score<br/>(rate-limited)"]
-      APIAdmin["/api/admin/*<br/>(iron-session gated)"]
-      RSC["Server Components<br/>public views"]
+    subgraph "Next.js 16 (Vercel)"
+      Proxy["proxy.ts<br/>CSP nonce + admin cookie check"]
+      Webhook["/api/form-webhook<br/>store, then process"]
+      Reconcile["/api/admin/reconcile<br/>service account"]
+      Score["/api/match/:id/*<br/>score · status · forfeit"]
+      Admin["/api/admin/*<br/>session-gated"]
+      Public["/api/scores · /api/announcements<br/>CDN-cached 3s"]
     end
 
     subgraph "Supabase Postgres"
-      Tables[("tournaments · teams · matches<br/>match_sets · registrations · admins")]
-      RPCScore["RPC: bump_match_score()<br/>(atomic score + serve flip)"]
-      RPCLimit["RPC: try_rate_limit()"]
-      Backup[("import_backups (JSONB)")]
-      RLS["RLS: public-readable core<br/>PII locked to service_role"]
+      Subs[("form_submissions · registrations<br/>waivers · teams")]
+      Games[("matches · match_sets<br/>score_edits")]
+      RPC["RPCs: bump_match_score · record_forfeit<br/>replace_teams · confirm_registration<br/>import · start_new_season …"]
+      RLS["RLS: public tables readable<br/>personal data service-role only"]
     end
 
-    Resend["Resend<br/>alerting"]
-    Client["Client PWA<br/>(admin + spectator)"]
+    Client["PWA<br/>(organizers + players)"]
 
-    GF -->|submit| GAS -->|"HTTPS POST<br/>Bearer <secret>"| APIWebhook
-    Client -->|score bump| APIScore
-    Client -->|admin ops| APIAdmin
-    Client -->|public reads| RSC
-    Client -.->|edge| Proxy
-
-    APIWebhook -->|upsert on email| Tables
-    APIScore -->|rpc| RPCScore --> Tables
-    APIScore -->|rpc| RPCLimit
-    APIAdmin -->|snapshot before wipe| Backup
-    RSC -->|anon key| RLS --> Tables
-
-    APIAdmin -.->|error boundary| Resend
-    APIScore -.->|500 alert| Resend
+    GF --> Sheets
+    GF -->|submit| GAS -->|"POST, Bearer secret"| Webhook --> Subs
+    Reconcile -->|read| Sheets
+    Reconcile -->|missing rows| Subs
+    Client --> Score -->|rpc| RPC --> Games
+    Client --> Admin -->|rpc| RPC
+    Client --> Public -->|anon key| RLS --> Games
+    Client -.-> Proxy
 ```
 
 **Data-flow highlights:**
 
-1. **Registration is asynchronous.** Apps Script fires a fire-and-forget webhook with retry/backoff. Participants see a "submitted" confirmation while VolleyPal reconciles the row server-side.
-2. **The edge `proxy.ts` runs before any Node lambda spins up.** It attaches a per-request CSP nonce with `strict-dynamic` and redirects unauthenticated `/admin/*` traffic to the login page.
-3. **Mutating admin writes go through `iron-session`-gated route handlers**, which then delegate score arithmetic to a Postgres stored procedure that owns the atomicity guarantee.
-4. **Public reads use the anon key with RLS-scoped SELECT policies.** The PWA can only see tournaments, teams, matches, sets, and announcements. PII and score-edit audit rows stay invisible to the browser.
+1. **Registration never loses a submission.** The webhook answers 5xx only when storing fails, so Apps Script retries; after that, every outcome is recorded on the stored row. If a trigger stops firing, reconciliation shows exactly which rows are missing.
+2. **`proxy.ts` only checks that the admin cookie exists.** Real session checks (expiry, disabled admins, referee lock) run in the Node runtime on every admin route and page.
+3. **Writes that check before they write run inside one RPC** that locks the tournament or match row first (see [Challenge #3](#challenge-3-check-then-write-races-in-admin-actions)).
+4. **Public reads use the anon key with RLS.** Teams become readable only after their publish time; registrations, waivers, form submissions, admins and the scoring audit are never readable by the browser.
 
 ---
 
@@ -149,13 +166,13 @@ flowchart LR
 
 ### Prerequisites
 
-| Tool               | Version  | Notes                                                 |
-| ------------------ | -------- | ----------------------------------------------------- |
-| Node.js            | ≥ 22     | Matches the CI runner; Turbopack needs modern V8      |
-| npm                | ≥ 10     | `npm install` (see CI note on `npm ci` cross-OS)      |
-| Supabase project   | any tier | Free tier is fine for < 100 concurrent users          |
-| Google account     | —        | For the Apps Script webhook trigger                   |
-| Resend account     | optional | Only if you want error-alert emails                   |
+| Tool             | Version  | Notes                                                    |
+| ---------------- | -------- | -------------------------------------------------------- |
+| Node.js          | ≥ 22     | Matches CI                                               |
+| npm              | ≥ 10     | Use `npm install` (the lockfile is generated on macOS)   |
+| Supabase project | free     | One project serves every cup                             |
+| Google account   | —        | Apps Script triggers; a service account for reconciliation (optional) |
+| Resend account   | optional | Only for error-alert emails                              |
 
 ### 1. Clone & install
 
@@ -171,56 +188,59 @@ npm install
 cp .env.example .env.local
 ```
 
-Fill in `.env.local`:
-
 ```dotenv
-# --- Supabase (Dashboard → Settings → API) ---
+# Supabase (Dashboard → Settings → API)
 NEXT_PUBLIC_SUPABASE_URL=https://<project>.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon-key>
 SUPABASE_SERVICE_ROLE_KEY=<service-role-key>
 
-# --- Session signing (32+ chars) ---
-# openssl rand -hex 32
+# Session signing, 32+ chars: openssl rand -hex 32
 SESSION_COOKIE_SECRET=<64-char-hex>
 
-# --- Shared secret between Apps Script and /api/form-webhook ---
-FORM_WEBHOOK_SHARED_SECRET=<≥16-char random string>
+# Shared with the Apps Script SHARED_SECRET property
+FORM_WEBHOOK_SHARED_SECRET=<random string>
 
-# --- App timezone ---
 NEXT_PUBLIC_APP_TZ=America/Los_Angeles
 
-# --- Email alerting (optional; all three required together) ---
+# Optional: email alerts (all three together)
 RESEND_API_KEY=
 ALERT_EMAIL_TO=
 ALERT_EMAIL_FROM=
+
+# Optional: reconciliation. Base64 of the service account JSON key, one line
+GOOGLE_SERVICE_ACCOUNT_KEY=
 ```
 
-Zod parses these on boot. A missing or malformed value stops the build with a precise message (e.g. `SESSION_COOKIE_SECRET must be ≥ 32 chars, generate with 'openssl rand -hex 32'`).
+Zod checks these at startup and names the variable that is missing or malformed.
 
 ### 3. Provision the database
 
-Apply the migrations in order via the Supabase SQL editor (or `supabase db push` if you use the CLI):
+Migrations live in `supabase/migrations/` (`0001_init.sql` is the baseline; later files only add). Either paste them into the Supabase SQL editor in order, or use the migration runner:
 
-```
-supabase/migrations/
-├── 0001_init.sql               # Schema, enums, updated_at triggers
-├── 0002_rls.sql                # Row-level security policies
-├── 0003_rate_limits.sql        # try_rate_limit() RPC
-├── 0004_atomic_bump_score.sql  # bump_match_score() RPC (race-safe scoring)
-├── 0005_grouping_strategies.sql
-└── 0006_import_backups.sql     # Pre-wipe snapshot table
+```bash
+# .migrate-targets.json (gitignored):
+# [{"name":"prod","url":"postgresql://...","ca":"/abs/path/prod-ca.crt"}]
+npm run migrate            # show status (read-only)
+npm run migrate -- up      # show the plan, type "yes", apply
 ```
 
-### 4. Wire up Google Forms → Webhook
+The runner records a checksum per file and refuses to run if an applied file was edited. With `ca` set it verifies the server certificate.
 
-1. Open [script.google.com](https://script.google.com) → **New project**.
-2. Paste `google-apps-script/createForm.gs` into `Code.gs`.
-3. Open **File → Project properties → Script properties** and set:
-   - `SUPABASE_WEBHOOK_URL` = `https://<your-app>.vercel.app/api/form-webhook`
-   - `SHARED_SECRET` = same value as `FORM_WEBHOOK_SHARED_SECRET` in Vercel
-   - `TOURNAMENT_ID` = the UUID of your `tournaments` row
-4. Run `createVolleyPalForm` (approve permissions on first run). The Apps Script log prints the public form URL, edit URL, and responses-backup spreadsheet URL.
-5. Smoke-test with `testOnFormSubmit`, then check the Supabase `registrations` table.
+Create the tournament row and the first admin:
+
+```sql
+insert into tournaments (name, year) values ('VolleyPal', 2027) returning id;
+```
+
+```bash
+node scripts/hash-pin.mjs <admin name>   # prompts for the PIN, prints an INSERT
+```
+
+Everything else (registration mode, format, venue, dates, theme) is set on the admin settings page.
+
+### 4. Wire up Google Forms
+
+Scripts and setup steps are in [`google-apps-script/`](google-apps-script/README.md) (instructions in Traditional Chinese): a captain team form, an individual form, waiver forms, scripts to attach to an existing form, and the service-account setup for reconciliation.
 
 ### 5. Run locally
 
@@ -228,12 +248,9 @@ supabase/migrations/
 npm run dev         # http://localhost:3000
 ```
 
-### 6. Ship it
+### 6. Deploy
 
-```bash
-npm run build       # Turbopack production build
-npm start           # or push to Vercel; env vars auto-inject
-```
+Push to a Vercel project and set the same environment variables there. Vercel Cron calls `/api/health` daily (see `vercel.json`) so a free Supabase project does not pause between seasons.
 
 ---
 
@@ -241,25 +258,21 @@ npm start           # or push to Vercel; env vars auto-inject
 
 ### Challenge #1: Lost-update race in the scoring hot path
 
-**Symptom.** During load-testing with two tabs open on the same match, scores went missing. Both admins tapped `+1`, both saw the score go from 10 to 11, but the DB settled on 11 instead of 12.
+**Symptom.** Two phones scoring the same match: both tap `+1`, both read 10, both write 11. One point disappears.
 
-**Root cause.** The original route handler used the classic anti-pattern:
+**Root cause.** A SELECT followed by an UPDATE. Under read-committed isolation both transactions read the same value and the second commit silently overwrites the first. The serve flip, done as a second round-trip, widened the window.
 
-```ts
-// ❌ Lost-update: both callers read 10, both write 11.
-const { data: current } = await db.from("match_sets").select("score_a").eq(...).single();
-await db.from("match_sets").update({ score_a: current.score_a + 1 }).eq(...);
-```
-
-Under Postgres's default read-committed isolation, two concurrent transactions read the pre-image, both increment, and the second commit overwrites the first with no warning. The serve-flip logic doubled the race window because it ran as a second round-trip.
-
-**Solution.** Push the read-modify-write into a single Postgres stored procedure. Postgres's row-level lock then serialises the two writes for us:
+**Solution.** Move the read-modify-write into one stored procedure:
 
 ```sql
 create or replace function bump_match_score(
   p_match_id uuid, p_set_no int, p_side text, p_delta int
 ) returns jsonb language plpgsql as $$
 begin
+  -- Lock the match first: a phone that just finished the match makes this
+  -- wait, then fail with match_finished, instead of scoring after the end.
+  select status into v_status from matches where id = p_match_id for update;
+
   insert into match_sets (match_id, set_no, score_a, score_b)
   values (...)
   on conflict (match_id, set_no) do update set
@@ -269,50 +282,67 @@ begin
     ...
   returning * into updated_set;
 
-  -- Serve flip bundled into the same transaction.
+  -- Serve flip in the same transaction.
   if p_delta > 0 then update matches set serving_team_id = ... end if;
-
   return to_jsonb(updated_set);
 end;
 $$;
 ```
 
-Two supporting pieces round this out:
+A per-(admin, match, IP) limit of 60 writes a minute stops a stuck finger, and the route returns a generic error while logging the Postgres error server-side.
 
-- A per-`(admin, match, ip)` rate limit of 60 writes/min (`tryRateLimit(...)`) protects the RPC from stuck-finger flooding.
-- A try/catch returns a generic 500 to the client and logs the full pg error server-side, so a hostile caller can't read `pgcode` or column names.
-
-**Result.** Zero lost updates across the load-test scenarios. Round-trips per point dropped by half. The scoring endpoint became one of the smallest and most auditable files in the tree.
+**Result.** Concurrent taps all count, and a point can never be written into a finished match.
 
 ---
 
-### Challenge #2: CSP + Server Components + Next.js 16's renamed `proxy.ts`
+### Challenge #2: CSP, Server Components and Next.js 16's `proxy.ts`
 
-**Symptom.** After tightening Content Security Policy from `unsafe-inline` scripts to a per-request nonce, React's inline hydration scripts got blocked and the app stopped booting.
+**Symptom.** Replacing `unsafe-inline` scripts with a nonce blocked React's inline hydration scripts and the app stopped booting.
 
 **Constraints.**
 
-- Next.js 16 renamed `middleware.ts` to `proxy.ts`. If both files exist, the build hard-errors.
-- The nonce must regenerate on each request. A stable nonce is a static allowlist.
-- Node crypto (which `iron-session` depends on) does not run at the edge, so full session validation cannot happen inside `proxy.ts`.
-- Static assets (`_next/static/*`, `sw.js`, PWA manifest) have no injectable surface and should skip the CSP injection cost.
+- Next.js 16 renamed `middleware.ts` to `proxy.ts`; having both fails the build.
+- The nonce must change on every request.
+- `iron-session` needs Node crypto, so full session validation cannot happen in the proxy.
+- Static assets (`_next/static/*`, `sw.js`, the manifest) need no CSP work.
 
-**Solution.** One edge proxy that does both jobs:
+**Solution.** One proxy with two jobs:
 
-1. A cookie-presence check for `volleypal_admin` redirects unauth'd `/admin/*` traffic to `/admin/login?next=<original>`. Full session validation runs downstream in the Node runtime via `getAdminSession()`.
-2. A fresh base64 nonce lands on both the request headers (so RSC can read it via `headers()`) and the response's `Content-Security-Policy`. A regex allowlist skips CSP injection on paths with no injectable surface.
+1. If the `volleypal_admin` cookie is missing, `/admin/*` redirects to the login page. Full validation runs later in `getAdminSession()`.
+2. A fresh nonce goes on the request headers (Server Components read it via `headers()`) and into the response's `Content-Security-Policy`.
 
-The critical directive: `script-src 'self' 'nonce-<nonce>' 'strict-dynamic'`. The nonce validates the initial hydration scripts, and `strict-dynamic` lets those trusted scripts pull in chunk-loaded JS without listing each URL. The `connect-src` scope stays at `'self' https://*.supabase.co`, so a compromised script cannot exfiltrate to arbitrary origins.
+The key directive is `script-src 'self' 'nonce-<nonce>' 'strict-dynamic'`: the nonce admits the hydration scripts, and `strict-dynamic` lets them load chunks. `connect-src` allows only `'self'` and the Supabase origin, which the scoreboard reads directly with the anon key.
 
-**Result.** Full nonce-based CSP with no `unsafe-inline` on scripts. Latency added at the edge stays inside noise (one `crypto.randomUUID()` and a string join per request). The `/admin/*` cookie check runs before we pay for a Node lambda cold start on a would-be attacker.
+**Result.** Nonce-based CSP with no `unsafe-inline` scripts, at the cost of one random value per request.
+
+---
+
+### Challenge #3: Check-then-write races in admin actions
+
+**Symptom.** Several organizers work from their own phones on match day. A code review found the same pattern in many routes: read, check a rule, then write in a separate request. Two confirmations at once could both see the last free spot; two "generate teams" taps could both delete and both insert; a phone left on an old screen could overwrite a result another phone had just recorded.
+
+**Solution.** Two tools, used together:
+
+- **The check and the write in one RPC, behind a row lock.** `confirm_registration()`, `replace_teams()`, `edit_team()`, `set_tie_order()`, `start_new_season()` and others lock the tournament row before counting, so concurrent requests queue and each one sees what the previous one wrote. A failure halfway rolls everything back.
+- **The request carries what the screen showed.** The route compares it (team count, match status and winner, roster, tie order) with the database and returns 409 when they differ. Conditional writes (`... where status = <expected>`) close the gap between the check and the update.
+
+**Result.** Verified in a local Docker Postgres + PostgREST setup by firing five identical requests at once, repeated several rounds: exactly one succeeds each time, and the old code failed the same test.
+
+---
+
+### Challenge #4: Tournament formats without an enum
+
+**Symptom.** The first version listed formats ("8 teams", "6 teams", …). Every new team count meant a new option, and "how many teams" was mixed up with "which placement games to play".
+
+**Solution.** `deriveFormat()` derives everything from four numbers and per-tier options, with one rule: each tier takes 4 / G places from each of the G groups; with 2 groups and an odd group size, the leftover place forms a 2-team tier. The scheduler, auto-fill, bracket view, referee planner and finish-time estimate all consume its output.
+
+**Result.** Tests enumerate every valid setting (2 groups with 4–16 teams, 4 groups with 8–16, every tier option) and check the scheduler's matches against what `deriveFormat()` promises. The referee planner is played out under four win/loss patterns per setting to check that no referee is ever on court in their own slot.
 
 ---
 
 ### 🧨 Bonus: "import & wipe" data safety
 
-**Problem.** The admin "import tournament from JSON" endpoint wipes the current tournament before writing the new rows. A mid-import failure leaves the tournament in an unrecoverable state.
-
-**Solution.** Before the wipe, the endpoint builds an export-shaped JSONB snapshot of the current tournament and inserts it into `import_backups`, tagged with the admin ID and a reason string. If the snapshot write fails, the import aborts before touching production data. Any import operation is recoverable via a single `INSERT ... SELECT` back from the backup.
+Importing a backup replaces the current tournament. Before that, the route stores a snapshot of the current state in `import_backups` and aborts if the snapshot fails. The import itself is one RPC: a failure leaves the old data in place. Every table read for a backup is counted (`count: "exact"`) and the backup fails if the count differs, because PostgREST silently truncates at 1,000 rows.
 
 ---
 
@@ -320,20 +350,23 @@ The critical directive: `script-src 'self' 'nonce-<nonce>' 'strict-dynamic'`. Th
 
 ### Test strategy
 
-Pure-logic units live in `tests/`, exercised by Vitest:
+1,222 Vitest tests in 47 files cover the pure logic, including:
 
-- `scheduler.test.ts`: round-robin correctness, no team plays two courts in one slot, referees never overlap with playing teams, referee rotation avoids back-to-back assignments.
-- `teamBalancer.test.ts`: snake-draft skill balance, attribute-spread invariants, monotonic imbalance reduction across the local-search swap pass.
-- `ranking.test.ts`: full tiebreak ladder (wins → total points → set ratio → point ratio), forfeits, partial-set finishes.
-- `zodiac.test.ts`: cusp-date correctness (`elementFromBirthday`).
+- `tournamentFormat.test.ts`, `scheduler.test.ts`, `knockoutReferees.test.ts`, `autoFill.test.ts`: every valid format, scheduled and played out.
+- `teamBalancer.test.ts`: 9 strategies × 4–16 teams × with and without a foreign-player cap and missing data.
+- `ranking.test.ts`, `tieBreaks.test.ts`: the tiebreak ladder, including three-way ties and the legacy rule used for old backups.
+- `formParse.test.ts`, `teamForm.test.ts`, `formProcess.test.ts`, `reconcile.test.ts`: webhook parsing reads the question titles straight from the Apps Script files, so renaming a question fails the build.
+- `classifiers.test.ts`: the lunar new year table compared day by day with ICU for 1930–2050.
+- `backupTables.test.ts`, `archive.test.ts`: every table and column found in the migrations must be either backed up or listed as intentionally not, and every registration column must be classified as personal data or not.
 
-Postgres RPCs (`bump_match_score`, `try_rate_limit`) run against a real Supabase branch out-of-band. They stay out of CI to avoid coupling CI to the Supabase quota.
+Postgres RPCs are not run in CI. SQL changes are verified against a local Docker Postgres + PostgREST stack before they ship.
 
 ```bash
 npm test              # one-shot run
 npm run test:watch    # dev loop
-npm run lint          # ESLint (Next.js + TS config)
-npm run build         # type-check + Turbopack production build
+npm run lint          # ESLint
+npx tsc --noEmit      # type-check
+npm run build         # production build
 ```
 
 ### CI Pipeline
@@ -341,19 +374,17 @@ npm run build         # type-check + Turbopack production build
 `.github/workflows/ci.yml` runs on every push and PR to `main`:
 
 ```yaml
-- Lint          (eslint)
-- Type-check    (tsc via next build)
-- Build         (Turbopack, with placeholder envs)
-- Test          (vitest run)
+- Lint    (eslint)
+- Build   (next build, placeholder env)
+- Test    (vitest run)
+- Test    (vitest run, TZ=Asia/Taipei)
 ```
 
-Placeholder env values inject at build time. Real secrets only need to exist at runtime. The env schema's `min(8)` floor on shared secrets keeps the CI placeholder acceptable and still catches copy-paste mistakes in production.
+The second test run catches code that only works in the developer's time zone.
 
 ### Code hygiene
 
-- Strict TypeScript across the tree (`tsconfig.json`).
-- Zod at each boundary (env, webhook body, API bodies), so invalid input cannot leak into business logic.
-- RLS-first schema. A leaked anon key only exposes public tournament data. `registrations`, `admins`, and `score_edits` stay service-role-only.
-- Timezone-safe date handling via `date-fns-tz`, configurable per deployment (`NEXT_PUBLIC_APP_TZ`).
-- Zero `any`, zero `// @ts-expect-error`, zero `eslint-disable` in production paths.
-
+- Strict TypeScript; no `any`, `@ts-expect-error` or `eslint-disable` in app code.
+- Zod at every boundary.
+- RLS on every table; new functions revoke `execute` from `public`, `anon` and `authenticated`.
+- Times shown with `date-fns-tz` in the deployment's time zone (`NEXT_PUBLIC_APP_TZ`).
