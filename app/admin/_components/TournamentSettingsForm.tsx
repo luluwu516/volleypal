@@ -34,7 +34,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
+import { IntField, type IntFieldProps } from "@/components/admin/IntField";
 import { OptionListEditor } from "@/components/admin/OptionListEditor";
+import { intInputIssue, parseIntInput } from "@/lib/intInput";
 
 interface Props {
   tournament: Tournament;
@@ -57,7 +59,7 @@ export function TournamentSettingsForm({
 }: Props) {
   const router = useRouter();
   const [name, setName] = useState(tournament.name);
-  const [year, setYear] = useState(tournament.year);
+  const [year, setYear] = useState(String(tournament.year));
   const [strategy, setStrategy] = useState<GroupingStrategy>(
     tournament.grouping_strategy,
   );
@@ -76,18 +78,20 @@ export function TournamentSettingsForm({
   const [groupRounds, setGroupRounds] = useState(
     clampGroupRounds(tournament.group_rounds),
   );
-  const [numCourts, setNumCourts] = useState(tournament.num_courts);
+  const [numCourts, setNumCourts] = useState(String(tournament.num_courts));
   const [matchDuration, setMatchDuration] = useState(
-    tournament.match_duration_min,
+    String(tournament.match_duration_min),
   );
   const [groupTimeLimit, setGroupTimeLimit] = useState(
-    tournament.group_stage_time_limit_min ?? 0,
+    String(tournament.group_stage_time_limit_min ?? 0),
   );
-  const [maxActive, setMaxActive] = useState(tournament.max_active_participants);
-  const [maxNonTw, setMaxNonTw] = useState(tournament.max_non_taiwanese);
+  const [maxActive, setMaxActive] = useState(
+    String(tournament.max_active_participants),
+  );
+  const [maxNonTw, setMaxNonTw] = useState(String(tournament.max_non_taiwanese));
   const [regMode, setRegMode] = useState<RegistrationMode>(tournament.registration_mode);
-  const [minTeamSize, setMinTeamSize] = useState(tournament.min_team_size);
-  const [maxTeamSize, setMaxTeamSize] = useState(tournament.max_team_size);
+  const [minTeamSize, setMinTeamSize] = useState(String(tournament.min_team_size));
+  const [maxTeamSize, setMaxTeamSize] = useState(String(tournament.max_team_size));
   const teamMode = regMode === "team";
   const [nonTwScope, setNonTwScope] = useState<NonTaiwaneseScope>(
     tournament.non_taiwanese_scope ?? "none",
@@ -113,29 +117,73 @@ export function TournamentSettingsForm({
   const [nearby, setNearby] = useState(tournament.venue_nearby ?? "");
   const [busy, setBusy] = useState(false);
 
+  const yearField: IntFieldProps = {
+    id: "year", label: "賽事年份", value: year, onChange: setYear, min: 2000, max: 2100,
+  };
+  const minTeamSizeField: IntFieldProps = {
+    id: "minTeamSize", label: "每隊人數下限", value: minTeamSize, onChange: setMinTeamSize, min: 1, max: 30,
+  };
+  const maxTeamSizeField: IntFieldProps = {
+    id: "maxTeamSize", label: "每隊人數上限", value: maxTeamSize, onChange: setMaxTeamSize, min: 1, max: 30,
+  };
+  const courtsField: IntFieldProps = {
+    id: "courts", label: "場地數", value: numCourts, onChange: setNumCourts, min: 1, max: 6,
+  };
+  const durationField: IntFieldProps = {
+    id: "duration", label: "每場長度 (分)", value: matchDuration, onChange: setMatchDuration, min: 10, max: 120,
+  };
+  const timeLimitField: IntFieldProps = {
+    id: "limit", label: "預賽單場時間上限 (分)", value: groupTimeLimit, onChange: setGroupTimeLimit, min: 0, max: 120,
+  };
+  const maxActiveField: IntFieldProps = {
+    id: "maxActive", label: "總球員數上限", value: maxActive, onChange: setMaxActive, min: 8, max: 200,
+  };
+  const maxNonTwField: IntFieldProps = {
+    id: "maxNonTw",
+    label: nonTwScope === "team" ? "每隊非台灣人上限" : "非台灣人上限",
+    value: maxNonTw,
+    onChange: setMaxNonTw,
+    min: 0,
+    max: parseIntInput(maxActive) ?? undefined,
+  };
+  // The ones on screen, top to bottom: save() stops at the first blank one.
+  const shownIntFields = [
+    yearField,
+    ...(teamMode ? [minTeamSizeField, maxTeamSizeField] : []),
+    courtsField,
+    durationField,
+    timeLimitField,
+    maxActiveField,
+    ...(nonTwScope !== "none" ? [maxNonTwField] : []),
+  ];
+  const timeLimitMin = parseIntInput(groupTimeLimit);
+
   // The PATCH body, in the shape the route takes. Only the fields that
   // differ from `baseline` are sent: an admin saving the lunch list from a
   // page opened hours ago must not send back the stale values of everything
   // else (re-enabling the player broadcast someone just turned off, or
   // undoing the team count the scheduler wrote).
+  // Number fields are compared as numbers, so retyping the same value is no
+  // change. A blank one is null here; save() never sends it.
   const values = {
     name,
-    year,
+    year: parseIntInput(year),
     grouping_strategy: strategy,
     num_teams: numTeams,
     num_groups: numGroups,
     group_rounds: groupRounds,
     tier_options: fromTierSwitches(tierSwitches),
     day_starts_at: dayStartsAt,
-    num_courts: numCourts,
-    match_duration_min: matchDuration,
-    group_stage_time_limit_min: groupTimeLimit || null,
-    max_active_participants: maxActive,
-    max_non_taiwanese: maxNonTw,
+    num_courts: parseIntInput(numCourts),
+    match_duration_min: parseIntInput(matchDuration),
+    // null means "no limit" in this column, so blank has to be undefined.
+    group_stage_time_limit_min: timeLimitMin === null ? undefined : timeLimitMin || null,
+    max_active_participants: parseIntInput(maxActive),
+    max_non_taiwanese: parseIntInput(maxNonTw),
     non_taiwanese_scope: nonTwScope,
     registration_mode: regMode,
-    min_team_size: minTeamSize,
-    max_team_size: maxTeamSize,
+    min_team_size: parseIntInput(minTeamSize),
+    max_team_size: parseIntInput(maxTeamSize),
     allow_player_broadcast: allowBroadcast,
     rules_doc_url: rulesUrl.trim() || null,
     registration_form_url: regUrl.trim() || null,
@@ -155,9 +203,17 @@ export function TournamentSettingsForm({
   // router.refresh() it may carry another admin's change, and comparing
   // against it would make this page's stale input look like an edit.
   const [baseline, setBaseline] = useState(values);
+  // Emptied, then hidden by switching the mode or the quota scope: the
+  // organizer can't see it to fix it, so it keeps its saved value.
+  const hiddenBlank = (k: string, v: unknown) =>
+    v === null &&
+    ((!teamMode && (k === "min_team_size" || k === "max_team_size")) ||
+      (nonTwScope === "none" && k === "max_non_taiwanese"));
   const changes = Object.fromEntries(
     Object.entries(values).filter(
-      ([k, v]) => JSON.stringify(v) !== JSON.stringify(baseline[k as keyof typeof values]),
+      ([k, v]) =>
+        !hiddenBlank(k, v) &&
+        JSON.stringify(v) !== JSON.stringify(baseline[k as keyof typeof values]),
     ),
   );
   const dirty = Object.keys(changes).length > 0;
@@ -178,15 +234,24 @@ export function TournamentSettingsForm({
       toast.info("沒有變更");
       return;
     }
-    if (teamMode && minTeamSize > maxTeamSize) {
+    for (const f of shownIntFields) {
+      const issue = intInputIssue(f.label, f.value);
+      if (issue) {
+        toast.error(issue);
+        // The save bar floats, so the field may be screens away.
+        document.getElementById(f.id)?.focus();
+        return;
+      }
+    }
+    if (teamMode && Number(minTeamSize) > Number(maxTeamSize)) {
       toast.error("每隊人數下限不能大於上限");
       return;
     }
-    if (nonTwScope === "tournament" && maxNonTw > maxActive) {
+    if (nonTwScope === "tournament" && Number(maxNonTw) > Number(maxActive)) {
       toast.error("非台灣配額不能超過總人數上限");
       return;
     }
-    const sent = values;
+    const sent = { ...baseline, ...changes };
     setBusy(true);
     try {
       const res = await fetch(`/api/admin/tournament/${tournament.id}`, {
@@ -236,24 +301,14 @@ export function TournamentSettingsForm({
           />
         </div>
         <div>
-          <Label htmlFor="year">賽事年份</Label>
-          <Input
-            id="year"
-            type="number"
-            min={2000}
-            max={2100}
-            value={year}
-            onChange={(e) => setYear(Number(e.target.value))}
-          />
+          <IntField {...yearField} />
         </div>
         <RegistrationModeField
           mode={regMode}
           onMode={setRegMode}
           lock={modeLock}
-          minTeamSize={minTeamSize}
-          onMinTeamSize={setMinTeamSize}
-          maxTeamSize={maxTeamSize}
-          onMaxTeamSize={setMaxTeamSize}
+          minTeamSize={minTeamSizeField}
+          maxTeamSize={maxTeamSizeField}
         />
         <TournamentSizeSection
           numTeams={numTeams}
@@ -280,47 +335,23 @@ export function TournamentSettingsForm({
         )}
 
         <div>
-          <Label htmlFor="courts">場地數</Label>
-          <Input
-            id="courts"
-            type="number"
-            min={1}
-            max={6}
-            value={numCourts}
-            onChange={(e) => setNumCourts(Number(e.target.value))}
-          />
+          <IntField {...courtsField} />
         </div>
         <div>
-          <Label htmlFor="duration">每場長度 (分)</Label>
-          <Input
-            id="duration"
-            type="number"
-            min={10}
-            max={120}
-            value={matchDuration}
-            onChange={(e) => setMatchDuration(Number(e.target.value))}
-          />
+          <IntField {...durationField} />
         </div>
         <MatchDaySection
           numTeams={numTeams}
           numGroups={numGroups}
           groupRounds={groupRounds}
           tierSwitches={tierSwitches}
-          numCourts={numCourts}
-          matchDuration={matchDuration}
+          numCourts={parseIntInput(numCourts)}
+          matchDuration={parseIntInput(matchDuration)}
           dayStartsAt={dayStartsAt}
           onDayStartsAt={setDayStartsAt}
         />
         <div>
-          <Label htmlFor="limit">預賽單場時間上限 (分)</Label>
-          <Input
-            id="limit"
-            type="number"
-            min={0}
-            max={120}
-            value={groupTimeLimit}
-            onChange={(e) => setGroupTimeLimit(Number(e.target.value))}
-          />
+          <IntField {...timeLimitField} />
           <p className="text-xs text-muted-foreground mt-1">
             時間到當下比分高的一方獲勝。留 0 = 不限時，照正規規則打到三戰兩勝。
           </p>
@@ -332,15 +363,7 @@ export function TournamentSettingsForm({
           </p>
           <div className="flex flex-col gap-3">
             <div>
-              <Label htmlFor="maxActive">總球員數上限</Label>
-              <Input
-                id="maxActive"
-                type="number"
-                min={8}
-                max={200}
-                value={maxActive}
-                onChange={(e) => setMaxActive(Number(e.target.value))}
-              />
+              <IntField {...maxActiveField} />
             </div>
             <div>
               <Label htmlFor="nonTwScope">非台灣人名額</Label>
@@ -357,17 +380,7 @@ export function TournamentSettingsForm({
             </div>
             {nonTwScope !== "none" && (
               <div>
-                <Label htmlFor="maxNonTw">
-                  {nonTwScope === "team" ? "每隊非台灣人上限" : "非台灣人上限"}
-                </Label>
-                <Input
-                  id="maxNonTw"
-                  type="number"
-                  min={0}
-                  max={maxActive}
-                  value={maxNonTw}
-                  onChange={(e) => setMaxNonTw(Number(e.target.value))}
-                />
+                <IntField {...maxNonTwField} />
                 <p className="text-xs text-muted-foreground mt-1">
                   {teamMode
                     ? nonTwScope === "team"
@@ -811,8 +824,9 @@ function MatchDaySection({
   numGroups: 2 | 4;
   groupRounds: number;
   tierSwitches: TierSwitches;
-  numCourts: number;
-  matchDuration: number;
+  /** null while the field is blank. */
+  numCourts: number | null;
+  matchDuration: number | null;
   dayStartsAt: string;
   onDayStartsAt: (v: string) => void;
 }) {
@@ -822,11 +836,6 @@ function MatchDaySection({
     groupRounds,
     tierOptions: fromTierSwitches(tierSwitches),
   });
-  const courts = Math.max(1, numCourts || 1);
-  const duration = Math.max(1, matchDuration || 1);
-  const end = estimateDayEnd(format, courts, duration, dayStartsAt || DEFAULT_START);
-  const refs = refereeCoverage(numTeams, courts, numGroups);
-  const lateHour = `${Math.floor(LATE_FINISH_MIN / 60)}:${String(LATE_FINISH_MIN % 60).padStart(2, "0")}`;
 
   return (
     <div className="flex flex-col gap-2">
@@ -844,6 +853,46 @@ function MatchDaySection({
         </p>
       </div>
 
+      {numCourts !== null && numCourts > 0 && matchDuration !== null && matchDuration > 0 ? (
+        <DayEstimate
+          format={format}
+          numTeams={numTeams}
+          numGroups={numGroups}
+          courts={numCourts}
+          duration={matchDuration}
+          dayStartsAt={dayStartsAt}
+        />
+      ) : (
+        <p className="rounded-md border border-border/60 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+          填好場地數和每場長度後，這裡會顯示預估結束時間。
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The estimate itself; only rendered with a usable court count and length. */
+function DayEstimate({
+  format,
+  numTeams,
+  numGroups,
+  courts,
+  duration,
+  dayStartsAt,
+}: {
+  format: ReturnType<typeof deriveFormat>;
+  numTeams: number;
+  numGroups: 2 | 4;
+  courts: number;
+  duration: number;
+  dayStartsAt: string;
+}) {
+  const end = estimateDayEnd(format, courts, duration, dayStartsAt || DEFAULT_START);
+  const refs = refereeCoverage(numTeams, courts, numGroups);
+  const lateHour = `${Math.floor(LATE_FINISH_MIN / 60)}:${String(LATE_FINISH_MIN % 60).padStart(2, "0")}`;
+
+  return (
+    <>
       <div
         className={
           "rounded-md border px-3 py-2 text-xs flex flex-wrap gap-x-4 gap-y-1 tabular-nums " +
@@ -884,7 +933,7 @@ function MatchDaySection({
           {courts} 個場地需要 ≥ {refs.minTeams} 隊。
         </p>
       )}
-    </div>
+    </>
   );
 }
 
@@ -965,18 +1014,14 @@ function RegistrationModeField({
   onMode,
   lock,
   minTeamSize,
-  onMinTeamSize,
   maxTeamSize,
-  onMaxTeamSize,
 }: {
   mode: RegistrationMode;
   onMode: (m: RegistrationMode) => void;
   /** Why it can't be switched, or null. */
   lock: string | null;
-  minTeamSize: number;
-  onMinTeamSize: (n: number) => void;
-  maxTeamSize: number;
-  onMaxTeamSize: (n: number) => void;
+  minTeamSize: IntFieldProps;
+  maxTeamSize: IntFieldProps;
 }) {
   return (
     <div className="flex flex-col gap-2">
@@ -999,26 +1044,10 @@ function RegistrationModeField({
       {mode === "team" && (
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <Label htmlFor="minTeamSize">每隊人數下限</Label>
-            <Input
-              id="minTeamSize"
-              type="number"
-              min={1}
-              max={30}
-              value={minTeamSize}
-              onChange={(e) => onMinTeamSize(Number(e.target.value))}
-            />
+            <IntField {...minTeamSize} />
           </div>
           <div>
-            <Label htmlFor="maxTeamSize">每隊人數上限</Label>
-            <Input
-              id="maxTeamSize"
-              type="number"
-              min={1}
-              max={30}
-              value={maxTeamSize}
-              onChange={(e) => onMaxTeamSize(Number(e.target.value))}
-            />
+            <IntField {...maxTeamSize} />
           </div>
           <p className="col-span-2 text-[11px] text-muted-foreground -mt-1">
             含隊長。報名表送出的人數不在範圍內時，隊伍照樣建立，但會列入待處理。

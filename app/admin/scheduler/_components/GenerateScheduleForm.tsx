@@ -8,6 +8,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
+import { IntField } from "@/components/admin/IntField";
+import { intInputIssue, parseIntInput } from "@/lib/intInput";
 import { SCHEDULE_STARTED_MESSAGE } from "@/lib/scheduler";
 import {
   Dialog,
@@ -61,8 +63,8 @@ export function GenerateScheduleForm({
   // Same rule as the route, shown before the button rather than after it.
   const locked = startedCount > 0;
   const router = useRouter();
-  const [courts, setCourts] = useState(defaultCourts);
-  const [duration, setDuration] = useState(defaultDuration);
+  const [courts, setCourts] = useState(String(defaultCourts));
+  const [duration, setDuration] = useState(String(defaultDuration));
   const [startsAt, setStartsAt] = useState(() => defaultStart(matchDayDate, dayStartsAt));
   const [busy, setBusy] = useState(false);
   const [pinOpen, setPinOpen] = useState(false);
@@ -77,8 +79,8 @@ export function GenerateScheduleForm({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           tournamentId,
-          numCourts: courts,
-          matchDurationMin: duration,
+          numCourts: parseIntInput(courts),
+          matchDurationMin: parseIntInput(duration),
           startsAt: new Date(startsAt).toISOString(),
           ...(pinToUse ? { pin: pinToUse } : {}),
         }),
@@ -127,6 +129,11 @@ export function GenerateScheduleForm({
       );
       return;
     }
+    const issue = intInputIssue("場地數", courts) ?? intInputIssue("每場 (分)", duration);
+    if (issue) {
+      toast.error(issue);
+      return;
+    }
     await submit();
   }
 
@@ -143,25 +150,16 @@ export function GenerateScheduleForm({
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         <div>
-          <Label htmlFor="courts">場地數</Label>
-          <Input
-            id="courts"
-            type="number"
-            min={1}
-            max={6}
-            value={courts}
-            onChange={(e) => setCourts(Number(e.target.value))}
-          />
+          <IntField id="courts" label="場地數" value={courts} onChange={setCourts} min={1} max={6} />
         </div>
         <div>
-          <Label htmlFor="duration">每場 (分)</Label>
-          <Input
+          <IntField
             id="duration"
-            type="number"
+            label="每場 (分)"
+            value={duration}
+            onChange={setDuration}
             min={10}
             max={120}
-            value={duration}
-            onChange={(e) => setDuration(Number(e.target.value))}
           />
         </div>
         <div>
