@@ -825,7 +825,7 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 - 設定頁可以選主題色、上傳 logo。開始新一屆時預設清空（2026-12 修改，原本預設保留；下一屆通常是另一個盃賽，見 D17）
 - **主題色從預設色盤選**（6–8 色，其中一個是目前的橘色並當作預設值），每一色都確認在深色背景上的文字對比足夠。不開放自由選色
 - **logo 在設定頁上傳，存在資料庫**，限 200KB 以內，接受 PNG、JPG、WebP。不接受 SVG（可以夾帶 script）。存在資料庫是為了讓 logo 跟著備份匯出，歷屆紀錄頁也能顯示當年的 logo 和主題色，而且不用另外設定檔案儲存空間
-- **套用範圍**：App 內的標題列（logo 和盃賽名稱）、按鈕和強調色、瀏覽器的 `theme-color`。**主畫面圖示（PWA manifest 的 icons）和 App 名稱固定是 VolleyPal**，因為手機系統會快取已安裝的圖示，換了也不會更新
+- **套用範圍**：App 內的標題列（logo 和盃賽名稱）、按鈕和強調色、瀏覽器的 `theme-color`、分享預覽圖（LINE、iMessage、Facebook）。**主畫面圖示（PWA manifest 的 icons）和 App 名稱固定是 VolleyPal**，因為手機系統會快取已安裝的圖示，換了也不會更新
 
 **D25 已實作**：
 - **色盤**在 [lib/theme.ts](lib/theme.ts)：橘（預設，目前的顏色）、綠、青綠、天藍、藍、靛藍、紫、粉紅，共 8 色（2026-12 主辦選定）。刻意不放琥珀 / 黃（警告、金級）和紅（刪除、錯誤）。每色有 4 個色階（按鈕、漸層起點、漸層終點、小字強調），`tests/theme.test.ts` 檢查每個色階在背景和卡片上的對比都 ≥ 4.5:1，按鈕上的深色字也是
@@ -834,6 +834,12 @@ npm run migrate -- up --target socal   # 只處理指定的盃賽（可重複）
 - **顯示**：頁面用 `/api/logo?v=<updated_at 毫秒>`（`getLogoSrc()` 只讀 `updated_at`）。同網域，CSP 的 `img-src 'self'` 本來就允許，`proxy.ts` 沒有改。`v` 是目前版本時才讀圖片，瀏覽器和 Vercel CDN 都快取一年（`s-maxage`；換 logo 就換網址）；其他 `v`（舊網址、沒帶、亂填）只讀 `updated_at`，回 307 轉到目前版本的網址，轉址本身不快取，所以用亂填的 `v` 不能讓每次請求都從資料庫讀整張圖；回應帶 `nosniff` 和 `sandbox` CSP。沒上傳 logo 時用 VolleyPal 的 `/logo.png`
 - **上傳**：`POST /api/admin/logo`（multipart 的 `file`）/ `DELETE` 移除，`requireUnlockedAdmin()`，不需要 PIN（重新上傳就能復原）。檔案類型**看檔案開頭的位元組**（[lib/logo.ts](lib/logo.ts) 的 `sniffImage()`），不看檔名和瀏覽器送的類型，所以改名成 .png 的 SVG 會被擋。超過 200KB 回 413
 - **標題列**（[AppHeader.tsx](components/nav/AppHeader.tsx)，2026-12 決定）：首頁是 logo + 盃賽名稱；其他頁面是 logo + 兩行（上面小字盃賽名稱、下面原本的頁面標題或返回連結），返回頁面整塊都是返回連結。首頁 Hero 有盃賽 logo 就用它，名稱的漸層跟著主題色
+- **分享預覽圖**（Open Graph，2026-12）：`GET /api/og`（[route.tsx](app/api/og/route.tsx)）用 `ImageResponse` 畫 1200×630 的 PNG，主題色漸層（`primary` → `to`）中間放 logo。metadata 在根 layout 的 `generateMetadata()`：`og:title` 是盃賽名稱（沒有 tournament 時是 VolleyPal），`<title>` 仍是 VolleyPal。頁面可以設自己的 `title`；如果設了自己的 `openGraph`，會整個取代 layout 的，圖也要自己帶
+  - **圖上不放文字**：`ImageResponse` 內建的字型沒有中文字，會變成方框；CJK 字型要好幾 MB。盃賽名稱放在 `og:title`
+  - **快取**：網址是 `/api/og?v=<主題色>-<logo 的 updated_at 毫秒>-<設計版本>`（[lib/ogImage.ts](lib/ogImage.ts)），換主題色或 logo 就換網址，新的分享會拿到新圖。做法同 `/api/logo`：只有完全相同的目前網址才讀 logo 和畫圖，並快取一年；其他查詢字串（舊的、亂填的、多帶參數的）回 307 轉到目前網址，轉址不快取。**改圖的設計時要把 `DESIGN` 加 1**。不用 `opengraph-image.tsx` 檔案慣例，因為它的網址只跟著程式碼變，換 logo 時不會變。各 App 自己也會快取預覽，已經分享過的連結不一定會更新
+  - **退回預設**：`ImageResponse` 不支援 WebP（會拋錯），盃賽 logo 是 WebP 時改用 VolleyPal 的 logo。讀不到資料庫時用橘色 + VolleyPal 的 logo，只快取 60 秒
+  - **絕對網址**：`metadataBase` 用 Vercel 的系統變數 `VERCEL_PROJECT_PRODUCTION_URL`（Vercel 專案要開啟「Automatically expose System Environment Variables」），沒有時是 `http://localhost:<PORT>`
+  - 路徑在 `/api` 底下，`proxy.ts` 不經過它，不會被轉址，也不加 CSP。不讀 cookie，圖和 metadata 都沒有個資
 - **設定頁**：「主題色和 logo」卡片（[BrandingForm.tsx](app/admin/settings/_components/BrandingForm.tsx)），點色塊立即儲存；logo 可上傳、更換、移除（移除要按兩次確認）
 - **開始新一屆**：預設改回橘色並刪除 logo（下一屆通常是另一個盃賽，見 D17）；同一個盃賽的下一屆可以取消勾選「主題色和 logo」保留（`start_new_season()` 的 `p_reset_branding`）
 - **備份**：`tournament_logos` 加進備份，`format_version` **沒有加 1**：當時 v2 還沒上線，沒有真的格式 2 備份。比這更早的格式 2 備份（例如 `backup-v2-team.json`）沒有這兩項，匯入時主題色用橘色、沒有 logo；歷屆紀錄頁也一樣

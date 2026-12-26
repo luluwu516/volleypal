@@ -158,18 +158,23 @@ export function logoVersion(updatedAt: string): number {
   return new Date(updatedAt).getTime();
 }
 
+/** D25: the current logo's version, or null when there is none. */
+export async function getLogoVersion(tournamentId: string): Promise<number | null> {
+  const { data, error } = await supabaseAdmin()
+    .from("tournament_logos")
+    .select("updated_at")
+    .eq("tournament_id", tournamentId)
+    .maybeSingle();
+  if (error) throw error;
+  return data ? logoVersion(data.updated_at as string) : null;
+}
+
 /**
  * D25: the logo's URL, or null when there is none. Reads only updated_at —
  * the image itself (up to 270 KB of base64) is fetched by the browser from
  * /api/logo, cached under this versioned URL.
  */
 export async function getLogoSrc(tournamentId: string): Promise<string | null> {
-  const db = supabaseAdmin();
-  const { data, error } = await db
-    .from("tournament_logos")
-    .select("updated_at")
-    .eq("tournament_id", tournamentId)
-    .maybeSingle();
-  if (error) throw error;
-  return data ? `/api/logo?v=${logoVersion(data.updated_at as string)}` : null;
+  const version = await getLogoVersion(tournamentId);
+  return version === null ? null : `/api/logo?v=${version}`;
 }

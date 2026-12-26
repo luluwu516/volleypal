@@ -11,12 +11,13 @@ import { AnnouncementCenter } from "@/components/AnnouncementCenter";
 import { AnnouncementsProvider } from "@/components/AnnouncementsProvider";
 import {
   getCurrentTournament,
-  getLogoSrc,
+  getLogoVersion,
   listAnnouncements,
 } from "@/lib/db/repository";
 import type { AnnouncementItem } from "@/lib/db/types";
 import { cache } from "react";
 import { themeOf, themeStyle } from "@/lib/theme";
+import { OG_SIZE, ogImageSrc, siteUrl } from "@/lib/ogImage";
 import { isMatchDay } from "@/lib/matchDay";
 
 const APP_TZ = process.env.NEXT_PUBLIC_APP_TZ || "America/Los_Angeles";
@@ -31,29 +32,7 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-export const metadata: Metadata = {
-  title: "VolleyPal",
-  description: "Tournament tracker for our annual volleyball get-together",
-  applicationName: "VolleyPal",
-  manifest: "/manifest.webmanifest",
-  appleWebApp: {
-    capable: true,
-    title: "VolleyPal",
-    statusBarStyle: "black-translucent",
-  },
-  icons: {
-    icon: [
-      { url: "/favicon-32.png", sizes: "32x32", type: "image/png" },
-      { url: "/favicon-16.png", sizes: "16x16", type: "image/png" },
-      { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
-      { url: "/icon-512.png", sizes: "512x512", type: "image/png" },
-    ],
-    apple: [{ url: "/apple-touch-icon.png", sizes: "180x180" }],
-  },
-  formatDetection: { telephone: false },
-};
-
-// One read per request, shared by generateViewport and the layout.
+// One read per request, shared by the metadata, viewport and layout.
 const currentTournament = cache(async () => {
   try {
     return await getCurrentTournament();
@@ -61,6 +40,57 @@ const currentTournament = cache(async () => {
     return null; // DB unavailable — default branding
   }
 });
+
+const currentLogoVersion = cache(async () => {
+  const tournament = await currentTournament();
+  try {
+    return tournament ? await getLogoVersion(tournament.id) : null;
+  } catch {
+    return null; // No logo is better than no page.
+  }
+});
+
+const DESCRIPTION = "排球盃賽的隊伍名單、賽程、即時比分與戰績";
+
+// The share preview (LINE, iMessage, Facebook) shows the current cup: its
+// name as the title, its logo and color as the picture (D25). og:title is
+// separate from <title>, so a page can still set its own.
+export async function generateMetadata(): Promise<Metadata> {
+  const tournament = await currentTournament();
+  const image = ogImageSrc(tournament?.theme_color, await currentLogoVersion());
+  return {
+    metadataBase: siteUrl(),
+    title: "VolleyPal",
+    description: DESCRIPTION,
+    applicationName: "VolleyPal",
+    manifest: "/manifest.webmanifest",
+    appleWebApp: {
+      capable: true,
+      title: "VolleyPal",
+      statusBarStyle: "black-translucent",
+    },
+    icons: {
+      icon: [
+        { url: "/favicon-32.png", sizes: "32x32", type: "image/png" },
+        { url: "/favicon-16.png", sizes: "16x16", type: "image/png" },
+        { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
+        { url: "/icon-512.png", sizes: "512x512", type: "image/png" },
+      ],
+      apple: [{ url: "/apple-touch-icon.png", sizes: "180x180" }],
+    },
+    formatDetection: { telephone: false },
+    openGraph: {
+      type: "website",
+      locale: "zh_TW",
+      siteName: "VolleyPal",
+      title: tournament?.name || "VolleyPal",
+      description: DESCRIPTION,
+      images: [{ url: image, type: "image/png", ...OG_SIZE }],
+    },
+    // Title, description and image are filled in from openGraph.
+    twitter: { card: "summary_large_image" },
+  };
+}
 
 // The browser's theme-color follows the cup's theme color (D25). The PWA
 // manifest's theme_color and icons stay VolleyPal: installed home-screen
@@ -95,14 +125,8 @@ export default async function RootLayout({
     allowed: boolean;
   } | null = null;
   const tournament = await currentTournament();
-  let logoSrc: string | null = null;
-  try {
-    if (tournament) {
-      logoSrc = await getLogoSrc(tournament.id);
-    }
-  } catch {
-    // No logo is better than no page.
-  }
+  const logoVersion = await currentLogoVersion();
+  const logoSrc = logoVersion === null ? null : `/api/logo?v=${logoVersion}`;
   try {
     if (tournament) {
       initialAnnouncements = await listAnnouncements();
